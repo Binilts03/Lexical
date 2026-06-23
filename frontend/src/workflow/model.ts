@@ -1,0 +1,148 @@
+import type { EngagementState, WorkbenchConfig } from "../api/types";
+import type { TokenResponse } from "../api/types";
+
+export type Stage = "Data Ingestion" | "User Data" | "Draft Preview" | "Approval & Final";
+
+export interface ClientEngagement {
+  clientName: string;
+  constitution: string;
+  engagementId: string;
+  entityId: string;
+  periodEnd: string;
+  periodStart: string;
+  processorId?: string;
+  processorName: string;
+  reviewerId?: string;
+  reviewerName: string;
+  status?: string;
+  tenantId: string;
+  userId: string;
+}
+
+export interface FirmProfile {
+  adminEmail: string;
+  adminName: string;
+  adminPassword: string;
+  firmName: string;
+  tenantId: string;
+  userId: string;
+}
+
+export interface ComplianceFields extends Record<string, string> {
+  ca_membership_number: string;
+  ca_name: string;
+  ca_signing_date: string;
+  ca_signing_place: string;
+  entity_signatory_designation: string;
+  entity_signatory_name: string;
+  entity_signing_date: string;
+  entity_signing_place: string;
+  firm_registration_number: string;
+  udin: string;
+}
+
+export const workflowStages: Stage[] = ["Data Ingestion", "User Data", "Draft Preview", "Approval & Final"];
+export const apiBaseUrl =
+  ((import.meta as unknown as { env?: { VITE_API_BASE_URL?: string } }).env?.VITE_API_BASE_URL ?? "http://127.0.0.1:8000").replace(/\/$/, "");
+
+export const emptyFirm: FirmProfile = {
+  adminEmail: "",
+  adminName: "",
+  adminPassword: "",
+  firmName: "",
+  tenantId: "",
+  userId: "",
+};
+
+export const defaultClientForm = {
+  clientName: "",
+  constitution: "Company",
+  engagementCode: "",
+  natureOfBusiness: "",
+  notes: "",
+  periodEnd: "2026-03-31",
+  periodLabel: "FY 2025-26",
+  periodStart: "2025-04-01",
+  workingDirectory: "",
+};
+
+export const defaultTeamForm = {
+  processorEmail: "",
+  processorName: "",
+  processorPassword: "",
+  reviewerEmail: "",
+  reviewerName: "",
+  reviewerPassword: "",
+};
+
+export const defaultCompliance: ComplianceFields = {
+  ca_membership_number: "",
+  ca_name: "",
+  ca_signing_date: "",
+  ca_signing_place: "",
+  entity_signatory_designation: "",
+  entity_signatory_name: "",
+  entity_signing_date: "",
+  entity_signing_place: "",
+  firm_registration_number: "",
+  udin: "",
+};
+
+export function clientConfig(
+  client: ClientEngagement | null,
+  firm: FirmProfile,
+  accessToken = localStorage.getItem("nce.accessToken") ?? "",
+  refreshToken = localStorage.getItem("nce.refreshToken") ?? "",
+  onTokensRefreshed?: (tokens: TokenResponse) => void,
+  onAuthCleared?: () => void,
+): WorkbenchConfig {
+  return {
+    accessToken,
+    apiBaseUrl,
+    currentUserId: client?.userId || firm.userId,
+    engagementId: client?.engagementId ?? "",
+    onAuthCleared,
+    onTokensRefreshed,
+    refreshToken,
+    tenantId: client?.tenantId || firm.tenantId,
+  };
+}
+
+export function canCreateClient(firm: FirmProfile, clientForm: typeof defaultClientForm, teamForm: typeof defaultTeamForm) {
+  const firmReady = Boolean(firm.tenantId || (firm.firmName && firm.adminName && firm.adminEmail));
+  return Boolean(
+    firmReady &&
+      (firm.tenantId || firm.adminPassword) &&
+      clientForm.clientName &&
+      clientForm.constitution &&
+      clientForm.periodStart &&
+      clientForm.periodEnd &&
+      teamForm.processorName &&
+      teamForm.processorEmail &&
+      teamForm.processorPassword &&
+      teamForm.reviewerName &&
+      teamForm.reviewerEmail &&
+      teamForm.reviewerPassword,
+  );
+}
+
+export function periodLabel(client: ClientEngagement) {
+  return `${displayDate(client.periodStart)} - ${displayDate(client.periodEnd)}`;
+}
+
+export function financialYearLabel(start: string, end: string) {
+  if (start === "2025-04-01" && end === "2026-03-31") return "FY 2025-26";
+  if (start === "2024-04-01" && end === "2025-03-31") return "FY 2024-25";
+  return start && end ? `FY ${start.slice(0, 4)}-${end.slice(2, 4)}` : "FY 2025-26";
+}
+
+export function displayDate(value: string) {
+  if (!value) return "";
+  const [year, month, day] = value.split("-");
+  const monthName = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][Number(month) - 1] ?? month;
+  return `${day} ${monthName} ${year}`;
+}
+
+export function sourceProcessed(state: EngagementState | null) {
+  return Boolean(state?.source_data.trial_balance_summary.source_channel && state.source_data.trial_balance_summary.ledger_count);
+}

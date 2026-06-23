@@ -1,0 +1,394 @@
+from collections.abc import Iterator
+
+from fastapi.testclient import TestClient
+from jose import jwt
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.api.auth import hash_password
+from app.core.config import get_settings
+from app.main import app
+from app.persistence.models import Base, RefreshTokenSession, Tenant, User
+from app.persistence.session import get_session
+
+
+def test_login_issues_bearer_tokens_and_bearer_token_authorizes_tenant_request() -> None:
+    session = _session()
+    tenant = Tenant(firm_name="NCE Test Firm")
+    session.add(tenant)
+    session.flush()
+    user = User(
+        tenant_id=tenant.tenant_id,
+        email="ca@example.test",
+        name="CA Reviewer",
+        role="firm_admin",
+        password_hash=hash_password("correct-password"),
+    )
+    session.add(user)
+    session.commit()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        client = TestClient(app)
+        login_response = client.post(
+            "/auth/login",
+            json={"email": "ca@example.test", "password": "correct-password"},
+        )
+        tokens = login_response.json()
+        entity_response = client.post(
+            "/engine/entities",
+            headers={"Authorization": f"Bearer {tokens['access_token']}"},
+            json={
+                "tenant_id": str(tenant.tenant_id),
+                "name": "M/s Ram Traders",
+                "constitution": "PROPRIETORSHIP",
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert login_response.status_code == 200
+    assert tokens["token_type"] == "bearer"
+    assert tokens["access_token"]
+    assert tokens["refresh_token"]
+    assert entity_response.status_code == 201
+    assert entity_response.json()["tenant_id"] == str(tenant.tenant_id)
+
+
+def test_me_returns_current_user_and_firm_context_from_bearer_token() -> None:
+    session = _session()
+    tenant = Tenant(firm_name="NCE Test Firm")
+    session.add(tenant)
+    session.flush()
+    user = User(
+        tenant_id=tenant.tenant_id,
+        email="ca@example.test",
+        name="CA Reviewer",
+        role="firm_admin",
+        password_hash=hash_password("correct-password"),
+    )
+    session.add(user)
+    session.commit()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        client = TestClient(app)
+        tokens = client.post(
+            "/auth/login",
+            json={"email": "ca@example.test", "password": "correct-password"},
+        ).json()
+        response = client.get("/auth/me", headers={"Authorization": f"Bearer {tokens['access_token']}"})
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "email": "ca@example.test",
+        "firm_name": "NCE Test Firm",
+        "name": "CA Reviewer",
+        "role": "firm_admin",
+        "tenant_id": str(tenant.tenant_id),
+        "user_id": str(user.user_id),
+    }
+
+
+def test_refresh_rotates_access_token_and_rejects_access_token_in_refresh_endpoint() -> None:
+    session = _session()
+    tenant = Tenant(firm_name="NCE Test Firm")
+    session.add(tenant)
+    session.flush()
+    session.add(
+        User(
+            tenant_id=tenant.tenant_id,
+            email="ca@example.test",
+            name="CA Reviewer",
+            role="firm_admin",
+            password_hash=hash_password("correct-password"),
+        )
+    )
+    session.commit()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        client = TestClient(app)
+        tokens = client.post(
+            "/auth/login",
+            json={"email": "ca@example.test", "password": "correct-password"},
+        ).json()
+        refresh_response = client.post(
+            "/auth/refresh",
+            json={"refresh_token": tokens["refresh_token"]},
+        )
+        rejected_response = client.post(
+            "/auth/refresh",
+            json={"refresh_token": tokens["access_token"]},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert refresh_response.status_code == 200
+    assert refresh_response.json()["token_type"] == "bearer"
+    assert refresh_response.json()["access_token"]
+    assert refresh_response.json()["refresh_token"]
+    assert rejected_response.status_code == 401
+
+
+def test_refresh_token_reuse_is_rejected_after_rotation() -> None:
+    session = _session()
+    tenant = Tenant(firm_name="NCE Test Firm")
+    session.add(tenant)
+    session.flush()
+    session.add(
+        User(
+            tenant_id=tenant.tenant_id,
+            email="ca@example.test",
+            name="CA Reviewer",
+            role="firm_admin",
+            password_hash=hash_password("correct-password"),
+        )
+    )
+    session.commit()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        client = TestClient(app)
+        tokens = client.post(
+            "/auth/login",
+            json={"email": "ca@example.test", "password": "correct-password"},
+        ).json()
+        first_refresh = client.post(
+            "/auth/refresh",
+            json={"refresh_token": tokens["refresh_token"]},
+        )
+        reused_refresh = client.post(
+            "/auth/refresh",
+            json={"refresh_token": tokens["refresh_token"]},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert first_refresh.status_code == 200
+    assert reused_refresh.status_code == 401
+    token_rows = session.query(RefreshTokenSession).all()
+    assert any(row.revoked_at is not None for row in token_rows)
+    assert any(row.reuse_detected_at is not None for row in token_rows)
+
+
+def test_logout_revokes_refresh_token_without_revealing_token_state() -> None:
+    session = _session()
+    tenant = Tenant(firm_name="NCE Test Firm")
+    session.add(tenant)
+    session.flush()
+    session.add(
+        User(
+            tenant_id=tenant.tenant_id,
+            email="ca@example.test",
+            name="CA Reviewer",
+            role="firm_admin",
+            password_hash=hash_password("correct-password"),
+        )
+    )
+    session.commit()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        client = TestClient(app)
+        tokens = client.post(
+            "/auth/login",
+            json={"email": "ca@example.test", "password": "correct-password"},
+        ).json()
+        logout_response = client.post(
+            "/auth/logout",
+            json={"refresh_token": tokens["refresh_token"]},
+        )
+        second_logout_response = client.post(
+            "/auth/logout",
+            json={"refresh_token": "not-a-token"},
+        )
+        refresh_response = client.post(
+            "/auth/refresh",
+            json={"refresh_token": tokens["refresh_token"]},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert logout_response.status_code == 204
+    assert second_logout_response.status_code == 204
+    assert refresh_response.status_code == 401
+    assert session.query(RefreshTokenSession).one().revoked_at is not None
+
+
+def test_login_rejects_bad_password_without_disclosing_account_state() -> None:
+    session = _session()
+    tenant = Tenant(firm_name="NCE Test Firm")
+    session.add(tenant)
+    session.flush()
+    session.add(
+        User(
+            tenant_id=tenant.tenant_id,
+            email="ca@example.test",
+            name="CA Reviewer",
+            role="firm_admin",
+            password_hash=hash_password("correct-password"),
+        )
+    )
+    session.commit()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        response = TestClient(app).post(
+            "/auth/login",
+            json={"email": "ca@example.test", "password": "wrong-password"},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Invalid email or password."}
+
+
+def test_local_x_user_id_fallback_requires_explicit_setting() -> None:
+    session = _session()
+    tenant = Tenant(firm_name="NCE Test Firm")
+    session.add(tenant)
+    session.flush()
+    user = User(
+        tenant_id=tenant.tenant_id,
+        email="ca@example.test",
+        name="CA Reviewer",
+        role="firm_admin",
+    )
+    session.add(user)
+    session.commit()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    settings = get_settings()
+    previous = settings.allow_local_header_auth
+    settings.allow_local_header_auth = False
+    try:
+        response = TestClient(app).post(
+            "/engine/entities",
+            headers={"X-User-Id": str(user.user_id)},
+            json={
+                "tenant_id": str(tenant.tenant_id),
+                "name": "M/s Ram Traders",
+                "constitution": "PROPRIETORSHIP",
+            },
+        )
+    finally:
+        settings.allow_local_header_auth = previous
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Missing bearer token."}
+
+
+def test_bearer_token_rejects_tenant_claim_mismatch() -> None:
+    session = _session()
+    tenant = Tenant(firm_name="NCE Test Firm")
+    session.add(tenant)
+    session.flush()
+    user = User(
+        tenant_id=tenant.tenant_id,
+        email="ca@example.test",
+        name="CA Reviewer",
+        role="firm_admin",
+    )
+    session.add(user)
+    session.commit()
+    token = jwt.encode(
+        {
+            "sub": str(user.user_id),
+            "tenant_id": "00000000-0000-0000-0000-000000000000",
+            "type": "access",
+            "jti": "tenant-mismatch",
+        },
+        get_settings().secret_key,
+        algorithm="HS256",
+    )
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        response = TestClient(app).post(
+            "/engine/entities",
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "tenant_id": str(tenant.tenant_id),
+                "name": "M/s Ram Traders",
+                "constitution": "PROPRIETORSHIP",
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Invalid or expired token."}
+
+
+def test_local_x_user_id_fallback_works_when_explicitly_enabled() -> None:
+    session = _session()
+    tenant = Tenant(firm_name="NCE Test Firm")
+    session.add(tenant)
+    session.flush()
+    user = User(
+        tenant_id=tenant.tenant_id,
+        email="ca-local@example.test",
+        name="CA Reviewer",
+        role="firm_admin",
+    )
+    session.add(user)
+    session.commit()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        response = TestClient(app).post(
+            "/engine/entities",
+            headers={"X-User-Id": str(user.user_id)},
+            json={
+                "tenant_id": str(tenant.tenant_id),
+                "name": "M/s Ram Traders",
+                "constitution": "PROPRIETORSHIP",
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 201
+
+
+def _session() -> Session:
+    engine = create_engine(
+        "sqlite+pysqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    return sessionmaker(bind=engine)()

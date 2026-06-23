@@ -1,0 +1,235 @@
+from __future__ import annotations
+
+from decimal import Decimal
+from uuid import UUID
+
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+
+from app.application.engagement_state import invalidate_note_review_approvals
+from app.domain.imports.models import ImportResult
+from app.domain.note_schedules import note_number_from_code
+from app.persistence.models import (
+    BillOutstandingRecord,
+    Engagement,
+    EngagementStateRecord,
+    EngagementStatus,
+    EngagementWorkflowEvent,
+    LedgerClassification,
+    NormalizedLedger,
+    RawIngestion,
+    StockSummaryRecord,
+    ZohoAssetReferenceRecord,
+)
+
+_CENT = Decimal("0.01")
+
+
+def persist_normalized_ledgers(
+    session: Session,
+    *,
+    tenant_id: UUID,
+    engagement_id: UUID,
+    ingestion_id: UUID,
+    result: ImportResult,
+) -> list[NormalizedLedger]:
+    ingestion = session.scalar(
+        select(RawIngestion).where(
+            RawIngestion.ingestion_id == ingestion_id,
+            RawIngestion.tenant_id == tenant_id,
+            RawIngestion.engagement_id == engagement_id,
+        )
+    )
+    if ingestion is None:
+        raise ValueError("Raw ingestion does not belong to tenant and engagement.")
+
+    _replace_existing_current_source_state(
+        session,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        actor_id=ingestion.imported_by,
+    )
+    rows = [
+        NormalizedLedger(
+            ingestion_id=ingestion_id,
+            tenant_id=tenant_id,
+            engagement_id=engagement_id,
+            ledger_name=ledger.ledger_name,
+            source_parent_group=ledger.source_parent_group,
+            source_account_type=ledger.source_account_type,
+            opening_balance=_optional_money(ledger.opening_balance),
+            closing_balance=_money(ledger.closing_balance),
+        )
+        for ledger in result.ledgers
+    ]
+    session.add_all(
+        [
+            *rows,
+            *[
+                BillOutstandingRecord(
+                    ingestion_id=ingestion_id,
+                    tenant_id=tenant_id,
+                    engagement_id=engagement_id,
+                    direction="RECEIVABLE",
+                    party_name=bill.party_name,
+                    bill_number=bill.bill_number,
+                    bill_date=bill.bill_date,
+                    due_date=bill.due_date,
+                    outstanding_amount=_money(bill.outstanding_amount),
+                    source_channel=bill.source_channel.value,
+                    ageing_days=bill.ageing_days,
+                    ageing_bucket=bill.ageing_bucket.value,
+                    is_msme=bill.is_msme,
+                )
+                for bill in result.trade_receivables
+            ],
+            *[
+                BillOutstandingRecord(
+                    ingestion_id=ingestion_id,
+                    tenant_id=tenant_id,
+                    engagement_id=engagement_id,
+                    direction="PAYABLE",
+                    party_name=bill.party_name,
+                    bill_number=bill.bill_number,
+                    bill_date=bill.bill_date,
+                    due_date=bill.due_date,
+                    outstanding_amount=_money(bill.outstanding_amount),
+                    source_channel=bill.source_channel.value,
+                    ageing_days=bill.ageing_days,
+                    ageing_bucket=bill.ageing_bucket.value,
+                    is_msme=bill.is_msme,
+                )
+                for bill in result.trade_payables
+            ],
+            *[
+                StockSummaryRecord(
+                    ingestion_id=ingestion_id,
+                    tenant_id=tenant_id,
+                    engagement_id=engagement_id,
+                    item_name=row.item_name,
+                    stock_group=row.stock_group,
+                    unit=None,
+                    opening_qty=_optional_money(row.opening_qty),
+                    opening_value=_optional_money(row.opening_value),
+                    closing_qty=_optional_money(row.closing_qty),
+                    closing_value=_optional_money(row.closing_value),
+                )
+                for row in result.stock_summary
+            ],
+            *[
+                ZohoAssetReferenceRecord(
+                    ingestion_id=ingestion_id,
+                    tenant_id=tenant_id,
+                    engagement_id=engagement_id,
+                    asset_name=asset.asset_name,
+                    asset_number=asset.asset_number,
+                    purchase_price=_optional_money(asset.purchase_price),
+                    current_value=_optional_money(asset.current_value),
+                    purchase_date=asset.purchase_date,
+                    depreciation_type=asset.depreciation_type,
+                    asset_account_id=asset.asset_account_id,
+                )
+                for asset in result.asset_references
+            ],
+        ]
+    )
+    session.flush()
+    return rows
+
+
+def _replace_existing_current_source_state(
+    session: Session,
+    *,
+    tenant_id: UUID,
+    engagement_id: UUID,
+    actor_id: UUID,
+) -> None:
+    affected_notes = set(range(3, 27))
+    existing_classifications = list(
+        session.scalars(
+            select(LedgerClassification).where(
+                LedgerClassification.tenant_id == tenant_id,
+                LedgerClassification.engagement_id == engagement_id,
+            )
+        )
+    )
+    affected_notes.update(
+        note_number
+        for note_number in (
+            note_number_from_code(classification.icai_note)
+            for classification in existing_classifications
+        )
+        if note_number is not None and 1 <= note_number <= 30
+    )
+    for classification in existing_classifications:
+        session.delete(classification)
+    for model in (
+        NormalizedLedger,
+        BillOutstandingRecord,
+        StockSummaryRecord,
+        ZohoAssetReferenceRecord,
+    ):
+        session.execute(
+            delete(model).where(
+                model.tenant_id == tenant_id,
+                model.engagement_id == engagement_id,
+            )
+        )
+    _invalidate_note_reviews_after_source_refresh(
+        session,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        note_numbers=affected_notes,
+        actor_id=actor_id,
+    )
+    session.add(
+        EngagementWorkflowEvent(
+            tenant_id=tenant_id,
+            engagement_id=engagement_id,
+            action="SOURCE_REFRESHED",
+            actor_id=actor_id,
+            comment="Source data refreshed; source-derived classifications and note approvals were invalidated.",
+        )
+    )
+
+
+def _invalidate_note_reviews_after_source_refresh(
+    session: Session,
+    *,
+    tenant_id: UUID,
+    engagement_id: UUID,
+    note_numbers: set[int],
+    actor_id: UUID,
+) -> None:
+    state = session.get(EngagementStateRecord, engagement_id)
+    if state is not None and state.tenant_id == tenant_id:
+        notes_json = dict(state.notes_json or {})
+        invalidate_note_review_approvals(
+            notes_json,
+            note_numbers=note_numbers,
+            actor_id=actor_id,
+        )
+        state.notes_json = notes_json
+    engagement = session.scalar(
+        select(Engagement).where(
+            Engagement.tenant_id == tenant_id,
+            Engagement.engagement_id == engagement_id,
+        )
+    )
+    if engagement is not None and engagement.status in {
+        EngagementStatus.APPROVED,
+        EngagementStatus.EXPORTED,
+    }:
+        engagement.status = EngagementStatus.DRAFT
+        engagement.approved_by = None
+        engagement.approved_at = None
+
+
+def _optional_money(value: float | None) -> Decimal | None:
+    if value is None:
+        return None
+    return _money(value)
+
+
+def _money(value: float) -> Decimal:
+    return Decimal(str(value)).quantize(_CENT)

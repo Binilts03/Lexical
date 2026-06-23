@@ -1,0 +1,211 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ENVELOPE>
+  <HEADER>
+    <VERSION>1</VERSION>
+    <STATUS>1</STATUS>
+  </HEADER>
+  <BODY>
+    <DATA>
+      <TALLYMESSAGE>
+        <LEDGER NAME="Capital Account">
+          <NAME>Capital Account</NAME>
+          <PARENT>Capital Account</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>237500.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="General Reserve">
+          <NAME>General Reserve</NAME>
+          <PARENT>Reserves &amp; Surplus</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>10000.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="Secured Term Loan">
+          <NAME>Secured Term Loan</NAME>
+          <PARENT>Secured Loans</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>50000.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="Bank OD Account">
+          <NAME>Bank OD Account</NAME>
+          <PARENT>Bank OD Accounts</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>10000.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="Long-term Customer Advance">
+          <NAME>Long-term Customer Advance</NAME>
+          <PARENT>Loans (Liability)</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>8000.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="Provision for Employee Benefits">
+          <NAME>Provision for Employee Benefits</NAME>
+          <PARENT>Provisions</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>12000.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="Trade Creditors">
+          <NAME>Trade Creditors</NAME>
+          <PARENT>Sundry Creditors</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>25000.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="GST Payable">
+          <NAME>GST Payable</NAME>
+          <PARENT>Duties &amp; Taxes</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>3000.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="TDS Payable">
+          <NAME>TDS Payable</NAME>
+          <PARENT>Duties &amp; Taxes</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>900.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="Deferred Tax Liability">
+          <NAME>Deferred Tax Liability</NAME>
+          <PARENT>Duties &amp; Taxes</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>2000.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="Plant and Machinery">
+          <NAME>Plant and Machinery</NAME>
+          <PARENT>Fixed Assets</PARENT>
+          <OPENINGBALANCE>-90000.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>-100000.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="Accumulated Depreciation">
+          <NAME>Accumulated Depreciation</NAME>
+          <PARENT>Accumulated Depreciation</PARENT>
+          <OPENINGBALANCE>-8000.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>20000.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="Capital Work-in-Progress">
+          <NAME>Capital Work-in-Progress</NAME>
+          <PARENT>Capital Work-in-Progress</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>-5000.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="Investments">
+          <NAME>Investments</NAME>
+          <PARENT>Investments</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>-30000.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="Loans and Advances">
+          <NAME>Loans and Advances</NAME>
+          <PARENT>Loans &amp; Advances (Asset)</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>-15000.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="Advance Tax">
+          <NAME>Advance Tax</NAME>
+          <PARENT>Advance Tax</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>-6000.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="GST Input Credit">
+          <NAME>GST Input Credit</NAME>
+          <PARENT>GST Input Credit</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>-4000.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="Security Deposit">
+          <NAME>Security Deposit</NAME>
+          <PARENT>Deposits (Asset)</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>-10000.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="Finished Goods">
+          <NAME>Finished Goods</NAME>
+          <PARENT>Stock-in-Hand</PARENT>
+          <OPENINGBALANCE>-1000.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>-1200.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="Trade Debtors">
+          <NAME>Trade Debtors</NAME>
+          <PARENT>Sundry Debtors</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>-35000.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="Cash in Hand">
+          <NAME>Cash in Hand</NAME>
+          <PARENT>Cash-in-Hand</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>-99800.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="Current Account">
+          <NAME>Current Account</NAME>
+          <PARENT>Bank Accounts</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>-50000.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="Fixed Deposit">
+          <NAME>Fixed Deposit</NAME>
+          <PARENT>Fixed Deposits</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>-20000.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="Prepaid Insurance">
+          <NAME>Prepaid Insurance</NAME>
+          <PARENT>Miscellaneous Expenses (Asset)</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>-2400.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="Sales">
+          <NAME>Sales</NAME>
+          <PARENT>Sales Accounts</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>219500.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="Interest Income">
+          <NAME>Interest Income</NAME>
+          <PARENT>Indirect Income</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>1500.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="Purchases">
+          <NAME>Purchases</NAME>
+          <PARENT>Purchase Accounts</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>-120000.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="Salaries">
+          <NAME>Salaries</NAME>
+          <PARENT>Salaries</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>-45000.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="Interest on Loan">
+          <NAME>Interest on Loan</NAME>
+          <PARENT>Interest on Loan</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>-8000.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="Depreciation">
+          <NAME>Depreciation</NAME>
+          <PARENT>Depreciation</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>-12000.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="Rent">
+          <NAME>Rent</NAME>
+          <PARENT>Indirect Expenses</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>-18000.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="Audit Fees">
+          <NAME>Audit Fees</NAME>
+          <PARENT>Indirect Expenses</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>-15000.00</CLOSINGBALANCE>
+        </LEDGER>
+        <LEDGER NAME="Miscellaneous Expenses">
+          <NAME>Miscellaneous Expenses</NAME>
+          <PARENT>Indirect Expenses</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>-3000.00</CLOSINGBALANCE>
+        </LEDGER>
+      </TALLYMESSAGE>
+    </DATA>
+  </BODY>
+</ENVELOPE>

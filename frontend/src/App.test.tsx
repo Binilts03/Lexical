@@ -1,0 +1,465 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { EngineApi } from "./api/client";
+import { App } from "./App";
+import type { EngagementState } from "./api/types";
+import "./test/setup";
+
+afterEach(() => {
+  localStorage.clear();
+  window.history.pushState(null, "", "/");
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("CA financial statement preparation workflow", () => {
+  beforeEach(() => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() =>
+        new Response(JSON.stringify({ schema_id: "test", service: "engine", status: "ok" }), {
+          headers: { "Content-Type": "application/json" },
+          status: 200,
+        }),
+      ),
+    );
+  });
+
+  it("shows only client-centered workflow pages and hides backend ids from the accountant", async () => {
+    mockStateFetch(sampleState());
+    render(<App />);
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:8000/health", expect.any(Object)));
+
+    ["Data Ingestion", "User Data", "Draft Preview", "Approval & Final"].forEach((stage) => {
+      expect(screen.getByRole("button", { name: stage })).toBeInTheDocument();
+    });
+
+    expect(screen.getByLabelText("Client")).toBeInTheDocument();
+    expect(screen.getByLabelText("Processor")).toBeInTheDocument();
+    expect(screen.getByLabelText("Reviewer")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Tenant ID")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Engagement ID")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Current user ID")).not.toBeInTheDocument();
+    expect(screen.queryByText("Connection")).not.toBeInTheDocument();
+    expect(screen.queryByText("API Base")).not.toBeInTheDocument();
+    expect(screen.queryByText("Bearer Token")).not.toBeInTheDocument();
+  });
+
+  it("makes the left menu navigable instead of decorative", async () => {
+    const user = userEvent.setup();
+    mockStateFetch(sampleState());
+    render(<App />);
+
+    await user.click(screen.getByRole("button", { name: "Dashboard" }));
+    expect(screen.getByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Clients" }));
+    expect(screen.getByRole("heading", { name: "Clients" })).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Client engagements" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Engagements" }));
+    expect(screen.getByRole("heading", { name: "Data Ingestion" })).toBeInTheDocument();
+  });
+
+  it("keeps each workflow purpose on its own screen", async () => {
+    const user = userEvent.setup();
+    mockStateFetch(sampleState());
+    render(<App />);
+
+    expect(screen.getByRole("heading", { name: "Data Ingestion" })).toBeInTheDocument();
+    await waitFor(() => expect(window.location.pathname).toBe("/upload"));
+    expect(screen.queryByRole("heading", { name: "User Data" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "User Data" }));
+
+    expect(screen.getByRole("heading", { name: "User Data" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/workflow/user-data");
+    expect(screen.queryByRole("heading", { name: "Data Ingestion" })).not.toBeInTheDocument();
+  });
+
+  it("keeps login and first-engagement setup on separate public routes", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await waitFor(() => expect(window.location.pathname).toBe("/login"));
+    expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Client")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Create first engagement" }));
+
+    expect(window.location.pathname).toBe("/setup");
+    expect(screen.getByRole("heading", { name: "Create first engagement" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Client")).toBeInTheDocument();
+  });
+
+  it("redirects protected workflow routes to login when there is no session", async () => {
+    window.history.pushState(null, "", "/upload");
+
+    render(<App />);
+
+    await waitFor(() => expect(window.location.pathname).toBe("/login"));
+    expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Data Ingestion" })).not.toBeInTheDocument();
+  });
+
+  it("normalizes unknown authenticated routes to the upload workflow", async () => {
+    window.history.pushState(null, "", "/unknown");
+    mockStateFetch(sampleState());
+
+    render(<App />);
+
+    await waitFor(() => expect(window.location.pathname).toBe("/upload"));
+    expect(screen.getByRole("heading", { name: "Data Ingestion" })).toBeInTheDocument();
+  });
+
+  it("displays ingestion success and the imported trial balance in a tabular format", async () => {
+    const user = userEvent.setup();
+    mockStateFetch(sampleState());
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "Load selected engagement" }));
+
+    expect(screen.getByText("Import Successful")).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Imported trial balance" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Particulars" })).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "Bank" })).toBeInTheDocument();
+    expect(screen.getByText("Errors")).toBeInTheDocument();
+    expect(screen.getByText("Warnings")).toBeInTheDocument();
+    expect(within(screen.getByRole("table", { name: "Imported trial balance" })).getAllByText("1,000.00")).toHaveLength(4);
+  });
+
+  it("puts user-provided note data on a separate page from source ingestion", async () => {
+    const user = userEvent.setup();
+    mockStateFetch(sampleState());
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "Load selected engagement" }));
+    await user.click(screen.getByRole("button", { name: "User Data" }));
+
+    expect(screen.getByText("Missing information needed for notes")).toBeInTheDocument();
+    expect(screen.getAllByText("Not autofilled from source").length).toBeGreaterThan(0);
+    await user.click(screen.getByRole("button", { name: /Note 27/ }));
+    expect(screen.getByText("No imported data mapped to this note. Add the disclosure manually.")).toBeInTheDocument();
+    expect(screen.getByLabelText("User-provided information")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save user data" })).toBeInTheDocument();
+    expect(screen.queryByText("Upload XML package")).not.toBeInTheDocument();
+  });
+
+  it("lets the processor preview statements and edit notes before submitting for approval", async () => {
+    const user = userEvent.setup();
+    mockStateFetch(sampleState());
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "Load selected engagement" }));
+    await user.click(screen.getByRole("button", { name: "Draft Preview" }));
+
+    expect(screen.getByText("Balance Sheet")).toBeInTheDocument();
+    expect(screen.getByText("Profit & Loss")).toBeInTheDocument();
+    expect(screen.getByText("Cash Flow")).toBeInTheDocument();
+    expect(screen.getByText("Notes to financial statements")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save note edits" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Submit draft for approval" })).toBeInTheDocument();
+  });
+
+  it("keeps reviewer comments, approval, and final ICAI output on the final workflow page", async () => {
+    const user = userEvent.setup();
+    mockStateFetch(sampleState());
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "Load selected engagement" }));
+    await user.click(screen.getByRole("button", { name: "Approval & Final" }));
+
+    expect(window.location.pathname).toBe("/output");
+    expect(screen.getByLabelText("Reviewer comments")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Return to processor" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve draft" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Generate final Excel" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Generate final PDF" })).toBeInTheDocument();
+  });
+
+  it("uses backend endpoints for client setup, team assignment, Zoho import, comments, and approval", async () => {
+    const fetchMock = vi.fn().mockImplementation(() =>
+      new Response(JSON.stringify({ ok: true, tenant_id: "tenant/a", user_id: "user/a", entity_id: "entity/a", engagement_id: "eng/a" }), {
+        headers: { "Content-Type": "application/json" },
+        status: 200,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const api = new EngineApi({
+      accessToken: "token",
+      apiBaseUrl: "http://backend.test/",
+      currentUserId: "user/a",
+      engagementId: "eng/a",
+      tenantId: "tenant/a",
+    });
+
+    await api.createEntity({ constitution: "Proprietorship", name: "Client A" });
+    await api.createEngagement({ entity_id: "entity/a", period_start: "2024-04-01", period_end: "2025-03-31" });
+    await api.assignEngagement({ processor_id: "processor/a", reviewer_id: "reviewer/a" });
+    await api.getZohoAuthorizeUrl();
+    await api.addEngagementComment("Please revise Note 11 depreciation.");
+    await api.approveEngagement();
+
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "http://backend.test/engine/entities", expect.objectContaining({ method: "POST" }));
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "http://backend.test/engine/engagements", expect.objectContaining({ method: "POST" }));
+    expect(fetchMock).toHaveBeenNthCalledWith(3, "http://backend.test/engine/engagements/eng%2Fa/assign", expect.objectContaining({ method: "POST" }));
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      4,
+      "http://backend.test/engine/zoho/oauth/authorize-url?tenant_id=tenant%2Fa",
+      expect.objectContaining({ method: "GET" }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(5, "http://backend.test/engine/engagements/eng%2Fa/comments", expect.objectContaining({ method: "POST" }));
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      6,
+      "http://backend.test/engine/engagements/eng%2Fa/approve?tenant_id=tenant%2Fa",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
+  it("uses bearer auth endpoints for sign-in and session restore", async () => {
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      const body = url.endsWith("/auth/login")
+        ? { access_token: "access", expires_in: 1800, refresh_token: "refresh", token_type: "bearer" }
+        : { email: "ca@example.test", firm_name: "Firm", name: "CA", role: "firm_admin", tenant_id: "tenant/a", user_id: "user/a" };
+      return new Response(JSON.stringify(body), {
+        headers: { "Content-Type": "application/json" },
+        status: 200,
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const api = new EngineApi({
+      accessToken: "",
+      apiBaseUrl: "http://backend.test",
+      currentUserId: "",
+      engagementId: "",
+      tenantId: "",
+    });
+
+    await api.login("ca@example.test", "correct-password");
+    await new EngineApi({ accessToken: "access", apiBaseUrl: "http://backend.test", currentUserId: "", engagementId: "", tenantId: "" }).currentUser();
+
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "http://backend.test/auth/login", expect.objectContaining({ method: "POST" }));
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "http://backend.test/auth/me",
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer access" }) }),
+    );
+  });
+
+  it("refreshes an expired access token once and retries the failed request", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ detail: "Invalid or expired token." }), {
+          headers: { "Content-Type": "application/json" },
+          status: 401,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ access_token: "access-2", expires_in: 1800, refresh_token: "refresh-2", token_type: "bearer" }), {
+          headers: { "Content-Type": "application/json" },
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ email: "ca@example.test", firm_name: "Firm", name: "CA", role: "firm_admin", tenant_id: "tenant/a", user_id: "user/a" }), {
+          headers: { "Content-Type": "application/json" },
+          status: 200,
+        }),
+      );
+    const onTokensRefreshed = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    await new EngineApi({
+      accessToken: "expired",
+      apiBaseUrl: "http://backend.test",
+      currentUserId: "",
+      engagementId: "",
+      onTokensRefreshed,
+      refreshToken: "refresh-1",
+      tenantId: "",
+    }).currentUser();
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "http://backend.test/auth/refresh",
+      expect.objectContaining({ body: JSON.stringify({ refresh_token: "refresh-1" }), method: "POST" }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      "http://backend.test/auth/me",
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer access-2" }) }),
+    );
+    expect(onTokensRefreshed).toHaveBeenCalledWith(expect.objectContaining({ access_token: "access-2", refresh_token: "refresh-2" }));
+  });
+
+  it("signs out and clears engagement state from the UI", async () => {
+    const user = userEvent.setup();
+    localStorage.setItem("nce.accessToken", "access");
+    localStorage.setItem("nce.refreshToken", "refresh");
+    mockStateFetch(sampleState(), {
+      me: { email: "admin@example.test", firm_name: "Demo Firm", name: "Admin", role: "firm_admin", tenant_id: "tenant-1", user_id: "user-1" },
+    });
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "Sign out" }));
+
+    expect(localStorage.getItem("nce.accessToken")).toBeNull();
+    expect(localStorage.getItem("nce.refreshToken")).toBeNull();
+    expect(fetch).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/auth/logout",
+      expect.objectContaining({ body: JSON.stringify({ refresh_token: "refresh" }), method: "POST" }),
+    );
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/login");
+    expect(screen.getByRole("heading", { name: "New firm setup" })).toBeInTheDocument();
+  });
+
+  it("uses an in-app confirmation before replacing imported source data", async () => {
+    const user = userEvent.setup();
+    const state = sampleState();
+    mockStateFetch(state);
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "Load selected engagement" }));
+    await user.upload(screen.getByLabelText("Upload XML"), new File(["<xml />"], "replacement.xml", { type: "text/xml" }));
+    await user.click(screen.getByRole("button", { name: "Re-import XML" }));
+
+    expect(screen.getByRole("dialog", { name: "Replace imported source data?" })).toBeInTheDocument();
+    expect(screen.queryByText("Re-importing source data will replace the current trial balance and invalidate source-derived note approvals. Continue?")).not.toBeInTheDocument();
+  });
+});
+
+function mockStateFetch(state: EngagementState, options: { me?: Record<string, unknown> } = {}) {
+  const currentUser = options.me ?? { email: "admin@example.test", firm_name: "Demo Firm", name: "Admin", role: "firm_admin", tenant_id: "tenant-1", user_id: "user-1" };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      const body = url.endsWith("/health")
+        ? { schema_id: "test", service: "engine", status: "ok" }
+        : url.endsWith("/auth/me")
+          ? currentUser
+        : url.includes("/engine/engagements?tenant_id=")
+          ? [
+              {
+                assigned_processor_id: state.meta.assigned_processor_id,
+                assigned_processor_name: "Patel Processor",
+                assigned_reviewer_id: state.meta.assigned_reviewer_id,
+                assigned_reviewer_name: "Rao Reviewer",
+                constitution: state.entity.constitution,
+                created_by: "user-1",
+                engagement_id: state.meta.engagement_id,
+                entity_id: state.meta.entity_id,
+                entity_name: state.entity.name,
+                period_end: "2025-03-31",
+                period_start: "2024-04-01",
+                status: state.meta.status,
+                tenant_id: state.meta.tenant_id,
+              },
+            ]
+          : state;
+      return new Response(JSON.stringify(body), {
+        headers: { "Content-Type": "application/json" },
+        status: 200,
+      });
+    }),
+  );
+  seedWorkspace();
+}
+
+function seedWorkspace() {
+  localStorage.setItem("nce.accessToken", "access");
+  localStorage.setItem("nce.refreshToken", "refresh");
+  localStorage.setItem(
+    "nce.firm",
+    JSON.stringify({ adminEmail: "admin@example.test", adminName: "Admin", firmName: "Demo Firm", tenantId: "tenant-1", userId: "user-1" }),
+  );
+  localStorage.setItem("nce.selectedEngagementId", "engagement-1");
+}
+
+function sampleState(): EngagementState {
+  return {
+    applicability: { note_1: true, note_2: true, note_17: true },
+    classification: { mappings: [], unclassified_balance: 0 },
+    entity: {
+      constitution: "Proprietorship",
+      name: "Demo Entity",
+      preparation_profile: { complete: true, required_questions: [] },
+      rounding_basis: "RUPEES",
+    },
+    export: { final_blockers: [], ready_for_draft: true, ready_for_final: true },
+    meta: {
+      assigned_processor_id: "processor-1",
+      assigned_reviewer_id: "reviewer-1",
+      engagement_id: "engagement-1",
+      entity_id: "entity-1",
+      status: "IN_REVIEW",
+      tenant_id: "tenant-1",
+    },
+    note_review: {
+      note_1: { note_number: 1, status: "SUBMITTED", title: "Entity information" },
+      note_2: { note_number: 2, status: "SUBMITTED", title: "Accounting policies" },
+      note_17: { note_number: 17, status: "SUBMITTED", title: "Cash and cash equivalents" },
+      note_27: { note_number: 27, status: "DRAFT", title: "Contingent liabilities" },
+    },
+    notes: {
+      note_1: { legal_name: "Demo Entity", missing_manual_fields: ["address"] },
+      note_2: { basis_of_preparation: "", missing_manual_fields: ["revenue_recognition_policy"] },
+      note_17: { rows: [{ amount_cy: 1000, description: "Bank balance" }], total_cy: 1000 },
+      note_27: {},
+    },
+    source_data: {
+      import_log: [{ file_name: "trial-balance.xml", format: "TALLY_XML", sha256_hex: "abc" }],
+      stock_summary: [],
+      trade_payables_billwise: [],
+      trade_receivables_billwise: [],
+      trial_balance: [
+        { closing_balance_cy: -1000, ledger_id: "bank", ledger_name: "Bank", opening_balance_cy: 0, tally_parent_group: "Bank Accounts" },
+        { closing_balance_cy: 1000, ledger_id: "capital", ledger_name: "Capital", opening_balance_cy: 0, tally_parent_group: "Capital Account" },
+      ],
+      trial_balance_summary: {
+        credit_total_cy: 1000,
+        debit_total_cy: 1000,
+        difference_cy: 0,
+        is_tallied: true,
+        ledger_count: 2,
+        primary_file_name: "trial-balance.xml",
+        primary_file_sha256: "abc",
+        source_channel: "TALLY_XML",
+      },
+    },
+    statements: {
+      balance_sheet: {
+        balance_difference_cy: 0,
+        current_assets_total_cy: 1000,
+        current_liabilities_total_cy: 0,
+        non_current_assets_total_cy: 0,
+        non_current_liabilities_total_cy: 0,
+        owners_funds_total_cy: 1000,
+        total_assets_cy: 1000,
+        total_liabilities_cy: 1000,
+      },
+      cash_flow: {
+        financing_activities: 0,
+        investing_activities: 0,
+        net_change_in_cash: 0,
+        operating_activities: 0,
+      },
+      profit_and_loss: {
+        profit_before_tax_cy: 0,
+        profit_loss_for_year_cy: 0,
+        total_expenses_cy: 0,
+        total_income_cy: 0,
+      },
+    },
+    validations: {
+      checks: [{ code: "TRIAL_BALANCE_TALLIED", status: "PASS" }],
+      hard_blockers: [],
+      import_issues: [],
+      override_policy: { allowed_codes: [], non_overridable_categories: [], reason_required: true },
+      warnings: [],
+    },
+  };
+}

@@ -1,0 +1,21 @@
+<?xml version='1.0' encoding='utf-8'?>
+<ENVELOPE>
+  <HEADER>
+    <VERSION>1</VERSION>
+    <STATUS>1</STATUS>
+  </HEADER>
+  <BODY>
+    <DATA>
+      <COLLECTION>
+        <STOCKITEM>
+          <NAME>Finished Goods</NAME>
+          <PARENT>Finished Goods</PARENT>
+          <OPENINGQTY>10 Nos</OPENINGQTY>
+          <OPENINGVALUE>1000.00</OPENINGVALUE>
+          <CLOSINGQTY>12 Nos</CLOSINGQTY>
+          <CLOSINGVALUE>1200.00</CLOSINGVALUE>
+        </STOCKITEM>
+      </COLLECTION>
+    </DATA>
+  </BODY>
+</ENVELOPE>

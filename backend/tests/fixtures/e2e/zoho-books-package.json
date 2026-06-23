@@ -1,0 +1,77 @@
+{
+  "chartofaccounts": [
+    {
+      "account_id": "capital",
+      "account_name": "Capital Account",
+      "account_type": "equity",
+      "parent_account_name": "Equity",
+      "current_balance": 100000.0,
+      "is_active": true
+    },
+    {
+      "account_id": "cash",
+      "account_name": "Cash",
+      "account_type": "cash",
+      "parent_account_name": "Cash and bank",
+      "current_balance": 101000.0,
+      "is_active": true
+    },
+    {
+      "account_id": "trade-creditors",
+      "account_name": "Trade Creditors",
+      "account_type": "accounts_payable",
+      "parent_account_name": "Accounts payable",
+      "current_balance": 2500.0,
+      "is_active": true
+    },
+    {
+      "account_id": "trade-debtors",
+      "account_name": "Trade Debtors",
+      "account_type": "accounts_receivable",
+      "parent_account_name": "Accounts receivable",
+      "current_balance": 1500.0,
+      "is_active": true
+    }
+  ],
+  "invoices": [
+    {
+      "customer_name": "Alpha Customer",
+      "invoice_number": "INV-1",
+      "status": "unpaid",
+      "date": "2025-09-01",
+      "due_date": "2025-10-01",
+      "balance": 1500.0
+    }
+  ],
+  "bills": [
+    {
+      "vendor_name": "Beta Supplier",
+      "vendor_id": "vendor-1",
+      "bill_number": "BILL-1",
+      "status": "unpaid",
+      "date": "2025-08-01",
+      "due_date": "2025-09-15",
+      "balance": 2500.0
+    }
+  ],
+  "contacts": [
+    {
+      "contact_id": "vendor-1",
+      "custom_fields": [
+        {
+          "label": "MSME Registration",
+          "value": "Yes"
+        }
+      ]
+    }
+  ],
+  "fixedassets": [
+    {
+      "asset_name": "Laptop",
+      "asset_number": "FA-1",
+      "purchase_price": 100000.0,
+      "current_value": 60000.0
+    }
+  ],
+  "openingbalances": {}
+}

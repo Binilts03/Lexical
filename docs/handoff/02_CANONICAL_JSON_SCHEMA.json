@@ -1,0 +1,676 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "nce-engagement-state-v1",
+  "title": "NCE Financial Statement Engagement State",
+  "description": "Canonical internal state for one engagement (one entity, one financial year)",
+  "type": "object",
+  "required": ["meta", "entity", "period", "source_data", "classification", "applicability", "notes", "validations", "statements", "export"],
+
+  "properties": {
+
+    "meta": {
+      "type": "object",
+      "description": "Engagement metadata and status",
+      "required": ["engagement_id", "entity_id", "tenant_id", "status", "created_at", "updated_at"],
+      "properties": {
+        "engagement_id": { "type": "string", "description": "UUID of this engagement" },
+        "entity_id": { "type": "string", "description": "UUID of the client entity" },
+        "tenant_id": { "type": "string", "description": "UUID of the CA firm (tenant)" },
+        "status": {
+          "type": "string",
+          "enum": ["DRAFT", "IN_REVIEW", "APPROVED", "EXPORTED"],
+          "description": "Current workflow status"
+        },
+        "prior_engagement_id": { "type": ["string", "null"], "description": "UUID of prior year engagement for roll-forward" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" },
+        "created_by": { "type": "string", "description": "User UUID" },
+        "approved_by": { "type": ["string", "null"] },
+        "approved_at": { "type": ["string", "null"], "format": "date-time" },
+        "schema_version": { "type": "string", "default": "1.0" }
+      }
+    },
+
+    "entity": {
+      "type": "object",
+      "description": "Entity profile and identity",
+      "required": ["name", "constitution", "reporting_period", "rounding_basis", "msme_determination"],
+      "properties": {
+        "name": { "type": "string", "description": "Legal name of the NCE" },
+        "trade_name": { "type": ["string", "null"] },
+        "address": { "type": "string" },
+        "pan": { "type": ["string", "null"], "pattern": "[A-Z]{5}[0-9]{4}[A-Z]{1}" },
+        "constitution": {
+          "type": "string",
+          "enum": ["PROPRIETORSHIP", "PARTNERSHIP_REGISTERED", "PARTNERSHIP_UNREGISTERED", "HUF", "AOP", "BOI", "RESIDENT_WELFARE_ASSOC", "SOCIETY_REGISTERED", "TRUST_REGISTERED", "TRUST_UNREGISTERED", "STATUTORY_CORP", "OTHER"],
+          "description": "Legal constitution of the entity"
+        },
+        "nature_of_business": { "type": "string", "description": "Free text description of principal activity" },
+        "registration_details": {
+          "type": "object",
+          "properties": {
+            "gst_number": { "type": ["string", "null"] },
+            "partnership_deed_date": { "type": ["string", "null"], "format": "date" },
+            "trust_registration_number": { "type": ["string", "null"] },
+            "society_registration_number": { "type": ["string", "null"] },
+            "other": { "type": ["string", "null"] }
+          }
+        },
+        "reporting_period": {
+          "type": "object",
+          "required": ["start", "end"],
+          "properties": {
+            "start": { "type": "string", "format": "date", "description": "e.g. 2024-04-01" },
+            "end": { "type": "string", "format": "date", "description": "e.g. 2025-03-31" },
+            "is_first_year": { "type": "boolean", "description": "True if entity has no prior year of existence" },
+            "is_short_period": { "type": "boolean", "description": "True if period is less than 12 months" }
+          }
+        },
+        "comparative_period": {
+          "type": "object",
+          "properties": {
+            "start": { "type": ["string", "null"], "format": "date" },
+            "end": { "type": ["string", "null"], "format": "date" },
+            "source": {
+              "type": "string",
+              "enum": ["TALLY_XML", "EXCEL_IMPORT", "PRIOR_ENGAGEMENT", "MANUAL_ENTRY", "ZERO_FIRST_YEAR", "NONE"],
+              "description": "How comparative figures were obtained"
+            }
+          }
+        },
+        "rounding_basis": {
+          "type": "string",
+          "enum": ["FULL_RUPEES", "HUNDREDS", "THOUSANDS", "LAKHS", "MILLIONS", "CRORES"],
+          "description": "Unit of measurement for all amounts in the engagement"
+        },
+        "rounding_display_label": {
+          "type": "string",
+          "description": "Human-readable label, e.g. 'Amount in Rs. thousands'",
+          "examples": ["Amount in Rs.", "Amount in Rs. thousands", "Amount in Rs. lakhs", "Amount in Rs. crores"]
+        },
+        "msme_determination": {
+          "type": "object",
+          "description": "ICAI AS applicability classification",
+          "required": ["is_msme", "criteria_answers"],
+          "properties": {
+            "is_msme": { "type": "boolean" },
+            "criteria_answers": {
+              "type": "object",
+              "properties": {
+                "securities_not_listed": { "type": "boolean" },
+                "not_bank_fi_insurance": { "type": "boolean" },
+                "turnover_within_250cr": { "type": "boolean" },
+                "borrowings_within_50cr": { "type": "boolean" },
+                "not_holding_subsidiary_of_non_msme": { "type": "boolean" }
+              }
+            },
+            "as18_as28_exempt": {
+              "type": "boolean",
+              "description": "True if MSME with turnover ≤ ₹50cr AND borrowings ≤ ₹10cr"
+            },
+            "as22_deferred_tax_availed": {
+              "type": "boolean",
+              "description": "True if MSME has chosen to avail AS 22 exemption (no deferred tax)"
+            },
+            "exemptions_availed": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "List of AS numbers for which MSME exemption was availed, e.g. ['AS22', 'AS15_PARTIAL']"
+            }
+          }
+        },
+        "cash_flow_included": { "type": "boolean", "default": false },
+        "signatories": {
+          "type": "array",
+          "description": "Entity signatories (proprietor, partners, etc.)",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "designation": { "type": "string", "description": "e.g. Proprietor, Partner, Karta, Trustee" },
+              "place": { "type": "string" },
+              "date": { "type": ["string", "null"], "format": "date" }
+            }
+          }
+        },
+        "ca_details": {
+          "type": "object",
+          "properties": {
+            "ca_name": { "type": "string" },
+            "membership_number": { "type": "string", "description": "6-digit ICAI membership number" },
+            "firm_name": { "type": ["string", "null"] },
+            "firm_registration_number": { "type": ["string", "null"] },
+            "place": { "type": "string" },
+            "date": { "type": ["string", "null"], "format": "date" },
+            "udin": { "type": ["string", "null"], "description": "Unique Document Identification Number from ICAI portal" }
+          }
+        }
+      }
+    },
+
+    "source_data": {
+      "type": "object",
+      "description": "Raw imported data before classification",
+      "properties": {
+        "import_log": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "import_id": { "type": "string" },
+              "imported_at": { "type": "string", "format": "date-time" },
+              "format": { "type": "string", "enum": ["TALLY_XML", "EXCEL", "CSV", "MANUAL"] },
+              "file_name": { "type": ["string", "null"] },
+              "period": { "type": "string", "enum": ["CY", "PY"] },
+              "imported_by": { "type": "string" }
+            }
+          }
+        },
+        "trial_balance": {
+          "type": "array",
+          "description": "All ledger rows from the import, before classification",
+          "items": {
+            "type": "object",
+            "required": ["ledger_id", "ledger_name", "closing_balance_cy"],
+            "properties": {
+              "ledger_id": { "type": "string", "description": "Internal UUID" },
+              "ledger_name": { "type": "string" },
+              "tally_parent_group": { "type": ["string", "null"], "description": "Immediate parent group from Tally" },
+              "tally_primary_group": { "type": ["string", "null"], "description": "Top-level group from Tally hierarchy" },
+              "opening_balance_cy": { "type": ["number", "null"], "description": "Signed: positive=credit, negative=debit" },
+              "closing_balance_cy": { "type": "number", "description": "Signed: positive=credit, negative=debit" },
+              "closing_balance_py": { "type": ["number", "null"] },
+              "is_control_account": { "type": "boolean", "default": false }
+            }
+          }
+        },
+        "stock_summary": {
+          "type": "array",
+          "description": "Item-wise stock data from Tally export",
+          "items": {
+            "type": "object",
+            "properties": {
+              "item_name": { "type": "string" },
+              "unit": { "type": "string" },
+              "opening_qty": { "type": "number" },
+              "opening_value": { "type": "number" },
+              "closing_qty": { "type": "number" },
+              "closing_value": { "type": "number" }
+            }
+          }
+        },
+        "trade_payables_billwise": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "party_name": { "type": "string" },
+              "bill_number": { "type": "string" },
+              "bill_date": { "type": "string", "format": "date" },
+              "due_date": { "type": ["string", "null"], "format": "date" },
+              "outstanding_amount": { "type": "number" },
+              "is_msme": { "type": "boolean", "default": false, "description": "Must be set manually by user" }
+            }
+          }
+        },
+        "trade_receivables_billwise": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "party_name": { "type": "string" },
+              "bill_number": { "type": "string" },
+              "bill_date": { "type": "string", "format": "date" },
+              "due_date": { "type": ["string", "null"], "format": "date" },
+              "outstanding_amount": { "type": "number" },
+              "is_secured": { "type": "boolean", "default": false },
+              "is_doubtful": { "type": "boolean", "default": false }
+            }
+          }
+        }
+      }
+    },
+
+    "classification": {
+      "type": "object",
+      "description": "Ledger-to-note mapping outcomes",
+      "properties": {
+        "mappings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["ledger_id", "icai_note", "confidence", "confirmed"],
+            "properties": {
+              "ledger_id": { "type": "string" },
+              "ledger_name": { "type": "string" },
+              "icai_note": { "type": "string", "description": "e.g. 'NOTE_5_LT_SECURED', 'NOTE_17_CASH'" },
+              "icai_subclassification": { "type": ["string", "null"], "description": "Further drill-down within note" },
+              "confidence": { "type": "string", "enum": ["HIGH", "MEDIUM", "LOW"] },
+              "classification_source": { "type": "string", "enum": ["TALLY_GROUP", "PRIOR_YEAR", "KEYWORD", "USER_MANUAL"] },
+              "confirmed": { "type": "boolean" },
+              "confirmed_by": { "type": ["string", "null"] },
+              "confirmed_at": { "type": ["string", "null"], "format": "date-time" },
+              "override_reason": { "type": ["string", "null"] },
+              "bifurcation": {
+                "type": ["object", "null"],
+                "description": "When a ledger is split between two notes",
+                "properties": {
+                  "current_portion_note": { "type": "string" },
+                  "current_portion_amount": { "type": "number" },
+                  "non_current_portion_note": { "type": "string" },
+                  "non_current_portion_amount": { "type": "number" }
+                }
+              }
+            }
+          }
+        },
+        "unclassified_balance": {
+          "type": "number",
+          "description": "Sum of all unclassified ledger balances — must be zero before export"
+        }
+      }
+    },
+
+    "applicability": {
+      "type": "object",
+      "description": "Which notes and sections are active for this engagement",
+      "properties": {
+        "note_1": { "type": "boolean", "description": "Always true" },
+        "note_2": { "type": "boolean", "description": "Always true" },
+        "note_3a": { "type": "boolean", "description": "True for proprietorship, partnership, HUF, AOP" },
+        "note_3b": { "type": "boolean", "description": "True when current account ledgers exist" },
+        "note_4": { "type": "boolean" },
+        "note_5_lt": { "type": "boolean" },
+        "note_5_st": { "type": "boolean" },
+        "note_6": { "type": "boolean", "description": "False when MSME avails AS 22 exemption" },
+        "note_7": { "type": "boolean" },
+        "note_8": { "type": "boolean" },
+        "note_9": { "type": "boolean" },
+        "note_10": { "type": "boolean" },
+        "note_11": { "type": "boolean" },
+        "note_12": { "type": "boolean" },
+        "note_13": { "type": "boolean" },
+        "note_14": { "type": "boolean" },
+        "note_15": { "type": "boolean" },
+        "note_16": { "type": "boolean" },
+        "note_17": { "type": "boolean", "description": "Almost always true" },
+        "note_18": { "type": "boolean" },
+        "note_19": { "type": "boolean" },
+        "note_20": { "type": "boolean" },
+        "note_21": { "type": "boolean" },
+        "note_22": { "type": "boolean" },
+        "note_23": { "type": "boolean" },
+        "note_24": { "type": "boolean" },
+        "note_25": { "type": "boolean" },
+        "note_26": { "type": "boolean" },
+        "note_27_contingent": { "type": "boolean" },
+        "note_28_related_party": { "type": "boolean" },
+        "note_29_post_balance_sheet": { "type": "boolean" },
+        "note_30_segment": { "type": "boolean" },
+        "cash_flow": { "type": "boolean" },
+        "partners_remuneration_pnl": { "type": "boolean" },
+        "deferred_tax_pnl": { "type": "boolean" }
+      }
+    },
+
+    "notes": {
+      "type": "object",
+      "description": "Prepared note data — one key per note",
+      "properties": {
+
+        "note_1": {
+          "type": "object",
+          "properties": {
+            "brief_about_entity": { "type": "string" },
+            "constitution_text": { "type": "string" },
+            "principal_activity": { "type": "string" },
+            "address": { "type": "string" },
+            "pan": { "type": ["string", "null"] },
+            "registration_details_narrative": { "type": ["string", "null"] },
+            "reporting_period_text": { "type": "string" }
+          }
+        },
+
+        "note_2": {
+          "type": "object",
+          "properties": {
+            "basis_of_preparation": { "type": "string" },
+            "use_of_estimates": { "type": "string" },
+            "revenue_recognition": { "type": "string" },
+            "ppe_policy": { "type": ["string", "null"] },
+            "depreciation_policy": { "type": ["string", "null"] },
+            "inventory_policy": { "type": ["string", "null"] },
+            "investments_policy": { "type": ["string", "null"] },
+            "employee_benefits_policy": { "type": ["string", "null"] },
+            "borrowing_costs_policy": { "type": ["string", "null"] },
+            "foreign_currency_policy": { "type": ["string", "null"] },
+            "tax_policy": { "type": "string" },
+            "provisions_policy": { "type": "string" },
+            "impairment_policy": { "type": ["string", "null"] },
+            "related_party_policy": { "type": ["string", "null"] },
+            "leases_policy": { "type": ["string", "null"] },
+            "msme_disclosure": { "type": ["string", "null"], "description": "MSME compliance statement if MSME" },
+            "going_concern_disclosure": { "type": ["string", "null"] },
+            "changes_in_policies": { "type": ["string", "null"] },
+            "other_policies": { "type": ["string", "null"] }
+          }
+        },
+
+        "note_3a": {
+          "type": "object",
+          "properties": {
+            "partners": {
+              "type": "array",
+              "description": "One row per owner/partner. No cap on count.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": { "type": "string" },
+                  "profit_share_pct": { "type": "number", "minimum": 0, "maximum": 100 },
+                  "opening_balance": { "type": "number" },
+                  "capital_introduced": { "type": "number", "default": 0 },
+                  "remuneration": { "type": "number", "default": 0 },
+                  "interest": { "type": "number", "default": 0 },
+                  "withdrawals": { "type": "number", "default": 0 },
+                  "share_of_profit_loss": { "type": "number", "description": "Auto-calculated from P&L" },
+                  "closing_balance": { "type": "number", "description": "Auto-calculated" },
+                  "py_opening_balance": { "type": ["number", "null"] },
+                  "py_capital_introduced": { "type": ["number", "null"] },
+                  "py_remuneration": { "type": ["number", "null"] },
+                  "py_interest": { "type": ["number", "null"] },
+                  "py_withdrawals": { "type": ["number", "null"] },
+                  "py_share_of_profit_loss": { "type": ["number", "null"] },
+                  "py_closing_balance": { "type": ["number", "null"] }
+                }
+              }
+            },
+            "total_closing_cy": { "type": "number", "description": "Sum of all partners' closing balance CY" },
+            "total_closing_py": { "type": ["number", "null"] }
+          }
+        },
+
+        "note_3b": {
+          "type": "object",
+          "description": "Same structure as note_3a for current accounts"
+        },
+
+        "note_4": {
+          "type": "object",
+          "properties": {
+            "capital_reserve": { "type": "object", "properties": { "cy": { "type": "number" }, "py": { "type": ["number", "null"] } } },
+            "revaluation_reserve": { "type": "object", "properties": { "cy": { "type": "number" }, "py": { "type": ["number", "null"] } } },
+            "other_reserves": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": { "type": "string" },
+                  "cy": { "type": "number" },
+                  "py": { "type": ["number", "null"] }
+                }
+              }
+            },
+            "undistributed_surplus": { "type": "object", "properties": { "cy": { "type": "number" }, "py": { "type": ["number", "null"] } } },
+            "total_cy": { "type": "number" },
+            "total_py": { "type": ["number", "null"] }
+          }
+        },
+
+        "note_5": {
+          "type": "object",
+          "description": "Long-term and short-term borrowings",
+          "properties": {
+            "long_term": {
+              "type": "object",
+              "properties": {
+                "secured": { "$ref": "#/definitions/BorrowingCategory" },
+                "unsecured": { "$ref": "#/definitions/BorrowingCategory" },
+                "total_cy": { "type": "number" },
+                "total_py": { "type": ["number", "null"] }
+              }
+            },
+            "short_term": {
+              "type": "object",
+              "properties": {
+                "secured": { "$ref": "#/definitions/BorrowingCategory" },
+                "unsecured": { "$ref": "#/definitions/BorrowingCategory" },
+                "total_cy": { "type": "number" },
+                "total_py": { "type": ["number", "null"] }
+              }
+            },
+            "footnotes": {
+              "type": "object",
+              "properties": {
+                "security_details": { "type": "string" },
+                "repayment_terms": { "type": "string" },
+                "loans_guaranteed_by_owners": { "type": ["string", "null"] }
+              }
+            }
+          }
+        },
+
+        "note_11": {
+          "type": "object",
+          "properties": {
+            "tangible_assets": {
+              "type": "object",
+              "description": "Asset-class-wise reconciliation",
+              "properties": {
+                "freehold_land": { "$ref": "#/definitions/AssetClassBlock" },
+                "buildings": { "$ref": "#/definitions/AssetClassBlock" },
+                "plant_and_equipment": { "$ref": "#/definitions/AssetClassBlock" },
+                "office_equipment": { "$ref": "#/definitions/AssetClassBlock" },
+                "furniture_and_fixtures": { "$ref": "#/definitions/AssetClassBlock" },
+                "vehicles": { "$ref": "#/definitions/AssetClassBlock" },
+                "others": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": { "type": "string" },
+                      "block": { "$ref": "#/definitions/AssetClassBlock" }
+                    }
+                  }
+                },
+                "total": { "$ref": "#/definitions/AssetClassBlock" }
+              }
+            },
+            "intangible_assets": {
+              "type": "object",
+              "properties": {
+                "goodwill": { "$ref": "#/definitions/AssetClassBlock" },
+                "brands_trademarks": { "$ref": "#/definitions/AssetClassBlock" },
+                "computer_software": { "$ref": "#/definitions/AssetClassBlock" },
+                "mining_rights": { "$ref": "#/definitions/AssetClassBlock" },
+                "masthead_publishing_title": { "$ref": "#/definitions/AssetClassBlock" },
+                "copyrights_patents": { "$ref": "#/definitions/AssetClassBlock" },
+                "recipes_formulae": { "$ref": "#/definitions/AssetClassBlock" },
+                "licenses_franchise": { "$ref": "#/definitions/AssetClassBlock" },
+                "others": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": { "type": "string" },
+                      "block": { "$ref": "#/definitions/AssetClassBlock" }
+                    }
+                  }
+                },
+                "total": { "$ref": "#/definitions/AssetClassBlock" }
+              }
+            },
+            "cwip": {
+              "type": "object",
+              "properties": {
+                "opening_cy": { "type": "number" },
+                "opening_py": { "type": ["number", "null"] },
+                "additions_cy": { "type": "number" },
+                "additions_py": { "type": ["number", "null"] },
+                "capitalized_cy": { "type": "number" },
+                "capitalized_py": { "type": ["number", "null"] },
+                "closing_cy": { "type": "number" },
+                "closing_py": { "type": ["number", "null"] }
+              }
+            },
+            "intangibles_under_development": {
+              "type": "object",
+              "description": "Same structure as cwip"
+            }
+          }
+        }
+      }
+    },
+
+    "validations": {
+      "type": "object",
+      "properties": {
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "check_id": { "type": "string" },
+              "check_name": { "type": "string" },
+              "severity": { "type": "string", "enum": ["ERROR", "WARNING", "INFO"] },
+              "status": { "type": "string", "enum": ["PASS", "FAIL", "OVERRIDDEN", "NOT_APPLICABLE"] },
+              "message": { "type": ["string", "null"] },
+              "override_reason": { "type": ["string", "null"] },
+              "overridden_by": { "type": ["string", "null"] },
+              "overridden_at": { "type": ["string", "null"], "format": "date-time" }
+            }
+          }
+        },
+        "export_ready": { "type": "boolean", "description": "True only when all ERROR checks pass or are overridden" }
+      }
+    },
+
+    "statements": {
+      "type": "object",
+      "properties": {
+        "balance_sheet": {
+          "type": "object",
+          "description": "Computed BS totals (not raw data — derived from notes)",
+          "properties": {
+            "owners_funds_total_cy": { "type": "number" },
+            "owners_funds_total_py": { "type": ["number", "null"] },
+            "non_current_liabilities_total_cy": { "type": "number" },
+            "current_liabilities_total_cy": { "type": "number" },
+            "total_liabilities_cy": { "type": "number" },
+            "non_current_assets_total_cy": { "type": "number" },
+            "current_assets_total_cy": { "type": "number" },
+            "total_assets_cy": { "type": "number" },
+            "balance_difference_cy": { "type": "number", "description": "Should be zero; non-zero = validation error" },
+            "rounding_difference_cy": { "type": "number", "description": "Residual after rounding; included in BS via adjustment line" }
+          }
+        },
+        "profit_and_loss": {
+          "type": "object",
+          "properties": {
+            "revenue_from_operations_cy": { "type": "number" },
+            "other_income_cy": { "type": "number" },
+            "total_income_cy": { "type": "number" },
+            "total_expenses_cy": { "type": "number" },
+            "profit_before_partners_remuneration_and_tax_cy": { "type": "number" },
+            "partners_remuneration_cy": { "type": "number", "default": 0 },
+            "profit_before_tax_cy": { "type": "number" },
+            "current_tax_cy": { "type": "number" },
+            "deferred_tax_cy": { "type": "number", "default": 0 },
+            "profit_loss_for_year_cy": { "type": "number" }
+          }
+        },
+        "cash_flow": {
+          "type": ["object", "null"],
+          "description": "Null if cash_flow_included is false",
+          "properties": {
+            "operating_activities": { "type": "number" },
+            "investing_activities": { "type": "number" },
+            "financing_activities": { "type": "number" },
+            "net_change_in_cash": { "type": "number" }
+          }
+        }
+      }
+    },
+
+    "export": {
+      "type": "object",
+      "properties": {
+        "excel_exports": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "export_id": { "type": "string" },
+              "type": { "type": "string", "enum": ["DRAFT", "FINAL"] },
+              "file_url": { "type": "string" },
+              "exported_at": { "type": "string", "format": "date-time" },
+              "exported_by": { "type": "string" }
+            }
+          }
+        },
+        "pdf_exports": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "export_id": { "type": "string" },
+              "type": { "type": "string", "enum": ["DRAFT", "FINAL"] },
+              "file_url": { "type": "string" },
+              "exported_at": { "type": "string", "format": "date-time" },
+              "exported_by": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  },
+
+  "definitions": {
+
+    "BorrowingCategory": {
+      "type": "object",
+      "properties": {
+        "term_loans_banks_cy": { "type": "number", "default": 0 },
+        "term_loans_banks_py": { "type": ["number", "null"] },
+        "term_loans_others_cy": { "type": "number", "default": 0 },
+        "term_loans_others_py": { "type": ["number", "null"] },
+        "loans_demand_banks_cy": { "type": "number", "default": 0 },
+        "loans_demand_banks_py": { "type": ["number", "null"] },
+        "loans_demand_others_cy": { "type": "number", "default": 0 },
+        "loans_demand_others_py": { "type": ["number", "null"] },
+        "deferred_payment_cy": { "type": "number", "default": 0 },
+        "related_party_loans_cy": { "type": "number", "default": 0 },
+        "finance_lease_cy": { "type": "number", "default": 0 },
+        "other_loans_cy": { "type": "number", "default": 0 },
+        "total_cy": { "type": "number" },
+        "total_py": { "type": ["number", "null"] }
+      }
+    },
+
+    "AssetClassBlock": {
+      "type": "object",
+      "description": "One asset class column in Note 11 PPE schedule",
+      "properties": {
+        "gross_block_opening_cy": { "type": "number" },
+        "gross_block_additions_cy": { "type": "number", "default": 0 },
+        "gross_block_deductions_cy": { "type": "number", "default": 0 },
+        "gross_block_closing_cy": { "type": "number", "description": "Auto: opening + additions - deductions" },
+        "gross_block_opening_py": { "type": ["number", "null"] },
+        "gross_block_additions_py": { "type": ["number", "null"] },
+        "gross_block_deductions_py": { "type": ["number", "null"] },
+        "gross_block_closing_py": { "type": ["number", "null"] },
+        "depn_opening_cy": { "type": "number" },
+        "depn_charge_cy": { "type": "number" },
+        "depn_deductions_cy": { "type": "number", "default": 0 },
+        "depn_closing_cy": { "type": "number", "description": "Auto: opening + charge - deductions" },
+        "depn_opening_py": { "type": ["number", "null"] },
+        "depn_charge_py": { "type": ["number", "null"] },
+        "depn_deductions_py": { "type": ["number", "null"] },
+        "depn_closing_py": { "type": ["number", "null"] },
+        "net_block_cy": { "type": "number", "description": "Auto: gross_closing_cy - depn_closing_cy" },
+        "net_block_py": { "type": ["number", "null"] },
+        "has_leased_assets": { "type": "boolean", "default": false }
+      }
+    }
+
+  }
+}

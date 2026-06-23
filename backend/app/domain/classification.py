@@ -1,0 +1,370 @@
+from dataclasses import dataclass
+from typing import Literal
+
+BalanceNature = Literal["CREDIT", "DEBIT", "ZERO"]
+Confidence = Literal["HIGH", "MEDIUM", "LOW"]
+ClassificationSource = Literal[
+    "TALLY_GROUP",
+    "ZOHO_ACCOUNT_TYPE",
+    "KEYWORD",
+    "USER_MANUAL",
+    "UNCLASSIFIED",
+]
+
+
+@dataclass(frozen=True)
+class LedgerRow:
+    ledger_name: str
+    parent_group: str | None
+    primary_group: str | None
+    closing_balance: float
+    opening_balance: float | None = None
+    source_account_type: str | None = None
+    source_channel: str | None = None
+
+
+@dataclass(frozen=True)
+class ClassificationResult:
+    ledger_name: str
+    icai_note: str
+    confidence: Confidence
+    classification_source: ClassificationSource
+    confirmed: bool
+    closing_balance: float
+    balance_nature: BalanceNature
+    reason: str
+    icai_subclassification: str | None = None
+
+
+@dataclass(frozen=True)
+class ClassificationSummary:
+    mappings: list[ClassificationResult]
+    unclassified_balance: float
+
+
+@dataclass(frozen=True)
+class MappingRule:
+    note: str
+    subclassification: str | None = None
+    confidence: Confidence = "HIGH"
+    requires_review: bool = False
+
+
+TALLY_GROUP_RULES: dict[str, MappingRule] = {
+    "capital account": MappingRule("NOTE_3A_CAPITAL"),
+    "partners' capital account": MappingRule("NOTE_3A_CAPITAL"),
+    "partners current account": MappingRule("NOTE_3B_CURRENT"),
+    "partners' current account": MappingRule("NOTE_3B_CURRENT"),
+    "reserves & surplus": MappingRule("NOTE_4_RESERVES"),
+    "profit & loss a/c": MappingRule("NOTE_4_UNDISTRIBUTED_SURPLUS"),
+    "bank od accounts": MappingRule("NOTE_5_ST_BORROWINGS", "LOANS_REPAYABLE_ON_DEMAND_BANKS"),
+    "secured loans": MappingRule(
+        "NOTE_5_LT_BORROWINGS",
+        "TERM_LOANS_SECURED_REVIEW",
+        "MEDIUM",
+        True,
+    ),
+    "unsecured loans": MappingRule("NOTE_5_BORROWINGS", "UNSECURED_REVIEW", "MEDIUM", True),
+    "duties & taxes": MappingRule("NOTE_10_OTHER_CURRENT_LIABILITIES"),
+    "provisions": MappingRule("NOTE_8_PROVISIONS"),
+    "sundry creditors": MappingRule("NOTE_9_TRADE_PAYABLES"),
+    "fixed assets": MappingRule("NOTE_11_PPE"),
+    "accumulated depreciation": MappingRule("NOTE_11_PPE_ACCUMULATED_DEPRECIATION"),
+    "capital work-in-progress": MappingRule("NOTE_11_CWIP"),
+    "investments": MappingRule("NOTE_12_INVESTMENTS"),
+    "cash-in-hand": MappingRule("NOTE_17_CASH_AND_BANK", "CASH_ON_HAND"),
+    "bank accounts": MappingRule("NOTE_17_CASH_AND_BANK", "CURRENT_ACCOUNTS"),
+    "fixed deposits": MappingRule("NOTE_17_CASH_AND_BANK", "FIXED_DEPOSITS_REVIEW", "MEDIUM", True),
+    "stock-in-hand": MappingRule("NOTE_15_INVENTORIES"),
+    "sundry debtors": MappingRule("NOTE_16_TRADE_RECEIVABLES"),
+    "loans & advances (asset)": MappingRule("NOTE_13_LOANS_AND_ADVANCES"),
+    "deposits (asset)": MappingRule("NOTE_14_OR_17_DEPOSITS_REVIEW", None, "MEDIUM", True),
+    "advance tax": MappingRule("NOTE_13_LOANS_AND_ADVANCES", "ADVANCE_TAX"),
+    "tds receivable": MappingRule("NOTE_13_LOANS_AND_ADVANCES", "TDS_RECEIVABLE"),
+    "gst input credit": MappingRule("NOTE_13_LOANS_AND_ADVANCES", "GST_INPUT_CREDIT"),
+    "sales accounts": MappingRule("NOTE_19_REVENUE_FROM_OPERATIONS"),
+    "direct income": MappingRule("NOTE_19_REVENUE_FROM_OPERATIONS"),
+    "indirect income": MappingRule("NOTE_20_OTHER_INCOME"),
+    "purchase accounts": MappingRule("NOTE_21_OR_26_PURCHASES_REVIEW", None, "MEDIUM", True),
+    "direct expenses": MappingRule("NOTE_21_23_OR_26_EXPENSES_REVIEW", None, "MEDIUM", True),
+    "salaries": MappingRule("NOTE_23_EMPLOYEE_BENEFITS"),
+    "interest on loan": MappingRule("NOTE_24_FINANCE_COSTS"),
+    "depreciation": MappingRule("NOTE_25_DEPRECIATION_AND_AMORTIZATION"),
+    "indirect expenses": MappingRule("NOTE_26_OTHER_EXPENSES"),
+    "miscellaneous expenses (asset)": MappingRule("NOTE_18_OTHER_CURRENT_ASSETS"),
+}
+
+TALLY_REPORT_GROUP_RULES: dict[str, MappingRule] = {
+    "current liabilities": MappingRule(
+        "NOTE_10_OR_8_CURRENT_LIABILITY_REVIEW",
+        confidence="MEDIUM",
+        requires_review=True,
+    ),
+    "current assets": MappingRule(
+        "NOTE_13_OR_18_OTHER_CURRENT_ASSET_REVIEW",
+        confidence="MEDIUM",
+        requires_review=True,
+    ),
+}
+
+ZOHO_ACCOUNT_TYPE_RULES: dict[str, MappingRule] = {
+    "equity": MappingRule("NOTE_3A_CAPITAL", confidence="MEDIUM", requires_review=True),
+    "accounts_payable": MappingRule(
+        "NOTE_9_TRADE_PAYABLES",
+        confidence="MEDIUM",
+        requires_review=True,
+    ),
+    "other_current_liability": MappingRule(
+        "NOTE_10_OR_8_CURRENT_LIABILITY_REVIEW",
+        confidence="LOW",
+        requires_review=True,
+    ),
+    "long_term_liability": MappingRule(
+        "NOTE_7_OTHER_LONG_TERM_LIABILITIES",
+        confidence="MEDIUM",
+        requires_review=True,
+    ),
+    "loans_and_borrowing": MappingRule(
+        "NOTE_5_BORROWINGS",
+        confidence="MEDIUM",
+        requires_review=True,
+    ),
+    "lease_liability": MappingRule(
+        "NOTE_5_OR_10_LEASE_LIABILITY_REVIEW",
+        confidence="LOW",
+        requires_review=True,
+    ),
+    "fixed_asset": MappingRule("NOTE_11_PPE", confidence="MEDIUM", requires_review=True),
+    "intangible_asset": MappingRule(
+        "NOTE_11_INTANGIBLES",
+        confidence="MEDIUM",
+        requires_review=True,
+    ),
+    "accounts_receivable": MappingRule(
+        "NOTE_16_TRADE_RECEIVABLES",
+        confidence="MEDIUM",
+        requires_review=True,
+    ),
+    "other_current_asset": MappingRule(
+        "NOTE_13_OR_18_OTHER_CURRENT_ASSET_REVIEW",
+        confidence="LOW",
+        requires_review=True,
+    ),
+    "cash": MappingRule("NOTE_17_CASH_AND_BANK", confidence="MEDIUM", requires_review=True),
+    "bank": MappingRule("NOTE_17_CASH_AND_BANK", confidence="MEDIUM", requires_review=True),
+    "other_asset": MappingRule("NOTE_14_OTHER_ASSETS", confidence="LOW", requires_review=True),
+    "financial_asset": MappingRule(
+        "NOTE_12_INVESTMENTS",
+        confidence="MEDIUM",
+        requires_review=True,
+    ),
+    "income": MappingRule(
+        "NOTE_19_REVENUE_FROM_OPERATIONS",
+        confidence="MEDIUM",
+        requires_review=True,
+    ),
+    "other_income": MappingRule("NOTE_20_OTHER_INCOME", confidence="MEDIUM", requires_review=True),
+    "expense": MappingRule("NOTE_26_OTHER_EXPENSES", confidence="LOW", requires_review=True),
+    "cost_of_goods_sold": MappingRule(
+        "NOTE_21_COST_OF_MATERIALS",
+        confidence="MEDIUM",
+        requires_review=True,
+    ),
+    "other_expense": MappingRule(
+        "NOTE_26_OTHER_EXPENSES_REVIEW",
+        confidence="LOW",
+        requires_review=True,
+    ),
+    "employee_benefit_expense": MappingRule(
+        "NOTE_23_EMPLOYEE_BENEFITS",
+        confidence="MEDIUM",
+        requires_review=True,
+    ),
+    "finance_expense": MappingRule(
+        "NOTE_24_FINANCE_COSTS",
+        confidence="MEDIUM",
+        requires_review=True,
+    ),
+    "depreciation_expense": MappingRule(
+        "NOTE_25_DEPRECIATION_AND_AMORTIZATION",
+        confidence="MEDIUM",
+        requires_review=True,
+    ),
+    "tax_expense": MappingRule("PNL_TAX_LINE", confidence="MEDIUM", requires_review=True),
+}
+
+KEYWORD_RULES: tuple[tuple[tuple[str, ...], MappingRule], ...] = (
+    (
+        ("salary", "wages", "bonus"),
+        MappingRule("NOTE_23_EMPLOYEE_BENEFITS", confidence="MEDIUM", requires_review=True),
+    ),
+    (("rent",), MappingRule("NOTE_26_OTHER_EXPENSES", "RENT", "MEDIUM", True)),
+    (
+        ("depreciation", "amortisation", "amortization"),
+        MappingRule(
+            "NOTE_25_DEPRECIATION_AND_AMORTIZATION",
+            confidence="MEDIUM",
+            requires_review=True,
+        ),
+    ),
+    (
+        ("interest", "finance cost"),
+        MappingRule("NOTE_24_FINANCE_COSTS", confidence="MEDIUM", requires_review=True),
+    ),
+    (
+        ("sales", "revenue"),
+        MappingRule(
+            "NOTE_19_REVENUE_FROM_OPERATIONS",
+            confidence="MEDIUM",
+            requires_review=True,
+        ),
+    ),
+    (
+        ("purchase",),
+        MappingRule(
+            "NOTE_21_OR_26_PURCHASES_REVIEW",
+            confidence="LOW",
+            requires_review=True,
+        ),
+    ),
+    (
+        ("gst", "tds payable", "tax payable"),
+        MappingRule(
+            "NOTE_10_OTHER_CURRENT_LIABILITIES",
+            confidence="MEDIUM",
+            requires_review=True,
+        ),
+    ),
+    (
+        ("cash", "bank"),
+        MappingRule("NOTE_17_CASH_AND_BANK", confidence="MEDIUM", requires_review=True),
+    ),
+    (
+        ("debtor", "receivable"),
+        MappingRule(
+            "NOTE_16_TRADE_RECEIVABLES",
+            confidence="MEDIUM",
+            requires_review=True,
+        ),
+    ),
+    (
+        ("creditor", "payable"),
+        MappingRule("NOTE_9_TRADE_PAYABLES", confidence="MEDIUM", requires_review=True),
+    ),
+    (
+        ("stock", "inventory"),
+        MappingRule("NOTE_15_INVENTORIES", confidence="MEDIUM", requires_review=True),
+    ),
+    (
+        ("fixed asset", "plant", "machinery", "equipment", "vehicle"),
+        MappingRule("NOTE_11_PPE", confidence="MEDIUM", requires_review=True),
+    ),
+)
+
+
+def balance_nature(closing_balance: float) -> BalanceNature:
+    if closing_balance > 0:
+        return "CREDIT"
+    if closing_balance < 0:
+        return "DEBIT"
+    return "ZERO"
+
+
+def classify_ledger(row: LedgerRow) -> ClassificationResult:
+    zoho_account_type = _normalise_group(row.source_account_type)
+    if row.source_channel == "ZOHO_API" and zoho_account_type:
+        rule = ZOHO_ACCOUNT_TYPE_RULES.get(zoho_account_type)
+        if rule is None:
+            return ClassificationResult(
+                ledger_name=row.ledger_name,
+                icai_note="UNCLASSIFIED",
+                confidence="LOW",
+                classification_source="UNCLASSIFIED",
+                confirmed=False,
+                closing_balance=row.closing_balance,
+                balance_nature=balance_nature(row.closing_balance),
+                reason="Unknown Zoho account type; user review is required.",
+            )
+        return ClassificationResult(
+            ledger_name=row.ledger_name,
+            icai_note=rule.note,
+            icai_subclassification=rule.subclassification,
+            confidence=rule.confidence,
+            classification_source="ZOHO_ACCOUNT_TYPE",
+            confirmed=not rule.requires_review,
+            closing_balance=row.closing_balance,
+            balance_nature=balance_nature(row.closing_balance),
+            reason="Mapped from Zoho Books account_type; user review is required.",
+        )
+
+    lookup_keys = [
+        _normalise_group(row.parent_group),
+        _normalise_group(row.primary_group),
+    ]
+    rule = next((TALLY_GROUP_RULES[key] for key in lookup_keys if key in TALLY_GROUP_RULES), None)
+    if rule is None and row.source_channel == "TALLY_XML":
+        report_group = _normalise_group(row.ledger_name)
+        rule = TALLY_GROUP_RULES.get(report_group) or TALLY_REPORT_GROUP_RULES.get(report_group)
+
+    if rule is None:
+        keyword_rule = _keyword_rule(row.ledger_name)
+        if keyword_rule is not None:
+            return ClassificationResult(
+                ledger_name=row.ledger_name,
+                icai_note=keyword_rule.note,
+                icai_subclassification=keyword_rule.subclassification,
+                confidence=keyword_rule.confidence,
+                classification_source="KEYWORD",
+                confirmed=False,
+                closing_balance=row.closing_balance,
+                balance_nature=balance_nature(row.closing_balance),
+                reason="Mapped from ledger-name keyword fallback; user review is required.",
+            )
+
+    if rule is None:
+        return ClassificationResult(
+            ledger_name=row.ledger_name,
+            icai_note="UNCLASSIFIED",
+            confidence="LOW",
+            classification_source="UNCLASSIFIED",
+            confirmed=False,
+            closing_balance=row.closing_balance,
+            balance_nature=balance_nature(row.closing_balance),
+            reason="No direct Tally group mapping found; user review is required.",
+        )
+
+    return ClassificationResult(
+        ledger_name=row.ledger_name,
+        icai_note=rule.note,
+        icai_subclassification=rule.subclassification,
+        confidence=rule.confidence,
+        classification_source="TALLY_GROUP",
+        confirmed=not rule.requires_review,
+        closing_balance=row.closing_balance,
+        balance_nature=balance_nature(row.closing_balance),
+        reason="Mapped from Tally parent or primary group.",
+    )
+
+
+def classify_trial_balance(rows: list[LedgerRow]) -> ClassificationSummary:
+    mappings = [classify_ledger(row) for row in rows]
+    unclassified_balance = sum(
+        mapping.closing_balance for mapping in mappings if mapping.icai_note == "UNCLASSIFIED"
+    )
+    return ClassificationSummary(mappings=mappings, unclassified_balance=unclassified_balance)
+
+
+def _normalise_group(group: str | None) -> str:
+    return " ".join((group or "").strip().lower().split())
+
+
+def _keyword_rule(ledger_name: str) -> MappingRule | None:
+    normalised_name = _normalise_group(ledger_name)
+    return next(
+        (
+            rule
+            for keywords, rule in KEYWORD_RULES
+            if any(keyword in normalised_name for keyword in keywords)
+        ),
+        None,
+    )

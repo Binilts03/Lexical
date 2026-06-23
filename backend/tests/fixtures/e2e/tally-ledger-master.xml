@@ -1,0 +1,50 @@
+<ENVELOPE>
+  <HEADER>
+    <VERSION>1</VERSION>
+    <STATUS>1</STATUS>
+  </HEADER>
+  <BODY>
+    <DATA>
+      <TALLYMESSAGE>
+        <LEDGER NAME="Capital Account">
+          <NAME>Capital Account</NAME>
+          <PARENT>Capital Account</PARENT>
+          <OPENINGBALANCE>75000.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>100000.00</CLOSINGBALANCE>
+        </LEDGER>
+      </TALLYMESSAGE>
+      <TALLYMESSAGE>
+        <LEDGER NAME="Trade Creditors">
+          <NAME>Trade Creditors</NAME>
+          <PARENT>Sundry Creditors</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>2500.00</CLOSINGBALANCE>
+        </LEDGER>
+      </TALLYMESSAGE>
+      <TALLYMESSAGE>
+        <LEDGER NAME="Trade Debtors">
+          <NAME>Trade Debtors</NAME>
+          <PARENT>Sundry Debtors</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>-1500.00</CLOSINGBALANCE>
+        </LEDGER>
+      </TALLYMESSAGE>
+      <TALLYMESSAGE>
+        <LEDGER NAME="Finished Goods">
+          <NAME>Finished Goods</NAME>
+          <PARENT>Stock-in-Hand</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>-1200.00</CLOSINGBALANCE>
+        </LEDGER>
+      </TALLYMESSAGE>
+      <TALLYMESSAGE>
+        <LEDGER NAME="Cash in Hand">
+          <NAME>Cash in Hand</NAME>
+          <PARENT>Cash-in-Hand</PARENT>
+          <OPENINGBALANCE>-75000.00</OPENINGBALANCE>
+          <CLOSINGBALANCE>-99800.00</CLOSINGBALANCE>
+        </LEDGER>
+      </TALLYMESSAGE>
+    </DATA>
+  </BODY>
+</ENVELOPE>

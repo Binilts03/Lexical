@@ -1,0 +1,209 @@
+import type { ReactNode } from "react";
+import { Bell, CheckSquare, ChevronDown, FileText, FolderOpen, HelpCircle, LayoutDashboard, LogOut, Menu, Settings, Users } from "lucide-react";
+import type { ExportResponse } from "../../api/types";
+import { ClientRail } from "../ClientRail";
+import { SectionPage, type BackendStatus } from "../../pages/SectionPage";
+import type { AppSection } from "../../routes";
+import { financialYearLabel, periodLabel, workflowStages, type ClientEngagement, type Stage } from "../../workflow/model";
+import type { manualFieldIssues } from "../../workflow/notes";
+
+interface WorkbenchShellProps {
+  activeClient: ClientEngagement | null;
+  activeSection: AppSection;
+  activeStage: Stage;
+  apiBaseUrl: string;
+  backendStatus: BackendStatus;
+  busy: boolean;
+  children: ReactNode;
+  clientForm: Parameters<typeof ClientRail>[0]["clientForm"];
+  clients: ClientEngagement[];
+  error: string | null;
+  exportCount: number;
+  exports: ExportResponse[];
+  firm: Parameters<typeof ClientRail>[0]["firm"];
+  manualIssues: ReturnType<typeof manualFieldIssues>;
+  onCreateClient: () => void;
+  onLoadClient: (engagementId?: string) => Promise<void>;
+  onNavigateSection: (section: AppSection) => void;
+  onNavigateStage: (stage: Stage) => void;
+  onSelectClient: (engagementId: string) => void;
+  onSignOut: () => void;
+  reviewPointCount: number;
+  runStatus: string;
+  setClientForm: Parameters<typeof ClientRail>[0]["setClientForm"];
+  setFirm: Parameters<typeof ClientRail>[0]["setFirm"];
+  setTeamForm: Parameters<typeof ClientRail>[0]["setTeamForm"];
+  showRunError: boolean;
+  state: Parameters<typeof SectionPage>[0]["state"];
+  teamForm: Parameters<typeof ClientRail>[0]["teamForm"];
+}
+
+export function WorkbenchShell({
+  activeClient,
+  activeSection,
+  activeStage,
+  apiBaseUrl,
+  backendStatus,
+  busy,
+  children,
+  clientForm,
+  clients,
+  error,
+  exportCount,
+  exports,
+  firm,
+  manualIssues,
+  onCreateClient,
+  onLoadClient,
+  onNavigateSection,
+  onNavigateStage,
+  onSelectClient,
+  onSignOut,
+  reviewPointCount,
+  runStatus,
+  setClientForm,
+  setFirm,
+  setTeamForm,
+  showRunError,
+  state,
+  teamForm,
+}: WorkbenchShellProps) {
+  const menuItems: Array<{ badge?: number; icon: ReactNode; section: AppSection; label: string }> = [
+    { icon: <FolderOpen size={17} />, label: "Engagements", section: "engagements" },
+    { icon: <LayoutDashboard size={17} />, label: "Dashboard", section: "dashboard" },
+    { badge: clients.length, icon: <Users size={17} />, label: "Clients", section: "clients" },
+    { badge: exportCount, icon: <FileText size={17} />, label: "Documents", section: "documents" },
+    { badge: manualIssues.length, icon: <CheckSquare size={17} />, label: "My Tasks", section: "tasks" },
+    { badge: reviewPointCount, icon: <CheckSquare size={17} />, label: "Review Points", section: "review-points" },
+    { icon: <CheckSquare size={17} />, label: "Approvals", section: "approvals" },
+    { badge: exportCount, icon: <LayoutDashboard size={17} />, label: "Reports", section: "reports" },
+    { icon: <Settings size={17} />, label: "Settings", section: "settings" },
+  ];
+
+  return (
+    <div className="app-shell">
+      <aside className="app-nav">
+        <div className="nav-brand">
+          <div>
+            <strong><span>S</span> K & Co.</strong>
+            <small>Chartered Accountants</small>
+          </div>
+          <Menu aria-hidden="true" size={20} />
+        </div>
+        <nav className="side-menu" aria-label="Application">
+          {menuItems.map((item) => (
+            <button
+              aria-current={activeSection === item.section ? "page" : undefined}
+              className={activeSection === item.section ? "side-link selected" : "side-link"}
+              key={item.section}
+              onClick={() => onNavigateSection(item.section)}
+              type="button"
+            >
+              {item.icon}
+              {item.label}
+              {item.badge ? <span aria-hidden="true">{item.badge}</span> : null}
+            </button>
+          ))}
+        </nav>
+        <button className="collapse-button" type="button">Collapse</button>
+      </aside>
+
+      <section className="app-main">
+        <header className="context-strip">
+          <div className="context-actions">
+            <HelpCircle size={19} />
+            <Bell size={19} />
+            <span className="avatar">NS</span>
+            <button aria-label="Sign out" className="icon-button" disabled={busy} onClick={onSignOut} type="button"><LogOut size={16} /></button>
+            <button className="setup-menu" onClick={() => onNavigateSection("settings")} type="button"><Settings size={16} />Engagement Setup<ChevronDown size={16} /></button>
+          </div>
+          <dl className="context-facts">
+            <div>
+              <dt>Firm</dt>
+              <dd>{firm.firmName || "Firm not set"}</dd>
+            </div>
+            <div>
+              <dt>Client</dt>
+              <dd>{activeClient?.clientName || "Select or create client"}</dd>
+            </div>
+            <div>
+              <dt>Period</dt>
+              <dd>
+                {activeClient ? periodLabel(activeClient) : "01 Apr 2025 - 31 Mar 2026"}{" "}
+                <span>{activeClient ? financialYearLabel(activeClient.periodStart, activeClient.periodEnd) : "FY 2025-26"}</span>
+              </dd>
+            </div>
+            <div>
+              <dt>Processor</dt>
+              <dd>{activeClient?.processorName || "Unassigned"}</dd>
+            </div>
+            <div>
+              <dt>Reviewer</dt>
+              <dd>{activeClient?.reviewerName || "Unassigned"}</dd>
+            </div>
+          </dl>
+          <p aria-live="polite" className={showRunError ? "run-status error" : "run-status"}>
+            {backendStatus === "offline" ? "Backend is not reachable. Start the engine API on port 8000." : runStatus}
+          </p>
+        </header>
+
+        <div className="workbench-layout">
+          <main className="main-pane">
+            {activeSection === "engagements" ? (
+              <>
+                <nav aria-label="Preparation workflow" className="stage-tabs">
+                  {workflowStages.map((stage, index) => (
+                    <button aria-current={stage === activeStage ? "page" : undefined} aria-label={stage} key={stage} onClick={() => onNavigateStage(stage)} type="button">
+                      <span>{index + 1}</span>
+                      <strong>{stage}</strong>
+                      <small>{stageSubtitles[stage]}</small>
+                    </button>
+                  ))}
+                </nav>
+                <div className="stage-content">{children}</div>
+              </>
+            ) : (
+              <SectionPage
+                activeClient={activeClient}
+                activeSection={activeSection}
+                apiBaseUrl={apiBaseUrl}
+                backendStatus={backendStatus}
+                clients={clients}
+                exports={exports}
+                manualIssues={manualIssues}
+                onLoadClient={onLoadClient}
+                onOpenWorkflow={onNavigateStage}
+                onSelectClient={onSelectClient}
+                reviewPointCount={reviewPointCount}
+                state={state}
+              />
+            )}
+          </main>
+
+          <ClientRail
+            activeClient={activeClient}
+            busy={busy}
+            clientForm={clientForm}
+            clients={clients}
+            error={error}
+            firm={firm}
+            onCreateClient={onCreateClient}
+            onLoadClient={onLoadClient}
+            onSelectClient={onSelectClient}
+            setClientForm={setClientForm}
+            setFirm={setFirm}
+            setTeamForm={setTeamForm}
+            teamForm={teamForm}
+          />
+        </div>
+      </section>
+    </div>
+  );
+}
+
+const stageSubtitles: Record<Stage, string> = {
+  "Approval & Final": "Approve and publish",
+  "Data Ingestion": "Upload or import source data",
+  "Draft Preview": "Review financial statements",
+  "User Data": "Additional schedules & inputs",
+};

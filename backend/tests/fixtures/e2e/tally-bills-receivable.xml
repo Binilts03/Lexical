@@ -1,0 +1,17 @@
+<ENVELOPE>
+  <HEADER>
+    <VERSION>1</VERSION>
+    <STATUS>1</STATUS>
+  </HEADER>
+  <BODY>
+    <DATA>
+      <BILL>
+        <LEDGERNAME>Alpha Customer</LEDGERNAME>
+        <BILLNO>A-1</BILLNO>
+        <BILLDATE>2025-09-01</BILLDATE>
+        <DUEDATE>2025-10-01</DUEDATE>
+        <PENDINGAMOUNT>1500.00</PENDINGAMOUNT>
+      </BILL>
+    </DATA>
+  </BODY>
+</ENVELOPE>

@@ -1,0 +1,187 @@
+{
+  "partner_name": "Ram Kumar",
+  "source_label": "Official-shape ordinary Tally XML package",
+  "classification_overrides": {
+    "Deferred Tax Liability": {
+      "icai_note": "NOTE_6_DEFERRED_TAX",
+      "icai_subclassification": null
+    },
+    "Long-term Customer Advance": {
+      "icai_note": "NOTE_7_OTHER_LONG_TERM_LIABILITIES",
+      "icai_subclassification": "ADVANCES_FROM_CUSTOMERS"
+    },
+    "Security Deposit": {
+      "icai_note": "NOTE_14_OTHER_NON_CURRENT_ASSETS",
+      "icai_subclassification": "SECURITY_DEPOSITS"
+    },
+    "Increase in Finished Goods": {
+      "icai_note": "NOTE_22_CHANGES_IN_INVENTORIES",
+      "icai_subclassification": "FINISHED_GOODS"
+    }
+  },
+  "approve_review_ledgers": [
+    "Secured Term Loan",
+    "Fixed Deposit",
+    "Purchases"
+  ],
+  "note_review_numbers": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26
+  ],
+  "state": {
+    "comparative_source": "ZERO_FIRST_YEAR",
+    "rounding_basis": "FULL_RUPEES",
+    "is_first_year": true,
+    "is_msme": true,
+    "as18_as28_exempt": true,
+    "as22_deferred_tax_exemption_availed": false,
+    "cash_flow_included": false,
+    "note_1": {
+      "principal_activity": "Trading and distribution",
+      "registration_details_narrative": "Prepared from ordinary Tally XML exports and management schedules."
+    },
+    "note_2": {
+      "basis_of_preparation": "Prepared under the ICAI Guidance Note on Financial Statements of Non-Corporate Entities.",
+      "use_of_estimates": "Estimates are based on management judgement and available source evidence.",
+      "revenue_recognition": "Revenue is recognised on transfer of significant risks and rewards of goods.",
+      "inventory_policy": "Inventories are valued at the lower of cost and net realisable value.",
+      "ppe_policy": "Property, plant and equipment are stated at cost less accumulated depreciation.",
+      "depreciation_policy": "Depreciation is provided on a systematic basis over useful lives estimated by management.",
+      "borrowings_policy": "Borrowings are recognised at outstanding principal and classified by repayment terms.",
+      "tax_policy": "Current and deferred tax are recognised based on applicable tax law and timing differences.",
+      "provisions_policy": "Provisions are recognised when a present obligation can be reliably estimated.",
+      "investments_policy": "Investments are carried at cost less provision for diminution other than temporary.",
+      "employee_benefits_policy": "Employee benefit expenses are recognised on accrual basis.",
+      "borrowing_costs_policy": "Borrowing costs directly attributable to qualifying assets are capitalised; other borrowing costs are expensed."
+    },
+    "schedules": {
+      "note_3": {
+        "note_3a": {
+          "partners": [
+            {
+              "name": "Ram Kumar",
+              "profit_share_pct": 100,
+              "opening_balance": 0,
+              "capital_introduced": 250000,
+              "closing_balance": 250000
+            }
+          ],
+          "total_closing_cy": 250000
+        }
+      },
+      "note_5": {
+        "borrowings": [
+          {
+            "lender_name": "State Bank Term Loan",
+            "classification": "long_term",
+            "security_status": "secured",
+            "borrowing_kind": "term_loan",
+            "lender_type": "banks",
+            "amount_cy": 70000,
+            "security_terms": "Secured by hypothecation of plant and machinery.",
+            "repayment_terms": "Repayable in 36 monthly instalments from April 2026.",
+            "guaranteed_by_owners_amount": 70000
+          },
+          {
+            "lender_name": "State Bank OD Account",
+            "classification": "short_term",
+            "security_status": "secured",
+            "borrowing_kind": "loan_repayable_on_demand",
+            "lender_type": "banks",
+            "amount_cy": 15000,
+            "security_terms": "Secured by hypothecation of inventory and receivables.",
+            "repayment_terms": "",
+            "guaranteed_by_owners_amount": 15000
+          }
+        ]
+      },
+      "note_6": {
+        "deferred_tax_schedule": {
+          "assets": {},
+          "liabilities": {
+            "depreciation_timing_difference": {
+              "opening_cy": 0,
+              "charge_benefit_cy": 2000,
+              "closing_cy": 2000
+            }
+          }
+        }
+      },
+      "note_9": {
+        "msmed_details": {
+          "no_amounts_due": false,
+          "principal_outstanding": 8000,
+          "interest_outstanding": 0,
+          "interest_paid": 0,
+          "payments_beyond_appointed_day": 0,
+          "interest_accrued_unpaid": 0,
+          "further_interest_due": 0
+        }
+      },
+      "note_11": {
+        "tangible_assets": {
+          "plant_and_equipment": {
+            "gross_block_opening_cy": 100000,
+            "gross_block_additions_cy": 0,
+            "gross_block_deductions_cy": 0,
+            "depn_opening_cy": 8000,
+            "depn_charge_cy": 12000,
+            "depn_deductions_cy": 0
+          }
+        },
+        "cwip": {
+          "opening_cy": 5000,
+          "additions_cy": 0,
+          "capitalized_cy": 0
+        },
+        "intangible_assets": {},
+        "intangible_assets_under_development": {}
+      },
+      "note_26": {
+        "auditors_remuneration": {
+          "statutory_audit_fee": 10000,
+          "tax_audit_fee": 5000,
+          "other_services": 0,
+          "reimbursements": 0
+        }
+      }
+    }
+  },
+  "compliance_profile": {
+    "entity_signatory_name": "Ram Kumar",
+    "entity_signatory_designation": "Proprietor",
+    "entity_signing_place": "Kochi",
+    "entity_signing_date": "2026-06-05",
+    "ca_name": "CA Reviewer",
+    "ca_membership_number": "123456",
+    "firm_registration_number": "654321W",
+    "ca_signing_place": "Kochi",
+    "ca_signing_date": "2026-06-05",
+    "udin": "26012345BGABCDE1234",
+    "msme_no_amounts_due": false
+  }
+}

@@ -1,0 +1,44 @@
+from pathlib import Path
+
+from sqlalchemy import create_engine, inspect
+
+from alembic import command
+from alembic.config import Config
+
+
+def test_alembic_upgrade_head_creates_foundation_tables(tmp_path: Path) -> None:
+    database_path = tmp_path / "migration-smoke.db"
+    config = Config("backend/alembic.ini")
+    config.set_main_option("sqlalchemy.url", f"sqlite:///{database_path}")
+
+    command.upgrade(config, "head")
+
+    engine = create_engine(f"sqlite:///{database_path}")
+    tables = set(inspect(engine).get_table_names())
+    assert {
+        "tenants",
+        "users",
+        "client_entities",
+        "engagements",
+        "engagement_workflow_events",
+        "raw_ingestions",
+        "zoho_oauth_states",
+        "raw_ingestion_source_files",
+        "normalized_ledgers",
+        "bill_outstanding_records",
+        "stock_summary_records",
+        "zoho_asset_reference_records",
+        "ledger_classifications",
+        "import_issue_records",
+        "generated_exports",
+        "engagement_compliance_profiles",
+    }.issubset(tables)
+    generated_exports_columns = {
+        column["name"]
+        for column in inspect(engine).get_columns("generated_exports")
+    }
+    assert {
+        "sha256_hex",
+        "canonical_state_sha256",
+        "source_package_sha256",
+    }.issubset(generated_exports_columns)

@@ -1,0 +1,20 @@
+# NCE FS Engine Context
+
+## Domain Language
+
+- Tenant: the CA firm account. Persisted business rows must be tenant-scoped.
+- User: a tenant member authenticated by bearer token in production. `X-User-Id` is only a local/test fallback.
+- Client entity: the non-corporate reporting entity for which financial statements are prepared.
+- Engagement: one reporting period for one client entity. The status flow is `DRAFT -> IN_REVIEW -> APPROVED -> EXPORTED`.
+- Source data: finalized accounting data imported from ordinary Tally XML first, with Tally NCE XML, Excel, CSV, and preflight validation paths as fallbacks.
+- Raw ingestion: immutable uploaded source bytes plus hash, object-storage key, source channel, and lineage IDs.
+- Normalized ledger: persisted ledger balance row after parser-specific cleanup and sign normalization.
+- Classification: persisted ledger-to-ICAI-note mapping. Unknown or ambiguous rows stay reviewable; manual overrides carry reviewer audit fields.
+- Compliance profile: persisted signatory, CA, UDIN, and MSME disclosure fields required by final export gates.
+- Export: generated XLSX or PDF artifact stored in object storage and logged in PostgreSQL.
+
+## Current Architecture Facts
+
+- Ingestion processing is queued in PostgreSQL and executed by `app.workers.ingestion`.
+- Export generation is currently synchronous inside the API request; it should move to a job boundary before large/batch output generation.
+- Runtime PDF generation uses ReportLab.

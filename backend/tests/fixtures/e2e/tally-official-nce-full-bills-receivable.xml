@@ -1,0 +1,31 @@
+<?xml version='1.0' encoding='utf-8'?>
+<ENVELOPE>
+  <HEADER>
+    <VERSION>1</VERSION>
+    <STATUS>1</STATUS>
+  </HEADER>
+  <BODY>
+    <DATA>
+      <COLLECTION>
+        <BILLALLOCATIONS.LIST>
+          <LEDGERNAME>Alpha Customer</LEDGERNAME>
+          <PARTYNAME>Alpha Customer</PARTYNAME>
+          <NAME>INV-001</NAME>
+          <BILLDATE>20260115</BILLDATE>
+          <BILLDUEDATE>20260315</BILLDUEDATE>
+          <PENDINGAMOUNT>20000.00</PENDINGAMOUNT>
+          <ISMSME>No</ISMSME>
+        </BILLALLOCATIONS.LIST>
+        <BILLALLOCATIONS.LIST>
+          <LEDGERNAME>Beta Customer</LEDGERNAME>
+          <PARTYNAME>Beta Customer</PARTYNAME>
+          <NAME>INV-002</NAME>
+          <BILLDATE>20250701</BILLDATE>
+          <BILLDUEDATE>20250930</BILLDUEDATE>
+          <PENDINGAMOUNT>15000.00</PENDINGAMOUNT>
+          <ISMSME>No</ISMSME>
+        </BILLALLOCATIONS.LIST>
+      </COLLECTION>
+    </DATA>
+  </BODY>
+</ENVELOPE>

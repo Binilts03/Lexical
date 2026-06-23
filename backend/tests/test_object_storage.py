@@ -1,0 +1,75 @@
+from types import SimpleNamespace
+
+import pytest
+
+from app.application.storage import (
+    LocalObjectStorage,
+    ObjectNotFoundError,
+    ObjectStorageError,
+    S3ObjectStorage,
+    build_object_storage,
+)
+from app.core.config import Settings
+
+
+def test_s3_object_storage_writes_and_reads_bytes_with_configured_bucket() -> None:
+    client = _FakeS3Client()
+    storage = S3ObjectStorage(bucket="nce-fs-engine-local", client=client)
+
+    storage.put_bytes("raw/file.csv", b"ledger bytes")
+    content = storage.get_bytes("raw/file.csv")
+
+    assert client.put_calls == [
+        {"Bucket": "nce-fs-engine-local", "Key": "raw/file.csv", "Body": b"ledger bytes"}
+    ]
+    assert client.get_calls == [{"Bucket": "nce-fs-engine-local", "Key": "raw/file.csv"}]
+    assert content == b"ledger bytes"
+
+
+def test_build_object_storage_uses_s3_when_backend_is_configured() -> None:
+    settings = Settings(object_storage_backend="s3", s3_bucket="nce-fs-engine-local")
+
+    storage = build_object_storage(settings=settings, s3_client=object())
+
+    assert isinstance(storage, S3ObjectStorage)
+
+
+def test_build_object_storage_uses_local_backend_when_configured(tmp_path) -> None:
+    settings = Settings(object_storage_backend="local", local_upload_root=str(tmp_path))
+
+    storage = build_object_storage(settings=settings)
+
+    assert isinstance(storage, LocalObjectStorage)
+    storage.put_bytes("raw/file.csv", b"local bytes")
+    assert storage.get_bytes("raw/file.csv") == b"local bytes"
+
+
+def test_local_object_storage_rejects_path_traversal(tmp_path) -> None:
+    storage = LocalObjectStorage(tmp_path)
+
+    with pytest.raises(ObjectStorageError):
+        storage.put_bytes("../escape.txt", b"blocked")
+
+    assert not (tmp_path.parent / "escape.txt").exists()
+
+
+def test_local_object_storage_reports_missing_object(tmp_path) -> None:
+    storage = LocalObjectStorage(tmp_path)
+
+    with pytest.raises(ObjectNotFoundError):
+        storage.get_bytes("exports/missing.xlsx")
+
+
+class _FakeS3Client:
+    def __init__(self) -> None:
+        self.put_calls: list[dict[str, object]] = []
+        self.get_calls: list[dict[str, object]] = []
+        self.objects: dict[str, bytes] = {}
+
+    def put_object(self, **kwargs) -> None:
+        self.put_calls.append(kwargs)
+        self.objects[str(kwargs["Key"])] = bytes(kwargs["Body"])
+
+    def get_object(self, **kwargs):
+        self.get_calls.append(kwargs)
+        return SimpleNamespace(read=lambda: self.objects[str(kwargs["Key"])])

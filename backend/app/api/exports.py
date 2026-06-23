@@ -1,0 +1,159 @@
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Form, HTTPException, status
+from fastapi.responses import Response
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.api.auth import get_current_user, require_role, require_same_tenant
+from app.api.ingestions import get_object_storage
+from app.api.workflow_auth import require_preparer_action, require_reviewer_action
+from app.application.export_generation import (
+    CanonicalStateValidationError,
+    generate_engagement_export,
+)
+from app.application.ingestion import ObjectStorage
+from app.application.storage import ObjectNotFoundError, ObjectStorageError
+from app.persistence.models import (
+    ExportFormat,
+    ExportMode,
+    ExportStatus,
+    GeneratedExport,
+    User,
+    UserRole,
+)
+from app.persistence.session import get_session
+
+router = APIRouter(prefix="/engine", tags=["exports"])
+
+
+class ExportResponse(BaseModel):
+    export_id: UUID
+    tenant_id: UUID
+    engagement_id: UUID
+    export_format: ExportFormat
+    mode: ExportMode
+    status: ExportStatus
+    file_name: str
+    object_key: str
+    sha256_hex: str
+    canonical_state_sha256: str
+    source_package_sha256: str
+    byte_size: int
+    validation_summary: str
+
+
+@router.post(
+    "/engagements/{engagement_id}/exports",
+    response_model=ExportResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_export(
+    engagement_id: UUID,
+    tenant_id: Annotated[UUID, Form()],
+    export_format: Annotated[ExportFormat, Form()],
+    mode: Annotated[ExportMode, Form()],
+    session: Annotated[Session, Depends(get_session)],
+    storage: Annotated[ObjectStorage, Depends(get_object_storage)],
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> ExportResponse:
+    require_same_tenant(current_user, tenant_id)
+    if mode == ExportMode.FINAL:
+        require_role(current_user, {UserRole.FIRM_ADMIN, UserRole.REVIEWER})
+        require_reviewer_action(
+            session,
+            tenant_id=tenant_id,
+            engagement_id=engagement_id,
+            current_user=current_user,
+        )
+    else:
+        require_preparer_action(
+            session,
+            tenant_id=tenant_id,
+            engagement_id=engagement_id,
+            current_user=current_user,
+        )
+    try:
+        export = generate_engagement_export(
+            session,
+            storage=storage,
+            tenant_id=tenant_id,
+            engagement_id=engagement_id,
+            export_format=export_format,
+            mode=mode,
+            generated_by=current_user.user_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+    except CanonicalStateValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Canonical engagement state failed internal schema validation.",
+        ) from exc
+    return _export_response(export)
+
+
+@router.get("/exports/{export_id}/download")
+def download_export(
+    export_id: UUID,
+    tenant_id: UUID,
+    engagement_id: UUID,
+    session: Annotated[Session, Depends(get_session)],
+    storage: Annotated[ObjectStorage, Depends(get_object_storage)],
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> Response:
+    require_same_tenant(current_user, tenant_id)
+    export = session.scalar(
+        select(GeneratedExport).where(
+            GeneratedExport.export_id == export_id,
+            GeneratedExport.tenant_id == tenant_id,
+            GeneratedExport.engagement_id == engagement_id,
+        )
+    )
+    if export is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Export not found.")
+    media_type = (
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        if export.export_format == ExportFormat.XLSX
+        else "application/pdf"
+    )
+    try:
+        content = storage.get_bytes(export.object_key)
+    except (ObjectNotFoundError, FileNotFoundError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Export object not found.",
+        ) from exc
+    except ObjectStorageError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Export object storage is unavailable.",
+        ) from exc
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{export.file_name}"'},
+    )
+
+
+def _export_response(export: GeneratedExport) -> ExportResponse:
+    return ExportResponse(
+        export_id=export.export_id,
+        tenant_id=export.tenant_id,
+        engagement_id=export.engagement_id,
+        export_format=export.export_format,
+        mode=export.mode,
+        status=export.status,
+        file_name=export.file_name,
+        object_key=export.object_key,
+        sha256_hex=export.sha256_hex,
+        canonical_state_sha256=export.canonical_state_sha256,
+        source_package_sha256=export.source_package_sha256,
+        byte_size=export.byte_size,
+        validation_summary=export.validation_summary,
+    )

@@ -1,0 +1,2122 @@
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+from datetime import UTC, datetime
+from decimal import Decimal
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.domain.engagement_setup import (
+    ComparativeSource,
+    DomainValidationError,
+    RoundingBasis,
+    validate_comparative_source,
+    validate_rounding_basis,
+)
+from app.domain.note_applicability import (
+    DisclosureTrigger,
+    NoteApplicabilityContext,
+    build_note_applicability,
+)
+from app.domain.note_schedules import (
+    AssetSourceInput,
+    InventorySourceInput,
+    NoteScheduleInput,
+    PayableBillInput,
+    ReceivableBillInput,
+    build_note_schedules,
+)
+from app.domain.trial_balance_summary import trial_balance_summary
+from app.persistence.models import (
+    BillOutstandingRecord,
+    ClientEntity,
+    Engagement,
+    EngagementComplianceProfile,
+    EngagementStateRecord,
+    EngagementWorkflowEvent,
+    GeneratedExport,
+    ImportIssueRecord,
+    LedgerClassification,
+    NormalizedLedger,
+    RawIngestion,
+    RawIngestionSourceFile,
+    StockSummaryRecord,
+    ZohoAssetReferenceRecord,
+)
+
+DEFAULT_NOTE_1 = {
+    "brief_about_entity": "",
+    "constitution_text": "",
+    "principal_activity": "",
+    "address": "",
+    "pan": None,
+    "registration_details_narrative": None,
+    "reporting_period_text": "",
+}
+
+DEFAULT_NOTE_2 = {
+    "basis_of_preparation": (
+        "Prepared on historical cost basis in accordance with the ICAI Guidance Note "
+        "on Financial Statements of Non-Corporate Entities."
+    ),
+    "use_of_estimates": "",
+    "revenue_recognition": "",
+    "ppe_policy": None,
+    "depreciation_policy": None,
+    "inventory_policy": None,
+    "investments_policy": None,
+    "employee_benefits_policy": None,
+    "borrowing_costs_policy": None,
+    "foreign_currency_policy": None,
+    "tax_policy": "",
+    "provisions_policy": "",
+    "impairment_policy": None,
+    "related_party_policy": None,
+    "leases_policy": None,
+    "msme_disclosure": None,
+    "going_concern_disclosure": None,
+    "changes_in_policies": None,
+    "other_policies": None,
+}
+
+
+NOTE_REVIEW_STATUSES = {"DRAFT", "SUBMITTED", "APPROVED", "CHANGES_REQUESTED"}
+OVERRIDABLE_VALIDATION_CODES = {
+    "BALANCE_SHEET_NOT_BALANCED",
+}
+NON_OVERRIDABLE_VALIDATION_CATEGORIES = [
+    "missing_required_schedules",
+    "missing_accounting_policies",
+    "missing_source_lineage",
+    "missing_note_approval",
+    "missing_signatory_or_udin",
+    "note_validation_errors",
+    "source_detail_reconciliation_conflicts",
+]
+
+
+def override_validation_blocker(
+    session: Session,
+    *,
+    tenant_id: UUID,
+    engagement_id: UUID,
+    actor_id: UUID,
+    blocker_code: str,
+    reason: str,
+) -> dict:
+    cleaned_code = _normalise_validation_code(blocker_code)
+    cleaned_reason = reason.strip()
+    if not cleaned_reason:
+        raise ValueError("Validation override reason is required.")
+    if cleaned_code not in OVERRIDABLE_VALIDATION_CODES:
+        raise ValueError(
+            f"Validation '{cleaned_code}' cannot be overridden; the underlying data must be fixed."
+        )
+    _scoped_engagement(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    state = _state_record(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    notes_json = dict(state.notes_json or {})
+    overrides = dict(notes_json.get("validation_overrides", {}))
+    now = datetime.now(UTC).isoformat()
+    overrides[cleaned_code] = {
+        "check_id": cleaned_code,
+        "status": "OVERRIDDEN",
+        "override_reason": cleaned_reason,
+        "overridden_by": str(actor_id),
+        "overridden_at": now,
+    }
+    notes_json["validation_overrides"] = overrides
+    state.notes_json = notes_json
+    state.updated_by = actor_id
+    session.add(
+        EngagementWorkflowEvent(
+            tenant_id=tenant_id,
+            engagement_id=engagement_id,
+            action="VALIDATION_OVERRIDE",
+            actor_id=actor_id,
+            comment=f"{cleaned_code}: {cleaned_reason}",
+        )
+    )
+    session.commit()
+    return build_engagement_state(session, tenant_id=tenant_id, engagement_id=engagement_id)
+
+
+def _require_note_ready_for_approval(
+    session: Session,
+    *,
+    tenant_id: UUID,
+    engagement_id: UUID,
+    note_number: int,
+) -> None:
+    canonical_state = build_engagement_state(
+        session,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+    )
+    note_key = f"note_{note_number}"
+    if not canonical_state.get("applicability", {}).get(note_key):
+        raise ValueError(f"Note {note_number} is not applicable and cannot be approved.")
+    blockers = _note_approval_blockers(canonical_state, note_number)
+    if blockers:
+        raise ValueError(
+            f"Note {note_number} cannot be approved until validation blockers are resolved: "
+            f"{', '.join(blockers[:10])}."
+        )
+
+
+def _note_approval_blockers(canonical_state: dict, note_number: int) -> list[str]:
+    note_key = f"note_{note_number}"
+    note = canonical_state.get("notes", {}).get(note_key, {})
+    blockers: list[str] = []
+    blockers.extend(str(field) for field in note.get("missing_manual_fields", []))
+    blockers.extend(
+        str(error.get("code"))
+        for error in note.get("validation_errors", [])
+        if isinstance(error, dict) and error.get("code")
+    )
+    note_prefix = f"NOTE_{note_number}_"
+    blockers.extend(
+        str(blocker.get("code"))
+        for blocker in canonical_state.get("validations", {}).get("hard_blockers", [])
+        if isinstance(blocker, dict) and str(blocker.get("code", "")).startswith(note_prefix)
+    )
+    return sorted(set(blockers))
+
+
+def _normalise_validation_code(blocker_code: str) -> str:
+    cleaned = blocker_code.strip().upper()
+    if not cleaned or any(character in cleaned for character in {"/", "\\", "."}):
+        raise ValueError("Validation blocker code must be a non-empty path-safe value.")
+    return cleaned
+
+
+def update_note_review_status(
+    session: Session,
+    *,
+    tenant_id: UUID,
+    engagement_id: UUID,
+    note_number: int,
+    actor_id: UUID,
+    status_value: str,
+    comment: str | None = None,
+    section_key: str | None = None,
+) -> dict:
+    if note_number < 1 or note_number > 30:
+        raise ValueError("Note number must be between 1 and 30.")
+    if status_value not in NOTE_REVIEW_STATUSES:
+        raise ValueError("Unsupported note review status.")
+    _scoped_engagement(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    state = _state_record(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    if status_value == "APPROVED":
+        _require_note_ready_for_approval(
+            session,
+            tenant_id=tenant_id,
+            engagement_id=engagement_id,
+            note_number=note_number,
+        )
+    notes_json = dict(state.notes_json or {})
+    review = dict(notes_json.get("review", {}))
+    note_key = f"note_{note_number}"
+    current = dict(review.get(note_key, {}))
+    now = datetime.now(UTC).isoformat()
+    if section_key is None:
+        _apply_review_status(current, status_value, actor_id=actor_id, now=now, comment=comment)
+    else:
+        section_key = _normalise_review_section_key(section_key)
+        sections = dict(current.get("sections", {}))
+        section = dict(sections.get(section_key, {}))
+        section["section_key"] = section_key
+        _apply_review_status(section, status_value, actor_id=actor_id, now=now, comment=comment)
+        sections[section_key] = section
+        current["sections"] = sections
+    review[note_key] = current
+    notes_json["review"] = review
+    state.notes_json = notes_json
+    state.updated_by = actor_id
+    session.add(
+        EngagementWorkflowEvent(
+            tenant_id=tenant_id,
+            engagement_id=engagement_id,
+            action=f"{'SECTION' if section_key else 'NOTE'}_{status_value}",
+            actor_id=actor_id,
+            comment=_review_workflow_comment(note_number, section_key, comment),
+        )
+    )
+    session.commit()
+    return build_engagement_state(session, tenant_id=tenant_id, engagement_id=engagement_id)
+
+
+def _apply_review_status(
+    target: dict,
+    status_value: str,
+    *,
+    actor_id: UUID,
+    now: str,
+    comment: str | None,
+) -> None:
+    target["status"] = status_value
+    target["updated_by"] = str(actor_id)
+    target["updated_at"] = now
+    if comment is not None:
+        target["comment"] = comment
+    if status_value == "SUBMITTED":
+        target["submitted_by"] = str(actor_id)
+        target["submitted_at"] = now
+    if status_value == "APPROVED":
+        target["approved_by"] = str(actor_id)
+        target["approved_at"] = now
+    if status_value == "CHANGES_REQUESTED":
+        target["returned_by"] = str(actor_id)
+        target["returned_at"] = now
+
+
+def _normalise_review_section_key(section_key: str) -> str:
+    cleaned = section_key.strip().lower().replace(" ", "_")
+    if not cleaned or any(character in cleaned for character in {"/", "\\", "."}):
+        raise ValueError("Section key must be a non-empty path-safe value.")
+    return cleaned
+
+
+def _review_workflow_comment(
+    note_number: int,
+    section_key: str | None,
+    comment: str | None,
+) -> str:
+    target = f"Note {note_number}"
+    if section_key:
+        target = f"{target} section {section_key}"
+    return f"{target}: {comment}" if comment else target
+
+
+def upsert_engagement_state(
+    session: Session,
+    *,
+    tenant_id: UUID,
+    engagement_id: UUID,
+    updated_by: UUID,
+    comparative_source: str | None = None,
+    rounding_basis: str | None = None,
+    is_first_year: bool | None = None,
+    is_msme: bool | None = None,
+    as18_as28_exempt: bool | None = None,
+    as22_deferred_tax_exemption_availed: bool | None = None,
+    cash_flow_included: bool | None = None,
+    cash_flow_decline_reason: str | None = None,
+    cash_flow_statement: dict | None = None,
+    preparation_profile: dict | None = None,
+    note_1: dict | None = None,
+    note_2: dict | None = None,
+    schedules: dict | None = None,
+) -> dict:
+    _scoped_engagement(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    state = _state_record(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    if comparative_source is not None:
+        state.comparative_source = comparative_source
+    if rounding_basis is not None:
+        state.rounding_basis = rounding_basis
+    if is_first_year is not None:
+        state.is_first_year = is_first_year
+    if is_msme is not None:
+        state.is_msme = is_msme
+    if as18_as28_exempt is not None:
+        state.as18_as28_exempt = as18_as28_exempt
+    if as22_deferred_tax_exemption_availed is not None:
+        state.as22_deferred_tax_exemption_availed = as22_deferred_tax_exemption_availed
+    if cash_flow_included is not None:
+        state.cash_flow_included = cash_flow_included
+
+    notes_json = dict(state.notes_json or {})
+    if cash_flow_decline_reason is not None:
+        notes_json["cash_flow_decline_reason"] = cash_flow_decline_reason.strip()
+    if cash_flow_statement is not None:
+        notes_json["cash_flow_statement"] = _normalised_cash_flow_statement(
+            cash_flow_statement,
+        )
+    invalidated_notes: set[int] = set()
+    if preparation_profile is not None:
+        existing_profile = dict(notes_json.get("preparation_profile", {}))
+        updated_profile = _normalised_preparation_profile(preparation_profile)
+        if updated_profile != existing_profile:
+            invalidated_notes.update({1, 2, 3, 15, 19, 21, 22})
+        notes_json["preparation_profile"] = updated_profile
+    if note_1 is not None:
+        existing_note_1 = dict(notes_json.get("note_1", {}))
+        updated_note_1 = {**existing_note_1, **note_1}
+        if updated_note_1 != existing_note_1:
+            invalidated_notes.add(1)
+        notes_json["note_1"] = updated_note_1
+    if note_2 is not None:
+        existing_note_2 = dict(notes_json.get("note_2", {}))
+        updated_note_2 = {**existing_note_2, **note_2}
+        if updated_note_2 != existing_note_2:
+            invalidated_notes.add(2)
+        notes_json["note_2"] = updated_note_2
+    if schedules is not None:
+        existing_schedules = dict(notes_json.get("schedules", {}))
+        updated_schedules = {**existing_schedules, **schedules}
+        for schedule_key, schedule_value in schedules.items():
+            note_number = _note_key_number(str(schedule_key))
+            if note_number is not None and existing_schedules.get(schedule_key) != schedule_value:
+                invalidated_notes.add(note_number)
+        notes_json["schedules"] = updated_schedules
+    if invalidated_notes:
+        invalidate_note_review_approvals(
+            notes_json,
+            note_numbers=invalidated_notes,
+            actor_id=updated_by,
+        )
+    state.notes_json = notes_json
+    state.updated_by = updated_by
+    session.commit()
+    return build_engagement_state(session, tenant_id=tenant_id, engagement_id=engagement_id)
+
+
+def invalidate_note_review_approvals(
+    notes_json: dict,
+    *,
+    note_numbers: set[int] | frozenset[int],
+    actor_id: UUID,
+) -> None:
+    review = dict(notes_json.get("review", {}))
+    now = datetime.now(UTC).isoformat()
+    for note_number in sorted(note_numbers):
+        note_key = f"note_{note_number}"
+        current = dict(review.get(note_key, {}))
+        if current.get("status") != "APPROVED":
+            continue
+        current["status"] = "DRAFT"
+        current["updated_by"] = str(actor_id)
+        current["updated_at"] = now
+        current["comment"] = "Review approval invalidated because note content changed."
+        current.pop("approved_by", None)
+        current.pop("approved_at", None)
+        review[note_key] = current
+    notes_json["review"] = review
+
+
+def _note_key_number(value: str) -> int | None:
+    if not value.startswith("note_"):
+        return None
+    suffix = value.removeprefix("note_")
+    return int(suffix) if suffix.isdigit() else None
+
+
+def build_engagement_state(
+    session: Session,
+    *,
+    tenant_id: UUID,
+    engagement_id: UUID,
+) -> dict:
+    engagement = _scoped_engagement(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    entity = _scoped_entity(session, tenant_id=tenant_id, entity_id=engagement.entity_id)
+    state = _state_record(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    ingestions = list(
+        session.scalars(
+            select(RawIngestion)
+            .where(
+                RawIngestion.tenant_id == tenant_id,
+                RawIngestion.engagement_id == engagement_id,
+            )
+            .order_by(RawIngestion.imported_at)
+        )
+    )
+    ledgers = list(
+        session.scalars(
+            select(NormalizedLedger)
+            .where(
+                NormalizedLedger.tenant_id == tenant_id,
+                NormalizedLedger.engagement_id == engagement_id,
+            )
+            .order_by(NormalizedLedger.ledger_name)
+        )
+    )
+    source_files_by_ingestion = _source_files_by_ingestion(
+        session,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+    )
+    classifications = list(
+        session.scalars(
+            select(LedgerClassification)
+            .where(
+                LedgerClassification.tenant_id == tenant_id,
+                LedgerClassification.engagement_id == engagement_id,
+            )
+            .order_by(LedgerClassification.ledger_name)
+        )
+    )
+    issues = list(
+        session.scalars(
+            select(ImportIssueRecord)
+            .where(
+                ImportIssueRecord.tenant_id == tenant_id,
+                ImportIssueRecord.engagement_id == engagement_id,
+            )
+            .order_by(ImportIssueRecord.created_at)
+        )
+    )
+    receivable_bills = _bill_rows(
+        session,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        direction="RECEIVABLE",
+    )
+    payable_bills = _bill_rows(
+        session,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        direction="PAYABLE",
+    )
+    stock_summary = list(
+        session.scalars(
+            select(StockSummaryRecord)
+            .where(
+                StockSummaryRecord.tenant_id == tenant_id,
+                StockSummaryRecord.engagement_id == engagement_id,
+            )
+            .order_by(StockSummaryRecord.item_name)
+        )
+    )
+    zoho_asset_references = list(
+        session.scalars(
+            select(ZohoAssetReferenceRecord)
+            .where(
+                ZohoAssetReferenceRecord.tenant_id == tenant_id,
+                ZohoAssetReferenceRecord.engagement_id == engagement_id,
+            )
+            .order_by(ZohoAssetReferenceRecord.asset_name)
+        )
+    )
+    compliance = session.get(EngagementComplianceProfile, engagement_id)
+    exports = list(
+        session.scalars(
+            select(GeneratedExport)
+            .where(
+                GeneratedExport.tenant_id == tenant_id,
+                GeneratedExport.engagement_id == engagement_id,
+            )
+            .order_by(GeneratedExport.generated_at)
+        )
+    )
+    workflow_events = list(
+        session.scalars(
+            select(EngagementWorkflowEvent)
+            .where(
+                EngagementWorkflowEvent.tenant_id == tenant_id,
+                EngagementWorkflowEvent.engagement_id == engagement_id,
+            )
+            .order_by(EngagementWorkflowEvent.created_at, EngagementWorkflowEvent.event_id)
+        )
+    )
+    notes = _notes_payload(
+        entity,
+        engagement,
+        state,
+        classifications,
+        stock_summary=stock_summary,
+        receivable_bills=receivable_bills,
+        payable_bills=payable_bills,
+        zoho_asset_references=zoho_asset_references,
+    )
+    statements = _statements_payload(
+        notes,
+        cash_flow_included=state.cash_flow_included,
+        cash_flow_statement=(state.notes_json or {}).get("cash_flow_statement"),
+    )
+    applicability = _applicability_payload(state, classifications, notes)
+    note_review = _note_review_payload(state, notes)
+    raw_hard_blockers = _hard_blockers(classifications, notes, statements, compliance, state)
+    validation_overrides = _validation_overrides(state.notes_json or {})
+    validation_checks = _validation_checks(raw_hard_blockers, validation_overrides)
+    hard_blockers = _effective_hard_blockers(raw_hard_blockers, validation_overrides)
+    final_blockers = _final_readiness_blockers(
+        engagement_status=engagement.status.value,
+        hard_blockers=hard_blockers,
+        compliance=compliance,
+        applicability=applicability,
+        note_review=note_review,
+    )
+    return {
+        "meta": {
+            "engagement_id": str(engagement.engagement_id),
+            "entity_id": str(engagement.entity_id),
+            "tenant_id": str(engagement.tenant_id),
+            "status": engagement.status.value,
+            "prior_engagement_id": (
+                str(engagement.prior_engagement_id) if engagement.prior_engagement_id else None
+            ),
+            "created_at": _iso(engagement.created_at),
+            "updated_at": _iso(state.updated_at),
+            "created_by": str(engagement.created_by),
+            "assigned_processor_id": (
+                str(engagement.assigned_processor_id)
+                if engagement.assigned_processor_id
+                else None
+            ),
+            "assigned_reviewer_id": (
+                str(engagement.assigned_reviewer_id)
+                if engagement.assigned_reviewer_id
+                else None
+            ),
+            "approved_by": str(engagement.approved_by) if engagement.approved_by else None,
+            "approved_at": _iso(engagement.approved_at),
+            "schema_version": "1.0",
+        },
+        "workflow": [_workflow_event_payload(row) for row in workflow_events],
+        "note_review": note_review,
+        "entity": _entity_payload(entity, engagement, state, compliance),
+        "period": {
+            "start": engagement.period_start.isoformat(),
+            "end": engagement.period_end.isoformat(),
+        },
+        "source_data": {
+            "import_log": [
+                _ingestion_payload(row, source_files_by_ingestion.get(row.ingestion_id, []))
+                for row in ingestions
+            ],
+            "trial_balance_summary": _trial_balance_summary_payload(ledgers, ingestions),
+            "trial_balance": [_ledger_payload(row) for row in ledgers],
+            "stock_summary": [_stock_summary_payload(row) for row in stock_summary],
+            "trade_payables_billwise": [_payable_bill_payload(row) for row in payable_bills],
+            "trade_receivables_billwise": [
+                _receivable_bill_payload(row) for row in receivable_bills
+            ],
+            "zoho_asset_references": [
+                _zoho_asset_reference_payload(row) for row in zoho_asset_references
+            ],
+            "prior_engagement_source": _prior_engagement_source_payload(state),
+        },
+        "classification": {
+            "mappings": [_classification_payload(row) for row in classifications],
+            "unclassified_balance": float(
+                sum(
+                    (
+                        row.closing_balance
+                        for row in classifications
+                        if row.icai_note == "UNCLASSIFIED"
+                    ),
+                    Decimal("0.00"),
+                )
+            ),
+        },
+        "applicability": applicability,
+        "notes": notes,
+        "validations": {
+            "hard_blockers": hard_blockers,
+            "warnings": [_issue_payload(issue) for issue in issues if issue.severity != "ERROR"],
+            "import_issues": [_issue_payload(issue) for issue in issues],
+            "checks": validation_checks,
+            "override_policy": _validation_override_policy_payload(),
+        },
+        "statements": statements,
+        "export": {
+            "ready_for_draft": not any(blocker["severity"] == "ERROR" for blocker in hard_blockers),
+            "ready_for_final": not final_blockers,
+            "final_blockers": final_blockers,
+            "exports": [_export_payload(row) for row in exports],
+        },
+    }
+
+
+def _state_record(
+    session: Session,
+    *,
+    tenant_id: UUID,
+    engagement_id: UUID,
+) -> EngagementStateRecord:
+    state = session.get(EngagementStateRecord, engagement_id)
+    if state is not None:
+        return state
+    state = EngagementStateRecord(
+        engagement_id=engagement_id,
+        tenant_id=tenant_id,
+        comparative_source="NONE",
+        rounding_basis="FULL_RUPEES",
+        is_first_year=False,
+        is_msme=False,
+        as18_as28_exempt=False,
+        as22_deferred_tax_exemption_availed=False,
+        cash_flow_included=False,
+        notes_json={},
+    )
+    session.add(state)
+    session.flush()
+    return state
+
+
+def _note_review_payload(state: EngagementStateRecord, notes: dict) -> dict:
+    notes_json = state.notes_json or {}
+    review = notes_json.get("review", {})
+    if not isinstance(review, dict):
+        review = {}
+    payload: dict[str, dict] = {}
+    for number in range(1, 31):
+        note_key = f"note_{number}"
+        stored = review.get(note_key, {})
+        if not isinstance(stored, dict):
+            stored = {}
+        payload[note_key] = {
+            "note_number": number,
+            "title": notes.get(note_key, {}).get("title") or _default_note_title(number),
+            "status": stored.get("status", "DRAFT"),
+            "comment": stored.get("comment"),
+            "submitted_by": stored.get("submitted_by"),
+            "submitted_at": stored.get("submitted_at"),
+            "approved_by": stored.get("approved_by"),
+            "approved_at": stored.get("approved_at"),
+            "returned_by": stored.get("returned_by"),
+            "returned_at": stored.get("returned_at"),
+            "updated_by": stored.get("updated_by"),
+            "updated_at": stored.get("updated_at"),
+            "sections": _note_review_sections_payload(stored.get("sections", {})),
+        }
+    return payload
+
+
+def _note_review_sections_payload(sections: object) -> dict:
+    if not isinstance(sections, dict):
+        return {}
+    payload = {}
+    for section_key, raw_section in sections.items():
+        if not isinstance(raw_section, dict):
+            continue
+        payload[str(section_key)] = {
+            "section_key": raw_section.get("section_key", str(section_key)),
+            "status": raw_section.get("status", "DRAFT"),
+            "comment": raw_section.get("comment"),
+            "submitted_by": raw_section.get("submitted_by"),
+            "submitted_at": raw_section.get("submitted_at"),
+            "approved_by": raw_section.get("approved_by"),
+            "approved_at": raw_section.get("approved_at"),
+            "returned_by": raw_section.get("returned_by"),
+            "returned_at": raw_section.get("returned_at"),
+            "updated_by": raw_section.get("updated_by"),
+            "updated_at": raw_section.get("updated_at"),
+        }
+    return payload
+
+
+def _default_note_title(number: int) -> str:
+    if number == 1:
+        return "Brief about the entity"
+    if number == 2:
+        return "Summary of significant accounting policies"
+    return ""
+
+
+def _notes_payload(
+    entity: ClientEntity,
+    engagement: Engagement,
+    state: EngagementStateRecord,
+    classifications: list[LedgerClassification],
+    *,
+    stock_summary: list[StockSummaryRecord],
+    receivable_bills: list[BillOutstandingRecord],
+    payable_bills: list[BillOutstandingRecord],
+    zoho_asset_references: list[ZohoAssetReferenceRecord],
+) -> dict:
+    notes_json = state.notes_json or {}
+    note_1 = {
+        **DEFAULT_NOTE_1,
+        "brief_about_entity": entity.name,
+        "constitution_text": entity.constitution,
+        "principal_activity": entity.nature_of_business or "",
+        "address": entity.address or "",
+        "pan": entity.pan,
+        "reporting_period_text": (
+            f"{engagement.period_start.isoformat()} to {engagement.period_end.isoformat()}"
+        ),
+        **notes_json.get("note_1", {}),
+    }
+    note_2 = {**DEFAULT_NOTE_2, **notes_json.get("note_2", {})}
+    if state.is_msme:
+        note_2["msme_disclosure"] = (
+            "The entity is a Micro, Small and Medium Sized Entity as defined by ICAI "
+            "and has complied with Accounting Standards insofar as they are applicable."
+        )
+    schedules = build_note_schedules(
+        [
+            NoteScheduleInput(
+                ledger_id=str(classification.ledger_id),
+                ledger_name=classification.ledger_name,
+                icai_note=classification.icai_note,
+                icai_subclassification=classification.icai_subclassification,
+                closing_balance=classification.closing_balance,
+                requires_review=classification.requires_review,
+                confirmed=classification.confirmed,
+            )
+            for classification in classifications
+        ],
+        notes_json.get("schedules", {}),
+        inventory_items=[
+            InventorySourceInput(
+                item_name=row.item_name,
+                stock_group=row.stock_group,
+                opening_value=row.opening_value,
+                closing_value=row.closing_value,
+            )
+            for row in stock_summary
+        ],
+        receivable_bills=[
+            ReceivableBillInput(
+                party_name=row.party_name,
+                bill_number=row.bill_number,
+                outstanding_amount=row.outstanding_amount,
+                ageing_bucket=row.ageing_bucket,
+                is_secured=row.is_secured,
+                is_doubtful=row.is_doubtful,
+            )
+            for row in receivable_bills
+        ],
+        payable_bills=[
+            PayableBillInput(
+                party_name=row.party_name,
+                bill_number=row.bill_number,
+                outstanding_amount=row.outstanding_amount,
+                ageing_bucket=row.ageing_bucket,
+                is_msme=row.is_msme,
+            )
+            for row in payable_bills
+        ],
+        asset_sources=[
+            AssetSourceInput(
+                asset_name=row.asset_name,
+                asset_number=row.asset_number,
+                purchase_price=row.purchase_price,
+                current_value=row.current_value,
+                purchase_date=row.purchase_date.isoformat() if row.purchase_date else None,
+                depreciation_type=row.depreciation_type,
+                asset_account_id=row.asset_account_id,
+            )
+            for row in zoho_asset_references
+        ],
+    )
+    payload = {"note_1": note_1, "note_2": note_2}
+    for number in range(3, 31):
+        payload[f"note_{number}"] = schedules[f"note_{number}"]
+    _apply_preparation_profile_to_notes(
+        payload,
+        _preparation_profile_payload(entity, notes_json),
+    )
+    return payload
+
+
+def _applicability_payload(
+    state: EngagementStateRecord,
+    classifications: list[LedgerClassification],
+    notes: dict,
+) -> dict:
+    notes_json = state.notes_json or {}
+    disclosure_triggers = _disclosure_triggers(notes_json.get("schedules", {}))
+    visible_notes = {1, 2}
+    for classification in classifications:
+        note_number = _note_number(classification.icai_note)
+        if note_number is not None:
+            visible_notes.add(note_number)
+    applicability = build_note_applicability(
+        NoteApplicabilityContext(
+            is_msme=state.is_msme,
+            as18_as28_exempt=state.as18_as28_exempt,
+            as22_deferred_tax_exemption_availed=state.as22_deferred_tax_exemption_availed,
+            additional_disclosures=frozenset(disclosure_triggers),
+        )
+    )
+    payload: dict[str, bool] = {}
+    for number, definition in applicability.by_number.items():
+        payload[f"note_{number}"] = definition.visible or number in visible_notes
+    for number in range(3, 31):
+        note = notes.get(f"note_{number}", {})
+        if note.get("visible") is False and not note.get("rows"):
+            payload[f"note_{number}"] = False
+    if state.is_msme and state.as22_deferred_tax_exemption_availed:
+        payload["note_6"] = False
+    payload["cash_flow"] = state.cash_flow_included
+    payload["partners_remuneration_pnl"] = True
+    payload["deferred_tax_pnl"] = payload.get("note_6", False)
+    return payload
+
+
+def _disclosure_triggers(schedules: dict) -> frozenset[DisclosureTrigger]:
+    triggers: set[DisclosureTrigger] = set()
+    note_27 = schedules.get("note_27", {})
+    if _manual_disclosure_applicable(note_27.get("contingent_liabilities_details")):
+        triggers.add(DisclosureTrigger.CONTINGENCIES)
+    note_28 = schedules.get("note_28", {})
+    if _manual_disclosure_applicable(note_28.get("related_party_details")):
+        triggers.add(DisclosureTrigger.RELATED_PARTIES)
+    note_29 = schedules.get("note_29", {})
+    if _manual_disclosure_applicable(note_29.get("events_after_reporting_period")):
+        triggers.add(DisclosureTrigger.EVENTS_AFTER_REPORTING_PERIOD)
+    note_30 = schedules.get("note_30", {})
+    if _manual_disclosure_applicable(note_30.get("segment_information")):
+        triggers.add(DisclosureTrigger.SEGMENTS)
+    return frozenset(triggers)
+
+
+def _manual_disclosure_applicable(value: object) -> bool:
+    return isinstance(value, dict) and bool(value.get("applicable"))
+
+
+PARTNERSHIP_CONSTITUTIONS = {"PARTNERSHIP_REGISTERED", "PARTNERSHIP_UNREGISTERED"}
+OWNERSHIP_MODELS = {"PROPRIETOR", "PARTNERS", "KARTA", "TRUSTEES", "MEMBERS", "OWNERS"}
+PREPARATION_OPERATION_KEYS = (
+    "sells_goods",
+    "provides_services",
+    "has_inventory",
+    "trades_goods",
+    "manufactures_goods",
+)
+
+
+def _optional_bool(value: object) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        normalised = value.strip().lower()
+        if normalised in {"true", "1", "yes", "y", "on"}:
+            return True
+        if normalised in {"false", "0", "no", "n", "off"}:
+            return False
+    return None
+
+
+def _normalised_preparation_profile(profile: dict) -> dict:
+    operations = profile.get("operations", {})
+    if not isinstance(operations, dict):
+        operations = {}
+    normalised_operations = {}
+    for key in PREPARATION_OPERATION_KEYS:
+        if key in operations:
+            parsed_value = _optional_bool(operations[key])
+            if parsed_value is not None:
+                normalised_operations[key] = parsed_value
+    ownership = profile.get("ownership", {})
+    if not isinstance(ownership, dict):
+        ownership = {}
+    normalised_ownership = {}
+    model = ownership.get("model")
+    if model is not None:
+        model_value = str(model).strip().upper()
+        if model_value in OWNERSHIP_MODELS:
+            normalised_ownership["model"] = model_value
+    if "has_current_accounts" in ownership:
+        parsed_value = _optional_bool(ownership["has_current_accounts"])
+        if parsed_value is not None:
+            normalised_ownership["has_current_accounts"] = parsed_value
+    return {
+        "operations": normalised_operations,
+        "ownership": normalised_ownership,
+    }
+
+
+def _preparation_profile_payload(entity: ClientEntity, notes_json: dict) -> dict:
+    stored = _normalised_preparation_profile(notes_json.get("preparation_profile", {}))
+    ownership = dict(stored.get("ownership", {}))
+    operations = dict(stored.get("operations", {}))
+    if "model" not in ownership:
+        ownership["model"] = _default_ownership_model(entity.constitution)
+    if "has_current_accounts" not in ownership:
+        ownership["has_current_accounts"] = entity.constitution in PARTNERSHIP_CONSTITUTIONS
+    required_questions = _preparation_profile_required_questions(notes_json)
+    return {
+        "ownership": ownership,
+        "operations": operations,
+        "required_questions": required_questions,
+        "complete": not required_questions,
+    }
+
+
+def _preparation_profile_required_questions(notes_json: dict) -> list[str]:
+    stored = _normalised_preparation_profile(notes_json.get("preparation_profile", {}))
+    operations = dict(stored.get("operations", {}))
+    return [key for key in PREPARATION_OPERATION_KEYS if key not in operations]
+
+
+def _default_ownership_model(constitution: str) -> str:
+    if constitution == "PROPRIETORSHIP":
+        return "PROPRIETOR"
+    if constitution in PARTNERSHIP_CONSTITUTIONS:
+        return "PARTNERS"
+    if constitution == "HUF":
+        return "KARTA"
+    if constitution in {"TRUST_REGISTERED", "TRUST_UNREGISTERED"}:
+        return "TRUSTEES"
+    if constitution in {"SOCIETY_REGISTERED", "AOP", "BOI"}:
+        return "MEMBERS"
+    return "OWNERS"
+
+
+def _apply_preparation_profile_to_notes(notes: dict, profile: dict) -> None:
+    ownership = profile.get("ownership", {})
+    operations = profile.get("operations", {})
+    note_3 = notes["note_3"]
+    model = ownership.get("model", "OWNERS")
+    note_3["ownership_model"] = model
+    note_3["title"] = _note_3_title(model, bool(ownership.get("has_current_accounts")))
+    note_3["note_3a"]["label"] = _note_3a_label(model)
+    note_3["note_3b"]["visible"] = bool(ownership.get("has_current_accounts"))
+    if not note_3["note_3b"]["visible"] and not note_3["note_3b"].get("partners"):
+        note_3["note_3b"]["hidden_reason"] = "Current account schedule is not applicable."
+
+    if operations.get("has_inventory") is False and _decimal_note_total(notes["note_15"]) == 0:
+        notes["note_15"]["visible"] = False
+        notes["note_15"]["hidden_reason"] = "User confirmed that inventory is not applicable."
+    if operations.get("has_inventory") is False and _decimal_note_total(notes["note_22"]) == 0:
+        notes["note_22"]["visible"] = False
+        notes["note_22"]["hidden_reason"] = (
+            "User confirmed that inventory movements are not applicable."
+        )
+    if (
+        operations.get("sells_goods") is False
+        and operations.get("trades_goods") is False
+        and operations.get("manufactures_goods") is False
+        and _decimal_note_total(notes["note_21"]) == 0
+    ):
+        notes["note_21"]["visible"] = False
+        notes["note_21"]["hidden_reason"] = (
+            "User confirmed that goods/material purchase schedules are not applicable."
+        )
+    notes["note_19"]["line_item_applicability"] = {
+        "sale_of_products": operations.get("sells_goods"),
+        "sale_of_services": operations.get("provides_services"),
+    }
+
+
+def _note_3_title(model: str, has_current_accounts: bool) -> str:
+    if model == "PROPRIETOR":
+        return "Proprietor's Capital Account"
+    if model == "PARTNERS":
+        suffix = " and Current Accounts" if has_current_accounts else ""
+        return f"Partners' Capital{suffix}"
+    if model == "KARTA":
+        return "HUF Capital Account"
+    if model == "TRUSTEES":
+        return "Trust Corpus / Capital Fund"
+    if model == "MEMBERS":
+        return "Members' Funds"
+    return "Owners' Capital Account"
+
+
+def _note_3a_label(model: str) -> str:
+    return {
+        "PROPRIETOR": "Proprietor's Capital Account",
+        "PARTNERS": "Partners' Capital Account",
+        "KARTA": "HUF Capital Account",
+        "TRUSTEES": "Trust Corpus / Capital Fund",
+        "MEMBERS": "Members' Funds",
+    }.get(model, "Owners' Capital Account")
+
+
+def _decimal_note_total(note: dict) -> Decimal:
+    return Decimal(str(note.get("total_cy") or 0)).copy_abs()
+
+
+def _entity_payload(
+    entity: ClientEntity,
+    engagement: Engagement,
+    state: EngagementStateRecord,
+    compliance: EngagementComplianceProfile | None,
+) -> dict:
+    return {
+        "name": entity.name,
+        "trade_name": None,
+        "address": entity.address or "",
+        "pan": entity.pan,
+        "constitution": entity.constitution,
+        "nature_of_business": entity.nature_of_business or "",
+        "preparation_profile": _preparation_profile_payload(entity, state.notes_json or {}),
+        "registration_details": {},
+        "reporting_period": {
+            "start": engagement.period_start.isoformat(),
+            "end": engagement.period_end.isoformat(),
+            "is_first_year": state.is_first_year,
+            "is_short_period": False,
+        },
+        "comparative_period": {
+            "start": None,
+            "end": None,
+            "source": state.comparative_source,
+        },
+        "rounding_basis": state.rounding_basis,
+        "rounding_display_label": _rounding_label(state.rounding_basis),
+        "msme_determination": {
+            "is_msme": state.is_msme,
+            "criteria_answers": {},
+            "as18_as28_exempt": state.as18_as28_exempt,
+            "as22_deferred_tax_availed": state.as22_deferred_tax_exemption_availed,
+            "exemptions_availed": (
+                ["AS22"] if state.is_msme and state.as22_deferred_tax_exemption_availed else []
+            ),
+        },
+        "cash_flow_included": state.cash_flow_included,
+        "cash_flow_decline_reason": (state.notes_json or {}).get("cash_flow_decline_reason"),
+        "signatories": [] if compliance is None else [_signatory_payload(compliance)],
+        "ca_details": {} if compliance is None else _ca_payload(compliance),
+    }
+
+
+def _hard_blockers(
+    classifications: list[LedgerClassification],
+    notes: dict,
+    statements: dict,
+    compliance: EngagementComplianceProfile | None,
+    state: EngagementStateRecord,
+) -> list[dict]:
+    blockers: list[dict] = []
+    blockers.extend(_setup_state_blockers(state))
+    blockers.extend(_comparative_source_blockers(state))
+    blockers.extend(_rounding_basis_blockers(state, statements))
+    if not classifications:
+        blockers.append(
+            {
+                "code": "NO_CLASSIFICATIONS",
+                "severity": "ERROR",
+                "message": "No classifications are available.",
+            }
+        )
+    difference = sum((row.closing_balance for row in classifications), Decimal("0.00"))
+    if classifications and difference != Decimal("0.00"):
+        blockers.append(
+            {
+                "code": "TRIAL_BALANCE_NOT_TALLY",
+                "severity": "ERROR",
+                "message": f"Classified trial balance differs by {difference:.2f}.",
+            }
+        )
+    if any(row.icai_note == "UNCLASSIFIED" for row in classifications):
+        blockers.append(
+            {
+                "code": "UNCLASSIFIED_LEDGERS",
+                "severity": "ERROR",
+                "message": "Unclassified ledgers remain.",
+            }
+        )
+    if not notes["note_1"]["principal_activity"]:
+        blockers.append(
+            {
+                "code": "NOTE_1_ACTIVITY_REQUIRED",
+                "severity": "ERROR",
+                "message": "Note 1 principal activity is required.",
+            }
+        )
+    if not notes["note_2"]["basis_of_preparation"]:
+        blockers.append(
+            {
+                "code": "NOTE_2_BASIS_REQUIRED",
+                "severity": "ERROR",
+                "message": "Note 2 basis of preparation is required.",
+            }
+        )
+    required_profile_questions = _preparation_profile_required_questions(state.notes_json or {})
+    if required_profile_questions:
+        blockers.append(
+            {
+                "code": "PREPARATION_PROFILE_REQUIRED",
+                "severity": "ERROR",
+                "message": (
+                    "Entity operation profile is incomplete. Answer required preparation "
+                    f"questions: {', '.join(str(item) for item in required_profile_questions)}."
+                ),
+            }
+        )
+    blockers.extend(_note_2_policy_blockers(notes))
+    for number in range(3, 31):
+        note = notes.get(f"note_{number}", {})
+        for field_name in note.get("missing_manual_fields", []):
+            blockers.append(
+                {
+                    "code": _manual_field_blocker_code(number, field_name),
+                    "severity": "ERROR",
+                    "message": (
+                        f"Note {number} requires manual field '{field_name}' before draft export."
+                    ),
+                }
+            )
+        for validation_error in note.get("validation_errors", []):
+            blockers.append(
+                {
+                    "code": validation_error["code"],
+                    "severity": "ERROR",
+                    "message": validation_error["message"],
+                }
+            )
+    blockers.extend(_cross_note_inventory_blockers(notes))
+    blockers.extend(_cross_note_depreciation_blockers(notes))
+    balance_difference = _decimal_value(
+        statements.get("balance_sheet", {}).get("balance_difference_cy"),
+    )
+    if abs(balance_difference) > Decimal("0.01"):
+        blockers.append(
+            {
+                "code": "BALANCE_SHEET_NOT_BALANCED",
+                "severity": "ERROR",
+                "message": (
+                    "Prepared balance sheet totals do not balance; difference is "
+                    f"{balance_difference:.2f}."
+                ),
+            }
+        )
+    return blockers
+
+
+def _note_2_policy_blockers(notes: dict) -> list[dict]:
+    note_2 = notes.get("note_2", {})
+    policy_requirements = {
+        "use_of_estimates": (
+            True,
+            "NOTE_2_USE_OF_ESTIMATES_POLICY_REQUIRED",
+            "Note 2 use of estimates policy is required.",
+        ),
+        "revenue_recognition": (
+            _decimal_value(notes.get("note_19", {}).get("total_cy")) != Decimal("0.00"),
+            "NOTE_2_REVENUE_RECOGNITION_POLICY_REQUIRED",
+            "Note 2 revenue recognition policy is required when revenue is present.",
+        ),
+        "inventory_policy": (
+            _decimal_value(
+                notes.get("note_15", {}).get("inventory_breakup", {}).get("total_cy")
+            )
+            != Decimal("0.00")
+            or _decimal_value(notes.get("note_22", {}).get("change_in_inventory_cy"))
+            != Decimal("0.00"),
+            "NOTE_2_INVENTORY_POLICY_REQUIRED",
+            "Note 2 inventory policy is required when inventory notes are present.",
+        ),
+        "ppe_policy": (
+            _note_11_net_block(notes.get("note_11", {})) != Decimal("0.00")
+            or _decimal_value(notes.get("note_11", {}).get("total_cy")) != Decimal("0.00"),
+            "NOTE_2_PPE_POLICY_REQUIRED",
+            "Note 2 property, plant and equipment policy is required when Note 11 is present.",
+        ),
+        "depreciation_policy": (
+            _decimal_value(notes.get("note_25", {}).get("total_cy")) != Decimal("0.00"),
+            "NOTE_2_DEPRECIATION_POLICY_REQUIRED",
+            "Note 2 depreciation policy is required when depreciation expense is present.",
+        ),
+        "investments_policy": (
+            _abs_note_total(notes.get("note_12", {})) != Decimal("0.00"),
+            "NOTE_2_INVESTMENTS_POLICY_REQUIRED",
+            "Note 2 investments policy is required when investments are present.",
+        ),
+        "employee_benefits_policy": (
+            _abs_note_total(notes.get("note_23", {})) != Decimal("0.00"),
+            "NOTE_2_EMPLOYEE_BENEFITS_POLICY_REQUIRED",
+            "Note 2 employee benefits policy is required when employee costs are present.",
+        ),
+        "borrowing_costs_policy": (
+            _note_5_has_borrowings(notes.get("note_5", {}))
+            or _abs_note_total(notes.get("note_24", {})) != Decimal("0.00"),
+            "NOTE_2_BORROWING_COSTS_POLICY_REQUIRED",
+            (
+                "Note 2 borrowing costs policy is required when borrowings or finance "
+                "costs are present."
+            ),
+        ),
+        "foreign_currency_policy": (
+            _note_24_category_amount(notes.get("note_24", {}), "foreign_exchange_finance_cost")
+            != Decimal("0.00")
+            or _note_26_category_amount(notes.get("note_26", {}), "foreign_exchange_loss")
+            != Decimal("0.00"),
+            "NOTE_2_FOREIGN_CURRENCY_POLICY_REQUIRED",
+            "Note 2 foreign currency policy is required when foreign exchange items are present.",
+        ),
+        "tax_policy": (
+            True,
+            "NOTE_2_TAX_POLICY_REQUIRED",
+            "Note 2 taxes on income policy is required.",
+        ),
+        "provisions_policy": (
+            True,
+            "NOTE_2_PROVISIONS_POLICY_REQUIRED",
+            "Note 2 provisions and contingencies policy is required.",
+        ),
+        "related_party_policy": (
+            _manual_disclosure_applicable(
+                notes.get("note_28", {}).get("related_party_details"),
+            ),
+            "NOTE_2_RELATED_PARTY_POLICY_REQUIRED",
+            "Note 2 related-party policy is required when related-party disclosures apply.",
+        ),
+        "leases_policy": (
+            _note_5_has_finance_lease(notes.get("note_5", {}))
+            or _note_24_category_amount(notes.get("note_24", {}), "finance_lease_interest")
+            != Decimal("0.00")
+            or _note_11_has_leased_assets(notes.get("note_11", {})),
+            "NOTE_2_LEASES_POLICY_REQUIRED",
+            "Note 2 leases policy is required when lease balances or lease costs are present.",
+        ),
+    }
+    blockers = []
+    for policy_key, (is_required, code, message) in policy_requirements.items():
+        if is_required and not str(note_2.get(policy_key) or "").strip():
+            blockers.append({"code": code, "severity": "ERROR", "message": message})
+    return blockers
+
+
+def _note_5_has_borrowings(note_5: dict) -> bool:
+    return any(isinstance(row, dict) for row in note_5.get("borrowings", []))
+
+
+def _note_5_has_finance_lease(note_5: dict) -> bool:
+    return any(
+        isinstance(row, dict) and row.get("borrowing_kind") == "finance_lease_obligation"
+        for row in note_5.get("borrowings", [])
+    )
+
+
+def _note_11_has_leased_assets(note_11: dict) -> bool:
+    return _asset_section_has_leased_assets(note_11.get("tangible_assets", {})) or (
+        _asset_section_has_leased_assets(note_11.get("intangible_assets", {}))
+    )
+
+
+def _asset_section_has_leased_assets(section: object) -> bool:
+    if not isinstance(section, dict):
+        return False
+    return any(
+        isinstance(block, dict) and bool(block.get("has_leased_assets"))
+        for asset_class, block in section.items()
+        if asset_class != "total"
+    )
+
+
+def _note_24_category_amount(note_24: dict, category: str) -> Decimal:
+    return _decimal_value(note_24.get("categories", {}).get(category))
+
+
+def _note_26_category_amount(note_26: dict, category: str) -> Decimal:
+    return _decimal_value(note_26.get("categories", {}).get(category))
+
+
+def _note_11_net_block(note_11: dict) -> Decimal:
+    return (
+        _decimal_value(note_11.get("tangible_assets", {}).get("total", {}).get("net_block_cy"))
+        + _decimal_value(
+            note_11.get("intangible_assets", {}).get("total", {}).get("net_block_cy")
+        )
+        + _decimal_value(note_11.get("cwip", {}).get("closing_cy"))
+        + _decimal_value(note_11.get("intangible_assets_under_development", {}).get("closing_cy"))
+    )
+
+
+def _validation_overrides(notes_json: dict) -> dict[str, dict]:
+    raw_overrides = notes_json.get("validation_overrides", {})
+    if not isinstance(raw_overrides, dict):
+        return {}
+    overrides: dict[str, dict] = {}
+    for raw_code, raw_override in raw_overrides.items():
+        if not isinstance(raw_override, dict):
+            continue
+        code = _normalise_validation_code(str(raw_override.get("check_id") or raw_code))
+        reason = str(raw_override.get("override_reason", "")).strip()
+        overridden_by = str(raw_override.get("overridden_by", "")).strip()
+        overridden_at = str(raw_override.get("overridden_at", "")).strip()
+        if not reason or not overridden_by or not overridden_at:
+            continue
+        overrides[code] = {
+            "check_id": code,
+            "status": "OVERRIDDEN",
+            "override_reason": reason,
+            "overridden_by": overridden_by,
+            "overridden_at": overridden_at,
+        }
+    return overrides
+
+
+def _validation_override_policy_payload() -> dict:
+    return {
+        "allowed_codes": sorted(OVERRIDABLE_VALIDATION_CODES),
+        "reason_required": True,
+        "actor_audit_required": True,
+        "stale_override_detection": True,
+        "export_readiness_effect": (
+            "Only listed validation codes may be reviewer/admin overridden. Stored overrides "
+            "remove the matching effective hard blocker while the same code is still present; "
+            "stored overrides become stale, non-authoritative checks when the blocker is absent."
+        ),
+        "non_overridable_categories": NON_OVERRIDABLE_VALIDATION_CATEGORIES,
+    }
+
+
+def _effective_hard_blockers(
+    raw_blockers: list[dict],
+    validation_overrides: dict[str, dict],
+) -> list[dict]:
+    return [
+        blocker
+        for blocker in raw_blockers
+        if _normalise_validation_code(str(blocker.get("code", ""))) not in validation_overrides
+    ]
+
+
+def _validation_checks(
+    raw_blockers: list[dict],
+    validation_overrides: dict[str, dict],
+) -> list[dict]:
+    checks: list[dict] = []
+    active_codes: set[str] = set()
+    for blocker in raw_blockers:
+        code = _normalise_validation_code(str(blocker.get("code", "")))
+        active_codes.add(code)
+        override = validation_overrides.get(code)
+        checks.append(
+            {
+                "check_id": code,
+                "check_name": code.replace("_", " ").title(),
+                "severity": blocker.get("severity", "ERROR"),
+                "status": "OVERRIDDEN" if override else "FAIL",
+                "message": blocker.get("message"),
+                "override_reason": None if override is None else override["override_reason"],
+                "overridden_by": None if override is None else override["overridden_by"],
+                "overridden_at": None if override is None else override["overridden_at"],
+            }
+        )
+    for code, override in sorted(validation_overrides.items()):
+        if code in active_codes:
+            continue
+        checks.append(
+            {
+                "check_id": code,
+                "check_name": code.replace("_", " ").title(),
+                "severity": "INFO",
+                "status": "NOT_APPLICABLE",
+                "message": "Stored validation override is not applicable to current state.",
+                "override_reason": override["override_reason"],
+                "overridden_by": override["overridden_by"],
+                "overridden_at": override["overridden_at"],
+            }
+        )
+    return checks
+
+
+def _rounding_basis_blockers(state: EngagementStateRecord, statements: dict) -> list[dict]:
+    total_income = _decimal_value(
+        statements.get("profit_and_loss", {}).get("total_income_cy"),
+    )
+    try:
+        validate_rounding_basis(float(total_income), RoundingBasis(state.rounding_basis))
+    except (DomainValidationError, ValueError) as exc:
+        return [
+            {
+                "code": "ROUNDING_BASIS_INVALID",
+                "severity": "ERROR",
+                "message": str(exc),
+            }
+        ]
+    return []
+
+
+def _comparative_source_blockers(state: EngagementStateRecord) -> list[dict]:
+    try:
+        validate_comparative_source(
+            is_first_year=state.is_first_year,
+            source=ComparativeSource(state.comparative_source),
+        )
+    except (DomainValidationError, ValueError) as exc:
+        return [
+            {
+                "code": "COMPARATIVE_SOURCE_INVALID",
+                "severity": "ERROR",
+                "message": str(exc),
+            }
+        ]
+    return []
+
+
+def _normalised_cash_flow_statement(raw_statement: dict) -> dict:
+    return {
+        "operating_activities": float(
+            _decimal_value(raw_statement.get("operating_activities")),
+        ),
+        "investing_activities": float(
+            _decimal_value(raw_statement.get("investing_activities")),
+        ),
+        "financing_activities": float(
+            _decimal_value(raw_statement.get("financing_activities")),
+        ),
+        "net_change_in_cash": float(_decimal_value(raw_statement.get("net_change_in_cash"))),
+    }
+
+
+def _setup_state_blockers(state: EngagementStateRecord) -> list[dict]:
+    blockers: list[dict] = []
+    if not state.is_msme and state.as18_as28_exempt:
+        blockers.append(
+            {
+                "code": "AS18_AS28_EXEMPTION_INVALID",
+                "severity": "ERROR",
+                "message": "AS 18/AS 28 MSME exemption cannot be availed by a non-MSME entity.",
+            }
+        )
+    if not state.is_msme and state.as22_deferred_tax_exemption_availed:
+        blockers.append(
+            {
+                "code": "AS22_EXEMPTION_INVALID",
+                "severity": "ERROR",
+                "message": "AS 22 deferred tax exemption cannot be availed by a non-MSME entity.",
+            }
+        )
+    if not state.is_msme and not state.cash_flow_included:
+        decline_reason = str(
+            (state.notes_json or {}).get("cash_flow_decline_reason", "")
+        ).strip()
+        if not decline_reason:
+            blockers.append(
+                {
+                    "code": "CASH_FLOW_DECLINE_REASON_REQUIRED",
+                    "severity": "ERROR",
+                    "message": (
+                        "Non-MSME engagements must include a cash flow statement or "
+                        "record the reason for declining AS 3 cash flow preparation."
+                    ),
+                }
+            )
+    if state.cash_flow_included:
+        cash_flow_statement = (state.notes_json or {}).get("cash_flow_statement")
+        if not isinstance(cash_flow_statement, dict):
+            blockers.append(
+                {
+                    "code": "CASH_FLOW_STATEMENT_REQUIRED",
+                    "severity": "ERROR",
+                    "message": (
+                        "Cash flow statement data is required when cash flow is included."
+                    ),
+                }
+            )
+        else:
+            operating = _decimal_value(cash_flow_statement.get("operating_activities"))
+            investing = _decimal_value(cash_flow_statement.get("investing_activities"))
+            financing = _decimal_value(cash_flow_statement.get("financing_activities"))
+            net_change = _decimal_value(cash_flow_statement.get("net_change_in_cash"))
+            if abs((operating + investing + financing) - net_change) > Decimal("0.01"):
+                blockers.append(
+                    {
+                        "code": "CASH_FLOW_NET_CHANGE_MISMATCH",
+                        "severity": "ERROR",
+                        "message": (
+                            "Cash flow net change must equal operating, investing, "
+                            "and financing cash flows."
+                        ),
+                    }
+                )
+    return blockers
+
+
+def _cross_note_inventory_blockers(notes: dict) -> list[dict]:
+    note_15_categories = (
+        notes.get("note_15", {})
+        .get("inventory_breakup", {})
+        .get("categories", {})
+    )
+    note_22_closing = (
+        notes.get("note_22", {})
+        .get("inventories", {})
+        .get("closing", {})
+    )
+    if not isinstance(note_15_categories, dict) or not isinstance(note_22_closing, dict):
+        return []
+    mismatches: list[str] = []
+    for category in ("stock_in_trade", "work_in_progress", "finished_goods"):
+        note_15_value = _decimal_value(
+            note_15_categories.get(category, {}).get("current_year")
+            if isinstance(note_15_categories.get(category), dict)
+            else None
+        )
+        note_22_value = _decimal_value(note_22_closing.get(category))
+        if not _decimal_close(note_15_value, note_22_value):
+            mismatches.append(category.replace("_", " "))
+    if not mismatches:
+        return []
+    return [
+        {
+            "code": "NOTE_15_22_INVENTORY_LINKAGE_FAILED",
+            "severity": "ERROR",
+            "message": (
+                "Note 22 closing inventories must agree with Note 15 for: "
+                f"{', '.join(mismatches)}."
+            ),
+        }
+    ]
+
+
+def _cross_note_depreciation_blockers(notes: dict) -> list[dict]:
+    note_11 = notes.get("note_11", {})
+    note_25 = notes.get("note_25", {})
+    note_11_tangible = _decimal_value(
+        note_11.get("tangible_assets", {}).get("total", {}).get("depn_charge_cy")
+        if isinstance(note_11.get("tangible_assets"), dict)
+        else None
+    )
+    note_11_intangible = _decimal_value(
+        note_11.get("intangible_assets", {}).get("total", {}).get("depn_charge_cy")
+        if isinstance(note_11.get("intangible_assets"), dict)
+        else None
+    )
+    note_25_categories = note_25.get("categories", {})
+    if not isinstance(note_25_categories, dict):
+        return []
+    note_25_tangible = _decimal_value(note_25_categories.get("tangible_assets"))
+    note_25_intangible = _decimal_value(note_25_categories.get("intangible_assets"))
+    if (
+        note_11_tangible == Decimal("0.00")
+        and note_11_intangible == Decimal("0.00")
+        and note_25_tangible == Decimal("0.00")
+        and note_25_intangible == Decimal("0.00")
+    ):
+        return []
+    mismatches: list[str] = []
+    if not _decimal_close(note_11_tangible, note_25_tangible):
+        mismatches.append("tangible assets")
+    if not _decimal_close(note_11_intangible, note_25_intangible):
+        mismatches.append("intangible assets")
+    if not mismatches:
+        return []
+    return [
+        {
+            "code": "NOTE_11_25_DEPRECIATION_LINKAGE_FAILED",
+            "severity": "ERROR",
+            "message": (
+                "Note 25 depreciation and amortization expense must agree with "
+                f"Note 11 current-year depreciation/amortization for: {', '.join(mismatches)}."
+            ),
+        }
+    ]
+
+
+def _final_readiness_blockers(
+    *,
+    engagement_status: str,
+    hard_blockers: list[dict],
+    compliance: EngagementComplianceProfile | None,
+    applicability: dict,
+    note_review: dict,
+) -> list[dict]:
+    blockers = list(hard_blockers)
+    if engagement_status not in {"APPROVED", "EXPORTED"}:
+        blockers.append(
+            {
+                "code": "ENGAGEMENT_APPROVAL_REQUIRED",
+                "severity": "ERROR",
+                "message": "Final export requires reviewer approval of the engagement.",
+            }
+        )
+    if compliance is None:
+        blockers.append(
+            {
+                "code": "COMPLIANCE_PROFILE_REQUIRED",
+                "severity": "ERROR",
+                "message": "Final export requires signatory, CA, and UDIN details.",
+            }
+        )
+    pending_notes = _pending_final_note_reviews(applicability, note_review)
+    if pending_notes:
+        blockers.append(
+            {
+                "code": "NOTE_REVIEW_APPROVAL_REQUIRED",
+                "severity": "ERROR",
+                "message": (
+                    "Final export requires reviewer approval for applicable notes: "
+                    f"{', '.join(pending_notes[:10])}."
+                ),
+            }
+        )
+    return blockers
+
+
+def _pending_final_note_reviews(applicability: dict, note_review: dict) -> list[str]:
+    pending: list[str] = []
+    for number in range(1, 31):
+        note_key = f"note_{number}"
+        if not applicability.get(note_key):
+            continue
+        review = note_review.get(note_key, {})
+        if not isinstance(review, dict) or review.get("status") != "APPROVED":
+            pending.append(str(number))
+            continue
+        sections = review.get("sections", {})
+        if isinstance(sections, dict) and any(
+            isinstance(section, dict) and section.get("status") != "APPROVED"
+            for section in sections.values()
+        ):
+            pending.append(str(number))
+    return pending
+
+
+def _statements_payload(
+    notes: dict,
+    *,
+    cash_flow_included: bool,
+    cash_flow_statement: dict | None = None,
+) -> dict:
+    note_3 = notes["note_3"]
+    note_4 = notes["note_4"]
+    note_5 = notes["note_5"]
+    note_6 = notes["note_6"]
+    note_7 = notes["note_7"]
+    note_8 = notes["note_8"]
+    note_9 = notes["note_9"]
+    note_10 = notes["note_10"]
+    note_11 = notes["note_11"]
+    note_12 = notes["note_12"]
+    note_13 = notes["note_13"]
+    note_14 = notes["note_14"]
+    note_15 = notes["note_15"]
+    note_16 = notes["note_16"]
+    note_17 = notes["note_17"]
+    note_18 = notes["note_18"]
+
+    owners_funds = _abs_note_total(note_3) + _abs_note_total(note_4)
+    deferred_tax_net = _decimal_value(note_6.get("net_deferred_tax_liability_cy"))
+    long_term_provisions = _bucket_total(note_8, "long_term")
+    short_term_provisions = _bucket_total(note_8, "short_term")
+    non_current_liabilities = (
+        _decimal_value(note_5.get("long_term_total_cy"))
+        + max(deferred_tax_net, Decimal("0.00"))
+        + _abs_note_total(note_7)
+        + long_term_provisions
+    )
+    current_liabilities = (
+        _decimal_value(note_5.get("short_term_total_cy"))
+        + short_term_provisions
+        + _abs_note_total(note_9)
+        + _abs_note_total(note_10)
+    )
+    total_liabilities = owners_funds + non_current_liabilities + current_liabilities
+
+    non_current_assets = (
+        _asset_net_block(note_11, "tangible_assets")
+        + _asset_net_block(note_11, "intangible_assets")
+        + _decimal_value(note_11.get("cwip", {}).get("closing_cy"))
+        + _decimal_value(
+            note_11.get("intangible_assets_under_development", {}).get("closing_cy")
+        )
+        + _decimal_value(note_12.get("section_totals", {}).get("non_current", {}).get("total_cy"))
+        + _loan_advance_bucket_total(note_13, "long_term")
+        + _abs_note_total(note_14)
+        + abs(min(deferred_tax_net, Decimal("0.00")))
+    )
+    current_assets = (
+        _decimal_value(note_12.get("section_totals", {}).get("current", {}).get("total_cy"))
+        + _loan_advance_bucket_total(note_13, "short_term")
+        + _decimal_value(note_15.get("inventory_breakup", {}).get("total_cy"))
+        + _decimal_value(note_16.get("net_total_cy"))
+        + _decimal_value(
+            note_17.get("cash_and_cash_equivalents", {}).get("total_cy"),
+        )
+        + _decimal_value(note_17.get("other_bank_balances", {}).get("total_cy"))
+        + _abs_note_total(note_18)
+    )
+    total_assets = non_current_assets + current_assets
+
+    revenue = _abs_note_total(notes["note_19"])
+    other_income = _abs_note_total(notes["note_20"])
+    material_consumed = _decimal_value(notes["note_21"].get("total_cy"))
+    inventory_change = _decimal_value(notes["note_22"].get("inventory_change_expense_cy"))
+    employee_benefits = _abs_note_total(notes["note_23"])
+    finance_costs = _abs_note_total(notes["note_24"])
+    depreciation = _abs_note_total(notes["note_25"])
+    other_expenses = _abs_note_total(notes["note_26"])
+    total_income = revenue + other_income
+    total_expenses = (
+        material_consumed
+        + inventory_change
+        + employee_benefits
+        + finance_costs
+        + depreciation
+        + other_expenses
+    )
+    profit_before_tax = total_income - total_expenses
+    deferred_tax_charge = max(deferred_tax_net, Decimal("0.00"))
+    profit_loss_for_year = profit_before_tax - deferred_tax_charge
+
+    return {
+        "balance_sheet": {
+            "owners_funds_total_cy": float(owners_funds),
+            "owners_funds_total_py": None,
+            "non_current_liabilities_total_cy": float(non_current_liabilities),
+            "current_liabilities_total_cy": float(current_liabilities),
+            "total_liabilities_cy": float(total_liabilities),
+            "non_current_assets_total_cy": float(non_current_assets),
+            "current_assets_total_cy": float(current_assets),
+            "total_assets_cy": float(total_assets),
+            "balance_difference_cy": float(total_assets - total_liabilities),
+            "rounding_difference_cy": 0.0,
+        },
+        "profit_and_loss": {
+            "revenue_from_operations_cy": float(revenue),
+            "other_income_cy": float(other_income),
+            "total_income_cy": float(total_income),
+            "total_expenses_cy": float(total_expenses),
+            "profit_before_partners_remuneration_and_tax_cy": float(profit_before_tax),
+            "partners_remuneration_cy": 0.0,
+            "profit_before_tax_cy": float(profit_before_tax),
+            "current_tax_cy": 0.0,
+            "deferred_tax_cy": float(deferred_tax_charge),
+            "profit_loss_for_year_cy": float(profit_loss_for_year),
+        },
+        "cash_flow": (
+            _normalised_cash_flow_statement(cash_flow_statement or {})
+            if cash_flow_included
+            else None
+        ),
+    }
+
+
+def _abs_note_total(note: dict) -> Decimal:
+    return abs(_decimal_value(note.get("total_cy")))
+
+
+def _bucket_total(note: dict, bucket_name: str) -> Decimal:
+    bucket = note.get("buckets", {}).get(bucket_name, {})
+    if not isinstance(bucket, dict):
+        return Decimal("0.00")
+    return sum((_decimal_value(value) for value in bucket.values()), Decimal("0.00"))
+
+
+def _loan_advance_bucket_total(note: dict, term_prefix: str) -> Decimal:
+    buckets = note.get("buckets", {})
+    if not isinstance(buckets, dict):
+        return Decimal("0.00")
+    return sum(
+        (
+            sum((_decimal_value(value) for value in bucket.values()), Decimal("0.00"))
+            for name, bucket in buckets.items()
+            if str(name).startswith(term_prefix) and isinstance(bucket, dict)
+        ),
+        Decimal("0.00"),
+    )
+
+
+def _asset_net_block(note: dict, section_name: str) -> Decimal:
+    section = note.get(section_name, {})
+    if not isinstance(section, dict):
+        return Decimal("0.00")
+    return _decimal_value(section.get("total", {}).get("net_block_cy"))
+
+
+def _decimal_value(value: object) -> Decimal:
+    if value in {None, ""}:
+        return Decimal("0.00")
+    return Decimal(str(value))
+
+
+def _decimal_close(left: Decimal, right: Decimal) -> bool:
+    return abs(left - right) <= Decimal("0.01")
+
+
+def _source_files_by_ingestion(
+    session: Session,
+    *,
+    tenant_id: UUID,
+    engagement_id: UUID,
+) -> dict[UUID, list[RawIngestionSourceFile]]:
+    rows = session.scalars(
+        select(RawIngestionSourceFile)
+        .where(
+            RawIngestionSourceFile.tenant_id == tenant_id,
+            RawIngestionSourceFile.engagement_id == engagement_id,
+        )
+        .order_by(RawIngestionSourceFile.file_role)
+    )
+    grouped: dict[UUID, list[RawIngestionSourceFile]] = defaultdict(list)
+    for row in rows:
+        grouped[row.ingestion_id].append(row)
+    return grouped
+
+
+def _ingestion_payload(row: RawIngestion, source_files: list[RawIngestionSourceFile]) -> dict:
+    return {
+        "import_id": str(row.ingestion_id),
+        "imported_at": _iso(row.imported_at),
+        "format": row.source_channel.value,
+        "file_name": row.file_name,
+        "period": "CY",
+        "imported_by": str(row.imported_by),
+        "source_files": [_source_file_payload(file) for file in source_files],
+    }
+
+
+def _source_file_payload(row: RawIngestionSourceFile) -> dict:
+    return {
+        "file_role": row.file_role,
+        "file_name": row.file_name,
+        "object_key": row.object_key,
+        "sha256_hex": row.sha256_hex,
+        "byte_size": row.byte_size,
+        "is_primary": row.is_primary,
+    }
+
+
+def _prior_engagement_source_payload(state: EngagementStateRecord) -> dict | None:
+    payload = (state.notes_json or {}).get("prior_engagement_source")
+    return payload if isinstance(payload, dict) else None
+
+
+def _ledger_payload(row: NormalizedLedger) -> dict:
+    opening_balance = (
+        float(row.opening_balance) if row.opening_balance is not None else None
+    )
+    return {
+        "ledger_id": str(row.ledger_id),
+        "ledger_name": row.ledger_name,
+        "tally_parent_group": row.source_parent_group,
+        "tally_primary_group": None,
+        "opening_balance_cy": opening_balance,
+        "closing_balance_cy": float(row.closing_balance),
+        "closing_balance_py": None,
+        "is_control_account": False,
+    }
+
+
+def _trial_balance_summary_payload(
+    ledgers: list[NormalizedLedger],
+    ingestions: list[RawIngestion],
+) -> dict:
+    primary = ingestions[0] if ingestions else None
+    return trial_balance_summary(
+        (row.closing_balance for row in ledgers),
+        source_channel=primary.source_channel.value if primary is not None else None,
+        primary_file_name=primary.file_name if primary is not None else None,
+        primary_file_sha256=primary.sha256_hex if primary is not None else None,
+    )
+
+
+def _bill_rows(
+    session: Session,
+    *,
+    tenant_id: UUID,
+    engagement_id: UUID,
+    direction: str,
+) -> list[BillOutstandingRecord]:
+    return list(
+        session.scalars(
+            select(BillOutstandingRecord)
+            .where(
+                BillOutstandingRecord.tenant_id == tenant_id,
+                BillOutstandingRecord.engagement_id == engagement_id,
+                BillOutstandingRecord.direction == direction,
+            )
+            .order_by(BillOutstandingRecord.party_name, BillOutstandingRecord.bill_number)
+        )
+    )
+
+
+def _payable_bill_payload(row: BillOutstandingRecord) -> dict:
+    return {
+        "party_name": row.party_name,
+        "bill_number": row.bill_number or "",
+        "bill_date": row.bill_date.isoformat() if row.bill_date else None,
+        "due_date": row.due_date.isoformat() if row.due_date else None,
+        "outstanding_amount": float(row.outstanding_amount),
+        "is_msme": row.is_msme,
+        "ageing_days": row.ageing_days,
+        "ageing_bucket": row.ageing_bucket,
+        "source_channel": row.source_channel,
+    }
+
+
+def _receivable_bill_payload(row: BillOutstandingRecord) -> dict:
+    return {
+        "party_name": row.party_name,
+        "bill_number": row.bill_number or "",
+        "bill_date": row.bill_date.isoformat() if row.bill_date else None,
+        "due_date": row.due_date.isoformat() if row.due_date else None,
+        "outstanding_amount": float(row.outstanding_amount),
+        "is_secured": row.is_secured,
+        "is_doubtful": row.is_doubtful,
+        "ageing_days": row.ageing_days,
+        "ageing_bucket": row.ageing_bucket,
+        "source_channel": row.source_channel,
+    }
+
+
+def _stock_summary_payload(row: StockSummaryRecord) -> dict:
+    return {
+        "item_name": row.item_name,
+        "stock_group": row.stock_group,
+        "unit": row.unit or "",
+        "opening_qty": _optional_float(row.opening_qty),
+        "opening_value": _optional_float(row.opening_value),
+        "closing_qty": _optional_float(row.closing_qty),
+        "closing_value": _optional_float(row.closing_value),
+    }
+
+
+def _zoho_asset_reference_payload(row: ZohoAssetReferenceRecord) -> dict:
+    return {
+        "asset_name": row.asset_name,
+        "asset_number": row.asset_number,
+        "purchase_price": _optional_float(row.purchase_price),
+        "current_value": _optional_float(row.current_value),
+        "purchase_date": row.purchase_date.isoformat() if row.purchase_date else None,
+        "depreciation_type": row.depreciation_type,
+        "asset_account_id": row.asset_account_id,
+    }
+
+
+def _classification_payload(row: LedgerClassification) -> dict:
+    return {
+        "ledger_id": str(row.ledger_id),
+        "ledger_name": row.ledger_name,
+        "icai_note": row.icai_note,
+        "icai_subclassification": row.icai_subclassification,
+        "confidence": row.confidence.value,
+        "classification_source": row.classification_source.value,
+        "confirmed": row.confirmed,
+        "confirmed_by": str(row.reviewed_by) if row.reviewed_by else None,
+        "confirmed_at": _iso(row.reviewed_at),
+        "override_reason": row.override_reason,
+        "bifurcation": None,
+    }
+
+
+def _issue_payload(row: ImportIssueRecord) -> dict:
+    return {
+        "code": row.code,
+        "severity": row.severity,
+        "message": row.message,
+        "difference": float(row.difference) if row.difference is not None else None,
+    }
+
+
+def _export_payload(row: GeneratedExport) -> dict:
+    return {
+        "export_id": str(row.export_id),
+        "format": row.export_format.value,
+        "mode": row.mode.value,
+        "status": row.status.value,
+        "file_name": row.file_name,
+        "object_key": row.object_key,
+        "sha256_hex": row.sha256_hex,
+        "canonical_state_sha256": row.canonical_state_sha256,
+        "source_package_sha256": row.source_package_sha256,
+        "byte_size": row.byte_size,
+        "validation_summary": row.validation_summary,
+        "generated_by": str(row.generated_by),
+        "generated_at": _iso(row.generated_at),
+    }
+
+
+def _workflow_event_payload(row: EngagementWorkflowEvent) -> dict:
+    return {
+        "event_id": str(row.event_id),
+        "action": row.action,
+        "actor_id": str(row.actor_id),
+        "processor_id": str(row.processor_id) if row.processor_id else None,
+        "reviewer_id": str(row.reviewer_id) if row.reviewer_id else None,
+        "comment": row.comment,
+        "created_at": _iso(row.created_at),
+    }
+
+
+def _signatory_payload(profile: EngagementComplianceProfile) -> dict:
+    return {
+        "name": profile.entity_signatory_name or "",
+        "designation": profile.entity_signatory_designation or "",
+        "place": profile.entity_signing_place or "",
+        "date": profile.entity_signing_date.isoformat() if profile.entity_signing_date else None,
+    }
+
+
+def _ca_payload(profile: EngagementComplianceProfile) -> dict:
+    return {
+        "ca_name": profile.ca_name or "",
+        "membership_number": profile.ca_membership_number or "",
+        "firm_registration_number": profile.firm_registration_number,
+        "place": profile.ca_signing_place or "",
+        "date": profile.ca_signing_date.isoformat() if profile.ca_signing_date else None,
+        "udin": profile.udin,
+    }
+
+
+def _scoped_engagement(session: Session, *, tenant_id: UUID, engagement_id: UUID) -> Engagement:
+    engagement = session.scalar(
+        select(Engagement).where(
+            Engagement.tenant_id == tenant_id,
+            Engagement.engagement_id == engagement_id,
+        )
+    )
+    if engagement is None:
+        raise ValueError("Engagement not found.")
+    return engagement
+
+
+def _scoped_entity(session: Session, *, tenant_id: UUID, entity_id: UUID) -> ClientEntity:
+    entity = session.scalar(
+        select(ClientEntity).where(
+            ClientEntity.tenant_id == tenant_id,
+            ClientEntity.entity_id == entity_id,
+        )
+    )
+    if entity is None:
+        raise ValueError("Entity not found.")
+    return entity
+
+
+def _note_number(icai_note: str) -> int | None:
+    if not icai_note.startswith("NOTE_"):
+        return None
+    suffix = icai_note.removeprefix("NOTE_")
+    digits = ""
+    for character in suffix:
+        if character.isdigit():
+            digits += character
+        else:
+            break
+    return int(digits) if digits else None
+
+
+def _rounding_label(rounding_basis: str) -> str:
+    labels = {
+        "FULL_RUPEES": "Amount in Rs.",
+        "HUNDREDS": "Amount in Rs. hundreds",
+        "THOUSANDS": "Amount in Rs. thousands",
+        "LAKHS": "Amount in Rs. lakhs",
+        "MILLIONS": "Amount in Rs. millions",
+        "CRORES": "Amount in Rs. crores",
+    }
+    return labels.get(rounding_basis, rounding_basis)
+
+
+def _manual_field_blocker_code(note_number: int, field_name: str) -> str:
+    labels = {
+        (5, "security_terms"): "NOTE_5_SECURITY_TERMS_REQUIRED",
+        (5, "repayment_terms"): "NOTE_5_REPAYMENT_TERMS_REQUIRED",
+        (9, "msmed_details"): "NOTE_9_MSMED_DETAILS_REQUIRED",
+        (9, "principal_outstanding"): "NOTE_9_MSMED_DETAILS_REQUIRED",
+        (9, "interest_outstanding"): "NOTE_9_MSMED_DETAILS_REQUIRED",
+        (9, "interest_paid"): "NOTE_9_MSMED_DETAILS_REQUIRED",
+        (9, "payments_beyond_appointed_day"): "NOTE_9_MSMED_DETAILS_REQUIRED",
+        (9, "interest_accrued_unpaid"): "NOTE_9_MSMED_DETAILS_REQUIRED",
+        (9, "further_interest_due"): "NOTE_9_MSMED_DETAILS_REQUIRED",
+        (11, "ppe_schedule"): "NOTE_11_PPE_SCHEDULE_REQUIRED",
+        (6, "deferred_tax_schedule"): "NOTE_6_DEFERRED_TAX_SCHEDULE_REQUIRED",
+        (27, "contingent_liabilities_details"): "NOTE_27_CONTINGENCIES_REQUIRED",
+        (28, "related_party_parties"): "NOTE_28_RELATED_PARTIES_REQUIRED",
+        (28, "related_party_transactions"): "NOTE_28_RELATED_PARTY_TRANSACTIONS_REQUIRED",
+        (29, "events_after_reporting_period"): "NOTE_29_EVENTS_REQUIRED",
+        (30, "segment_information"): "NOTE_30_SEGMENT_INFORMATION_REQUIRED",
+    }
+    return labels.get(
+        (note_number, field_name),
+        f"NOTE_{note_number}_{_path_safe_code_part(field_name)}_REQUIRED",
+    )
+
+
+def _path_safe_code_part(value: str) -> str:
+    cleaned = re.sub(r"[^A-Z0-9]+", "_", value.upper()).strip("_")
+    return cleaned or "FIELD"
+
+
+def _iso(value: datetime | None) -> str | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    return value.isoformat()
+
+
+def _optional_float(value: Decimal | None) -> float | None:
+    return float(value) if value is not None else None

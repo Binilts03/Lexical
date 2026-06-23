@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nce-fs-engine-backend"
+version = "0.1.0"
+description = "FastAPI backend for the NCE Financial Statement Preparation Engine"
+requires-python = ">=3.11"
+dependencies = [
+  "alembic>=1.13",
+  "boto3>=1.34",
+  "fastapi>=0.111",
+  "jsonschema>=4.22",
+  "lxml>=5.2",
+  "openpyxl>=3.1",
+  "bcrypt>=4,<5",
+  "passlib[bcrypt]>=1.7",
+  "psycopg[binary]>=3.2",
+  "pydantic-settings>=2.3",
+  "python-jose[cryptography]>=3.3",
+  "python-multipart>=0.0.9",
+  "reportlab>=4.4",
+  "sqlalchemy>=2.0",
+  "uvicorn[standard]>=0.30"
+]
+
+[project.optional-dependencies]
+dev = [
+  "httpx>=0.27",
+  "mypy>=1.10",
+  "pypdf>=4.3",
+  "pytest>=8.2",
+  "pytest-asyncio>=0.23",
+  "ruff>=0.5"
+]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+python_version = "3.11"
+plugins = []
+strict = true
+ignore_missing_imports = true
