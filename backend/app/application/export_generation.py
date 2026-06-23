@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import warnings
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -444,7 +445,14 @@ def _build_xlsx_export(
 def _load_official_icai_template():
     for candidate in OFFICIAL_ICAI_TEMPLATE_CANDIDATES:
         if candidate.exists():
-            return load_workbook(candidate, keep_links=False)
+            with warnings.catch_warnings():
+                warnings.filterwarnings(
+                    "ignore",
+                    message=r"Print area cannot be set to Defined name: 'Balance Sheet'!\$A:\$F\.",
+                    category=UserWarning,
+                    module="openpyxl.reader.workbook",
+                )
+                return load_workbook(candidate, keep_links=False)
     searched = ", ".join(str(path) for path in OFFICIAL_ICAI_TEMPLATE_CANDIDATES)
     raise ValueError(
         f"Official ICAI illustrative workbook template is missing. Checked: {searched}."

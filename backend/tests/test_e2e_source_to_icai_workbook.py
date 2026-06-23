@@ -20,7 +20,10 @@ from app.application.classification_persistence import (
 )
 from app.application.connected_imports import persist_connected_zoho_import
 from app.application.engagement_state import build_engagement_state, upsert_engagement_state
-from app.application.export_generation import generate_engagement_export
+from app.application.export_generation import (
+    _load_official_icai_template,
+    generate_engagement_export,
+)
 from app.application.ingestion import (
     InMemoryObjectStorage,
     receive_tally_package_ingestion,
@@ -780,11 +783,7 @@ def _assert_generated_workbook_uses_icai_template_source(content: bytes) -> None
             name.startswith("xl/externalLinks/") for name in archive.namelist()
         )
     generated = load_workbook(BytesIO(content), data_only=False)
-    source_template = Path("D:/NCE_FS_Engine/75640asb61187a.xlsx")
-    if not source_template.exists():
-        source_template = Path("docs/handoff/75640asb61187a.xlsx")
-    assert source_template.exists()
-    official = load_workbook(source_template, data_only=False)
+    official = _load_official_icai_template()
     for defined_name_key in list(generated.defined_names):
         defined_name = generated.defined_names[defined_name_key]
         target = str(getattr(defined_name, "attr_text", "") or "")

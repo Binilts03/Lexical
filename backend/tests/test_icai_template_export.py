@@ -1,3 +1,4 @@
+import warnings
 from collections.abc import Iterator
 from io import BytesIO
 
@@ -8,9 +9,23 @@ from test_exports_api import _add_compliance_profile, _seed_exportable_engagemen
 
 from app.api.auth import create_access_token
 from app.api.ingestions import get_object_storage
+from app.application.export_generation import _load_official_icai_template
 from app.application.ingestion import InMemoryObjectStorage
 from app.main import app
 from app.persistence.session import get_session
+
+
+def test_official_template_load_does_not_leak_known_print_area_warning() -> None:
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        workbook = _load_official_icai_template()
+
+    assert "Balance Sheet" in workbook.sheetnames
+    assert not [
+        warning
+        for warning in caught
+        if "Print area cannot be set to Defined name" in str(warning.message)
+    ]
 
 
 def test_xlsx_export_uses_icai_illustrative_workbook_template_dimensions() -> None:
