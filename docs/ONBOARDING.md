@@ -32,7 +32,7 @@ This repository is the product foundation for an ICAI Guidance Note-compliant fi
 | `backend/tests/` | Backend tests |
 | `docs/handoff/` | Original handoff/source artifacts |
 | `docs/superpowers/plans/` | Agent implementation plans |
-| `agent/skills/` | Repo-local downloaded and project-specific agent skills |
+| `.agents/skills/` | Repo-local downloaded and project-specific agent skills discovered by Codex |
 
 ## Request Lifecycle
 
@@ -51,7 +51,7 @@ This repository is the product foundation for an ICAI Guidance Note-compliant fi
 
 ## Agent Skill Usage
 
-- Do not start UI work until the backend contract is complete enough for the preparation workflow. When frontend work resumes, start with `frontend-design` plus `ui-ux-pro-max`; the product should remain a dense, professional CA compliance workspace rather than a marketing dashboard.
+- Do not start UI work until the backend contract is complete enough for the preparation workflow. When frontend work resumes, start with `frontend-design`; the product should remain a dense, professional CA compliance workspace rather than a marketing dashboard.
 - Use `webapp-testing` for browser verification only after a new frontend exists.
 - Use `xlsx` when implementing Excel exports. Financial statement workbooks must keep formulas live, use professional formatting, and be recalculated/checked for formula errors before delivery.
 - Use `docx` and `doc-coauthoring` when implementing Word-style report drafts, review packs, or coauthored narrative deliverables.

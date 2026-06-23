@@ -104,9 +104,9 @@ to canonical backend state; do not reintroduce browser-only client or engagement
 
 ## Agent Skills
 
-Repo-local agent skills live in `agent/skills/`. Downloaded skills from the Anthropic skills repository are retained there with source metadata in `agent/skills/README.md`.
+Repo-local agent skills live in `.agents/skills/` so Codex can discover them in local and web/cloud sessions. Downloaded skills from the Anthropic skills repository are retained there with source metadata in `.agents/skills/README.md`.
 
-- Use `frontend-design` and `ui-ux-pro-max` only when rebuilding a fresh frontend against a stable backend contract.
+- Use `frontend-design` only when rebuilding a fresh frontend against a stable backend contract.
 - Use `webapp-testing` for browser verification after the new frontend exists.
 - Use `xlsx`, `docx`, and `pdf` for generated workbook, document, and PDF workflows.
 - Use `nce-fs-output-generation` for ICAI NCE-specific Excel/PDF/document export rules, handoff-document alignment, and export validation gates.

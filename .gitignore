@@ -1,5 +1,4 @@
 .venv/
-.agents/
 .kilo/
 .playwright-mcp/
 .pnpm-store/
