@@ -47,6 +47,32 @@ def test_tally_ledger_master_normalises_ledgers_to_signed_internal_format() -> N
     assert result.preprocessing_notice_acknowledgement_required is True
 
 
+def test_tally_xml_parser_ignores_comments_during_tree_walks() -> None:
+    result = parse_tally_import(
+        ledger_master_xml=b"""
+        <ENVELOPE>
+          <!-- Tally exports often include human-readable report headers. -->
+          <BODY>
+            <LEDGER>
+              <NAME>Cash</NAME>
+              <PARENT>Cash-in-Hand</PARENT>
+              <CLOSINGBALANCE>-1000</CLOSINGBALANCE>
+            </LEDGER>
+            <LEDGER>
+              <NAME>Capital</NAME>
+              <PARENT>Capital Account</PARENT>
+              <CLOSINGBALANCE>1000</CLOSINGBALANCE>
+            </LEDGER>
+          </BODY>
+        </ENVELOPE>
+        """,
+        engagement_period_end=date(2026, 3, 31),
+        entity_constitution="TRUST_REGISTERED",
+    )
+
+    assert [ledger.ledger_name for ledger in result.ledgers] == ["Cash", "Capital"]
+
+
 def test_tally_xml_rejects_malformed_payload_without_recovery() -> None:
     with pytest.raises(ImportHardBlock) as exc_info:
         parse_tally_import(

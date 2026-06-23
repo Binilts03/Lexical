@@ -443,4 +443,6 @@ def _first_amount(element: etree._Element, child_names: tuple[str, ...]) -> floa
 
 
 def _local_name(element: etree._Element) -> str:
+    if not isinstance(element.tag, str):
+        return ""
     return str(etree.QName(element).localname).upper()
