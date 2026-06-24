@@ -387,6 +387,73 @@ def test_tally_trial_balance_export_response_parses_official_dsp_rows() -> None:
     assert result.issues[0].code == "TALLY_TRIAL_BALANCE_OPENING_BALANCES_REQUIRED"
 
 
+def test_tally_trial_balance_report_prunes_subtotals_and_preserves_signed_cells() -> None:
+    trial_balance_xml = b"""
+    <ENVELOPE>
+      <DSPACCNAME><DSPDISPNAME>Capital Account</DSPDISPNAME></DSPACCNAME>
+      <DSPACCINFO>
+        <DSPCLDRAMT><DSPCLDRAMTA></DSPCLDRAMTA></DSPCLDRAMT>
+        <DSPCLCRAMT><DSPCLCRAMTA>300.00</DSPCLCRAMTA></DSPCLCRAMT>
+      </DSPACCINFO>
+      <DSPACCNAME><DSPDISPNAME>Partner A</DSPDISPNAME></DSPACCNAME>
+      <DSPACCINFO>
+        <DSPCLDRAMT><DSPCLDRAMTA></DSPCLDRAMTA></DSPCLDRAMT>
+        <DSPCLCRAMT><DSPCLCRAMTA>100.00</DSPCLCRAMTA></DSPCLCRAMT>
+      </DSPACCINFO>
+      <DSPACCNAME><DSPDISPNAME>Partner B</DSPDISPNAME></DSPACCNAME>
+      <DSPACCINFO>
+        <DSPCLDRAMT><DSPCLDRAMTA></DSPCLDRAMTA></DSPCLDRAMT>
+        <DSPCLCRAMT><DSPCLCRAMTA>200.00</DSPCLCRAMTA></DSPCLCRAMT>
+      </DSPACCINFO>
+      <DSPACCNAME><DSPDISPNAME>Sales Accounts</DSPDISPNAME></DSPACCNAME>
+      <DSPACCINFO>
+        <DSPCLDRAMT><DSPCLDRAMTA></DSPCLDRAMTA></DSPCLDRAMT>
+        <DSPCLCRAMT><DSPCLCRAMTA>90.00</DSPCLCRAMTA></DSPCLCRAMT>
+      </DSPACCINFO>
+      <DSPACCNAME><DSPDISPNAME>Sales Bills to Make</DSPDISPNAME></DSPACCNAME>
+      <DSPACCINFO>
+        <DSPCLDRAMT><DSPCLDRAMTA></DSPCLDRAMTA></DSPCLDRAMT>
+        <DSPCLCRAMT><DSPCLCRAMTA>-10.00</DSPCLCRAMTA></DSPCLCRAMT>
+      </DSPACCINFO>
+      <DSPACCNAME><DSPDISPNAME>Sales</DSPDISPNAME></DSPACCNAME>
+      <DSPACCINFO>
+        <DSPCLDRAMT><DSPCLDRAMTA></DSPCLDRAMTA></DSPCLDRAMT>
+        <DSPCLCRAMT><DSPCLCRAMTA>100.00</DSPCLCRAMTA></DSPCLCRAMT>
+      </DSPACCINFO>
+      <DSPACCNAME><DSPDISPNAME>Purchase Accounts</DSPDISPNAME></DSPACCNAME>
+      <DSPACCINFO>
+        <DSPCLDRAMT><DSPCLDRAMTA>-390.00</DSPCLDRAMTA></DSPCLDRAMT>
+        <DSPCLCRAMT><DSPCLCRAMTA></DSPCLCRAMTA></DSPCLCRAMT>
+      </DSPACCINFO>
+      <DSPACCNAME><DSPDISPNAME>Purchase Bills to Come</DSPDISPNAME></DSPACCNAME>
+      <DSPACCINFO>
+        <DSPCLDRAMT><DSPCLDRAMTA>10.00</DSPCLDRAMTA></DSPCLDRAMT>
+        <DSPCLCRAMT><DSPCLCRAMTA></DSPCLCRAMTA></DSPCLCRAMT>
+      </DSPACCINFO>
+      <DSPACCNAME><DSPDISPNAME>Purchase</DSPDISPNAME></DSPACCNAME>
+      <DSPACCINFO>
+        <DSPCLDRAMT><DSPCLDRAMTA>-400.00</DSPCLDRAMTA></DSPCLDRAMT>
+        <DSPCLCRAMT><DSPCLCRAMTA></DSPCLCRAMTA></DSPCLCRAMT>
+      </DSPACCINFO>
+    </ENVELOPE>
+    """
+
+    result = parse_tally_import(
+        trial_balance_xml=trial_balance_xml,
+        engagement_period_end=date(2026, 3, 31),
+        entity_constitution="PROPRIETORSHIP",
+    )
+
+    assert [(row.ledger_name, row.closing_balance) for row in result.ledgers] == [
+        ("Partner A", 100.0),
+        ("Partner B", 200.0),
+        ("Sales Bills to Make", -10.0),
+        ("Sales", 100.0),
+        ("Purchase Bills to Come", 10.0),
+        ("Purchase", -400.0),
+    ]
+
+
 def test_excel_csv_import_validates_debit_credit_columns_and_signed_convention() -> None:
     csv_bytes = (
         b"Ledger Name,Parent Group,Debit,Credit,Opening Balance\n"
