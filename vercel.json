@@ -1,0 +1,28 @@
+{
+  "installCommand": "npm --prefix frontend ci",
+  "buildCommand": "python -m pip install -r requirements.txt && PYTHONPATH=backend python -m alembic -c backend/alembic.ini upgrade head && npm --prefix frontend run build",
+  "outputDirectory": "frontend/dist",
+  "functions": {
+    "api/index.py": {
+      "excludeFiles": "{.git/**,.tmp/**,artifacts/**,backend/tests/**,docs/**,frontend/**}"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/auth/(.*)",
+      "destination": "/api/index.py"
+    },
+    {
+      "source": "/engine/(.*)",
+      "destination": "/api/index.py"
+    },
+    {
+      "source": "/health",
+      "destination": "/api/index.py"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ]
+}

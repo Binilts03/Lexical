@@ -42,8 +42,15 @@ export interface ComplianceFields extends Record<string, string> {
 }
 
 export const workflowStages: Stage[] = ["Data Ingestion", "User Data", "Draft Preview", "Approval & Final"];
+
+const configuredApiBaseUrl = (import.meta as unknown as { env?: { VITE_API_BASE_URL?: string } }).env?.VITE_API_BASE_URL;
+const browserHostname = globalThis.location?.hostname ?? "";
+
 export const apiBaseUrl =
-  ((import.meta as unknown as { env?: { VITE_API_BASE_URL?: string } }).env?.VITE_API_BASE_URL ?? "http://127.0.0.1:8000").replace(/\/$/, "");
+  (configuredApiBaseUrl ??
+    (browserHostname === "localhost" || browserHostname === "127.0.0.1"
+      ? "http://127.0.0.1:8000"
+      : "")).replace(/\/$/, "");
 
 export const emptyFirm: FirmProfile = {
   adminEmail: "",
