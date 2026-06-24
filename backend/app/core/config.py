@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     s3_secret_access_key: str = "nce_minio_password"
     s3_bucket: str = "nce-fs-engine-local"
     s3_region: str = "ap-south-1"
+    supabase_url: str | None = None
+    supabase_service_role_key: str | None = None
+    supabase_storage_bucket: str = "nce-fs-engine"
 
     secret_key: str = DEFAULT_LOCAL_SECRET_KEY
     access_token_expire_minutes: int = 30
@@ -60,6 +63,13 @@ class Settings(BaseSettings):
                 raise ValueError("S3_SECRET_ACCESS_KEY must be set to a production value.")
             if self.s3_bucket in {"", "nce-fs-engine-local"}:
                 raise ValueError("S3_BUCKET must be set to a production bucket.")
+        if self.object_storage_backend == "supabase":
+            if not self.supabase_url or "localhost" in self.supabase_url:
+                raise ValueError("SUPABASE_URL must be set to a production Supabase project URL.")
+            if not self.supabase_service_role_key or self.supabase_service_role_key.startswith("replace-with-"):
+                raise ValueError("SUPABASE_SERVICE_ROLE_KEY must be set to a production value.")
+            if not self.supabase_storage_bucket:
+                raise ValueError("SUPABASE_STORAGE_BUCKET must be set to a production bucket.")
         return self
 
     @property
