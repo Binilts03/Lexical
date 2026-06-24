@@ -2,6 +2,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.core.config import DEFAULT_LOCAL_SECRET_KEY, Settings
+from app.persistence.session import _sqlalchemy_database_url
 
 
 def test_deployment_environment_rejects_default_secret_key() -> None:
@@ -57,3 +58,14 @@ def test_deployment_environment_accepts_explicit_production_settings() -> None:
     )
 
     assert settings.openapi_docs_enabled is False
+
+
+def test_render_postgres_urls_use_installed_psycopg_driver() -> None:
+    assert (
+        _sqlalchemy_database_url("postgres://user:pass@host:5432/db")
+        == "postgresql+psycopg://user:pass@host:5432/db"
+    )
+    assert (
+        _sqlalchemy_database_url("postgresql://user:pass@host:5432/db")
+        == "postgresql+psycopg://user:pass@host:5432/db"
+    )
