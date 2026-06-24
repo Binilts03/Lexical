@@ -10,7 +10,7 @@ interface AuthPageProps {
   clientForm: typeof defaultClientForm;
   error: string | null;
   firm: FirmProfile;
-  mode: "login" | "setup";
+  mode: "login" | "signup";
   onCreateClient: () => void;
   onOpenLogin: () => void;
   onOpenSetup: () => void;
@@ -43,8 +43,8 @@ export function AuthPage({
     <main className="auth-page">
       <section className="auth-shell" aria-label="Account access">
         <div className="auth-brand">
-          <strong><span>S</span> K & Co.</strong>
-          <small>Chartered Accountants</small>
+          <strong><span>NCE</span> FS Engine</strong>
+          <small>Developed by CA Binil Thomas Scaria</small>
         </div>
         {mode === "login" ? (
           <div className="auth-grid single">
@@ -58,9 +58,9 @@ export function AuthPage({
             </button>
           </section>
             <section className="panel auth-card">
-              <h1>New firm setup</h1>
-              <p className="muted">Create the first client engagement, processor, and reviewer before preparing financial statements.</p>
-              <button onClick={onOpenSetup} type="button">Create first engagement</button>
+              <h1>Sign up</h1>
+              <p className="muted">Create your CA firm account, first client engagement, processor, and reviewer.</p>
+              <button onClick={onOpenSetup} type="button">Sign up</button>
             </section>
           </div>
         ) : (

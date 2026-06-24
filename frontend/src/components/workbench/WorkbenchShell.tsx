@@ -68,6 +68,7 @@ export function WorkbenchShell({
   state,
   teamForm,
 }: WorkbenchShellProps) {
+  const avatarLabel = initials(firm.adminName || firm.firmName || "CA");
   const menuItems: Array<{ badge?: number; icon: ReactNode; section: AppSection; label: string }> = [
     { icon: <FolderOpen size={17} />, label: "Engagements", section: "engagements" },
     { icon: <LayoutDashboard size={17} />, label: "Dashboard", section: "dashboard" },
@@ -85,8 +86,8 @@ export function WorkbenchShell({
       <aside className="app-nav">
         <div className="nav-brand">
           <div>
-            <strong><span>S</span> K & Co.</strong>
-            <small>Chartered Accountants</small>
+            <strong><span>NCE</span> FS Engine</strong>
+            <small>Developed by CA Binil Thomas Scaria</small>
           </div>
           <Menu aria-hidden="true" size={20} />
         </div>
@@ -113,7 +114,7 @@ export function WorkbenchShell({
           <div className="context-actions">
             <HelpCircle size={19} />
             <Bell size={19} />
-            <span className="avatar">NS</span>
+            <span className="avatar">{avatarLabel}</span>
             <button aria-label="Sign out" className="icon-button" disabled={busy} onClick={onSignOut} type="button"><LogOut size={16} /></button>
             <button className="setup-menu" onClick={() => onNavigateSection("settings")} type="button"><Settings size={16} />Engagement Setup<ChevronDown size={16} /></button>
           </div>
@@ -207,3 +208,12 @@ const stageSubtitles: Record<Stage, string> = {
   "Draft Preview": "Review financial statements",
   "User Data": "Additional schedules & inputs",
 };
+
+function initials(value: string) {
+  return value
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase())
+    .join("") || "CA";
+}

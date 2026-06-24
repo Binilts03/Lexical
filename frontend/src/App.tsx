@@ -446,15 +446,15 @@ export function App() {
         clientForm={clientForm}
         error={feedback?.scope === "client" ? feedback.message : null}
         firm={firm}
-        mode={route.publicPage === "setup" ? "setup" : "login"}
+        mode={route.publicPage === "signup" ? "signup" : "login"}
         onCreateClient={createClientEngagement}
         onOpenLogin={() => {
           setRoute(routeFromPath("/login"));
           pushRoute("/login");
         }}
         onOpenSetup={() => {
-          setRoute(routeFromPath("/setup"));
-          pushRoute("/setup");
+          setRoute(routeFromPath("/signup"));
+          pushRoute("/signup");
         }}
         onSignIn={signIn}
         setAuthForm={setAuthForm}

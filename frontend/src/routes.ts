@@ -1,7 +1,7 @@
 import type { Stage } from "./workflow/model";
 
 export type AppSection = "dashboard" | "clients" | "engagements" | "documents" | "tasks" | "review-points" | "approvals" | "reports" | "settings";
-export type PublicPage = "login" | "setup";
+export type PublicPage = "login" | "signup";
 export type AppRoute = { publicPage: PublicPage | null; section: AppSection; stage: Stage };
 
 export const stagePaths: Record<Stage, string> = {
@@ -35,6 +35,7 @@ export function isKnownPath(pathname: string) {
     pathname === "/" ||
     pathname === "/login" ||
     pathname === "/setup" ||
+    pathname === "/signup" ||
     Object.values(stagePaths).includes(pathname) ||
     Object.values(sectionPaths).includes(pathname) ||
     Object.keys(legacyStagePaths).includes(pathname)
@@ -43,7 +44,7 @@ export function isKnownPath(pathname: string) {
 
 export function routeFromPath(pathname: string): AppRoute {
   if (pathname === "/" || pathname === "/login") return { publicPage: "login", section: "engagements", stage: "Data Ingestion" };
-  if (pathname === "/setup") return { publicPage: "setup", section: "engagements", stage: "Data Ingestion" };
+  if (pathname === "/setup" || pathname === "/signup") return { publicPage: "signup", section: "engagements", stage: "Data Ingestion" };
   const canonicalStage = Object.entries(stagePaths).find(([, path]) => path === pathname)?.[0] as Stage | undefined;
   const legacyStage = legacyStagePaths[pathname];
   const stage = canonicalStage ?? legacyStage ?? "Data Ingestion";

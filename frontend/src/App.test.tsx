@@ -43,6 +43,8 @@ describe("CA financial statement preparation workflow", () => {
     expect(screen.queryByText("Connection")).not.toBeInTheDocument();
     expect(screen.queryByText("API Base")).not.toBeInTheDocument();
     expect(screen.queryByText("Bearer Token")).not.toBeInTheDocument();
+    expect(screen.queryByText(/S K & Co\./)).not.toBeInTheDocument();
+    expect(screen.getByText("Developed by CA Binil Thomas Scaria")).toBeInTheDocument();
   });
 
   it("makes the left menu navigable instead of decorative", async () => {
@@ -85,9 +87,11 @@ describe("CA financial statement preparation workflow", () => {
     expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
     expect(screen.queryByLabelText("Client")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Create first engagement" }));
+    expect(screen.getByText("Developed by CA Binil Thomas Scaria")).toBeInTheDocument();
 
-    expect(window.location.pathname).toBe("/setup");
+    await user.click(screen.getByRole("button", { name: "Sign up" }));
+
+    expect(window.location.pathname).toBe("/signup");
     expect(screen.getByRole("heading", { name: "Create first engagement" })).toBeInTheDocument();
     expect(screen.getByLabelText("Client")).toBeInTheDocument();
   });
@@ -357,7 +361,7 @@ describe("CA financial statement preparation workflow", () => {
     );
     expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/login");
-    expect(screen.getByRole("heading", { name: "New firm setup" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Sign up" })).toBeInTheDocument();
   });
 
   it("uses an in-app confirmation before replacing imported source data", async () => {
