@@ -32,3 +32,5 @@ artifacts/
 graphify-out/
 backend/.pytest-tmp/
 .logs/
+
+.vercel
