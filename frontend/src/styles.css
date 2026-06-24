@@ -636,6 +636,11 @@ textarea { min-height: 86px; resize: vertical; }
   background: #f7faf8;
   color: #44514b;
 }
+.status-tile.error {
+  background: #fff5f5;
+  border-color: #f2caca;
+  color: #a21d1d;
+}
 .status-tile strong, .status-tile span {
   display: block;
 }

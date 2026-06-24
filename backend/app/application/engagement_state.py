@@ -605,7 +605,7 @@ def build_engagement_state(
         "notes": notes,
         "validations": {
             "hard_blockers": hard_blockers,
-            "warnings": [_issue_payload(issue) for issue in issues if issue.severity != "ERROR"],
+            "warnings": [_issue_payload(issue) for issue in issues if issue.severity == "WARNING"],
             "import_issues": [_issue_payload(issue) for issue in issues],
             "checks": validation_checks,
             "override_policy": _validation_override_policy_payload(),

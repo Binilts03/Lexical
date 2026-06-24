@@ -374,9 +374,12 @@ export function App() {
       }
       setPendingReimport(null);
       const ingestion = await api.uploadTallyPackage(files);
-      await api.processIngestion(ingestion.ingestion_id);
-      await api.generateClassifications();
-      setState(await api.getState());
+      try {
+        await api.processIngestion(ingestion.ingestion_id);
+        await api.generateClassifications();
+      } finally {
+        setState(await api.getState());
+      }
     });
   }
 

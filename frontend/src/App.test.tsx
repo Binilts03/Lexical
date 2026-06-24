@@ -128,6 +128,50 @@ describe("CA financial statement preparation workflow", () => {
     expect(within(screen.getByRole("table", { name: "Imported trial balance" })).getAllByText("1,000.00")).toHaveLength(4);
   });
 
+  it("shows rejected XML processing status and import issue details", async () => {
+    const user = userEvent.setup();
+    const initialState = stateWithoutSourceData();
+    const rejectedState = stateWithoutSourceData();
+    rejectedState.source_data.import_log = [{ file_name: "TrialBal.xml", format: "TALLY_XML", sha256_hex: "abc" }];
+    rejectedState.source_data.trial_balance_summary.primary_file_name = "TrialBal.xml";
+    rejectedState.validations.import_issues = [
+      {
+        code: "TRIAL_BALANCE_NOT_TALLY",
+        difference: 1822.9,
+        message: "Trial balance does not tally by 1822.90.",
+        severity: "HARD_BLOCK",
+      },
+    ];
+    mockStateFetch(initialState);
+    vi.spyOn(EngineApi.prototype, "getState")
+      .mockResolvedValueOnce(initialState)
+      .mockResolvedValueOnce(rejectedState);
+    vi.spyOn(EngineApi.prototype, "uploadTallyPackage").mockResolvedValue({
+      byte_size: 35394,
+      engagement_id: "engagement-1",
+      file_name: "TrialBal.xml",
+      ingestion_id: "ingestion-1",
+      object_key: "raw/TrialBal.xml",
+      sha256_hex: "abc",
+      source_channel: "TALLY_XML",
+      status: "RECEIVED",
+      tenant_id: "tenant-1",
+    });
+    vi.spyOn(EngineApi.prototype, "processIngestion").mockRejectedValue(new Error("TRIAL_BALANCE_NOT_TALLY: Trial balance does not tally by 1822.90."));
+    vi.spyOn(EngineApi.prototype, "generateClassifications").mockResolvedValue({});
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "Load selected engagement" }));
+    await user.upload(screen.getByLabelText("Upload XML"), new File(["<ENVELOPE />"], "TrialBal.xml", { type: "text/xml" }));
+    await user.click(screen.getByRole("button", { name: "Process XML" }));
+
+    expect(await screen.findByText("Import Failed")).toBeInTheDocument();
+    expect(screen.getByText("The source file was received, but processing found blocking errors.")).toBeInTheDocument();
+    expect(screen.getByText("TRIAL_BALANCE_NOT_TALLY")).toBeInTheDocument();
+    expect(screen.getByText("Trial balance does not tally by 1822.90.")).toBeInTheDocument();
+    expect(screen.getAllByText(/Process XML source failed/).length).toBeGreaterThan(0);
+  });
+
   it("puts user-provided note data on a separate page from source ingestion", async () => {
     const user = userEvent.setup();
     mockStateFetch(sampleState());
@@ -377,6 +421,28 @@ function seedWorkspace() {
     JSON.stringify({ adminEmail: "admin@example.test", adminName: "Admin", firmName: "Demo Firm", tenantId: "tenant-1", userId: "user-1" }),
   );
   localStorage.setItem("nce.selectedEngagementId", "engagement-1");
+}
+
+function stateWithoutSourceData(): EngagementState {
+  const state = JSON.parse(JSON.stringify(sampleState())) as EngagementState;
+  state.source_data.import_log = [];
+  state.source_data.trial_balance = [];
+  state.source_data.trial_balance_summary = {
+    credit_total_cy: 0,
+    debit_total_cy: 0,
+    difference_cy: 0,
+    is_tallied: false,
+    ledger_count: 0,
+    primary_file_name: null,
+    primary_file_sha256: null,
+    source_channel: null,
+  };
+  state.validations.import_issues = [];
+  state.validations.warnings = [];
+  state.validations.hard_blockers = [];
+  state.export.ready_for_draft = false;
+  state.export.ready_for_final = false;
+  return state;
 }
 
 function sampleState(): EngagementState {
