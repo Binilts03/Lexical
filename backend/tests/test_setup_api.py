@@ -79,6 +79,63 @@ def test_setup_api_creates_tenant_user_entity_and_engagement() -> None:
     assert engagement_response.json()["status"] == "DRAFT"
 
 
+def test_firm_admin_can_be_default_processor_without_separate_processor_user() -> None:
+    session = _session()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        client = TestClient(app)
+        tenant = client.post("/engine/tenants", json={"firm_name": "NCE Test Firm"}).json()
+        admin = client.post(
+            "/engine/users",
+            json={
+                "tenant_id": tenant["tenant_id"],
+                "email": "admin@example.test",
+                "name": "CA Admin",
+                "role": "firm_admin",
+            },
+        ).json()
+        headers = {"X-User-Id": admin["user_id"]}
+        entity = client.post(
+            "/engine/entities",
+            headers=headers,
+            json={
+                "tenant_id": tenant["tenant_id"],
+                "name": "Admin Processor Client",
+                "constitution": "PROPRIETORSHIP",
+            },
+        ).json()
+        engagement = client.post(
+            "/engine/engagements",
+            headers=headers,
+            json={
+                "tenant_id": tenant["tenant_id"],
+                "entity_id": entity["entity_id"],
+                "period_start": "2025-04-01",
+                "period_end": "2026-03-31",
+                "created_by": admin["user_id"],
+            },
+        ).json()
+        assign_response = client.post(
+            f"/engine/engagements/{engagement['engagement_id']}/assign",
+            headers=headers,
+            json={
+                "tenant_id": tenant["tenant_id"],
+                "processor_id": admin["user_id"],
+                "comment": "Firm admin is default processor.",
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert assign_response.status_code == 200
+    assert assign_response.json()["assigned_processor_id"] == admin["user_id"]
+    assert assign_response.json()["assigned_reviewer_id"] is None
+
+
 def test_setup_api_accepts_fy_2024_25_and_later_but_rejects_earlier_periods() -> None:
     session = _session()
 
@@ -769,7 +826,9 @@ def test_engagement_assignment_rejects_wrong_user_role() -> None:
         app.dependency_overrides.clear()
 
     assert response.status_code == 422
-    assert response.json() == {"detail": "Assigned user must be an active processor."}
+    assert response.json() == {
+        "detail": "Assigned user must have an active allowed role: firm_admin, processor."
+    }
 
 
 def test_processor_cannot_approve_engagement() -> None:

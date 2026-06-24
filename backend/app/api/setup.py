@@ -375,7 +375,7 @@ def assign_engagement_users(
             session,
             tenant_id=payload.tenant_id,
             user_id=payload.processor_id,
-            role=UserRole.PROCESSOR,
+            roles={UserRole.FIRM_ADMIN, UserRole.PROCESSOR},
         )
         engagement.assigned_processor_id = payload.processor_id
     if payload.reviewer_id is not None:
@@ -586,20 +586,23 @@ def _require_user_role(
     *,
     tenant_id: UUID,
     user_id: UUID,
-    role: UserRole,
+    role: UserRole | None = None,
+    roles: set[UserRole] | None = None,
 ) -> User:
+    allowed_roles = roles or ({role} if role is not None else set())
     user = session.scalar(
         select(User).where(
             User.tenant_id == tenant_id,
             User.user_id == user_id,
-            User.role == role,
+            User.role.in_(allowed_roles),
             User.is_active.is_(True),
         )
     )
     if user is None:
+        role_names = ", ".join(sorted(role.value for role in allowed_roles))
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"Assigned user must be an active {role.value}.",
+            detail=f"Assigned user must have an active allowed role: {role_names}.",
         )
     return user
 

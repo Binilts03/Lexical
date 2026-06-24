@@ -56,7 +56,7 @@ export const emptyFirm: FirmProfile = {
 
 export const defaultClientForm = {
   clientName: "",
-  constitution: "Company",
+  constitution: "PROPRIETORSHIP",
   engagementCode: "",
   natureOfBusiness: "",
   notes: "",
@@ -65,6 +65,21 @@ export const defaultClientForm = {
   periodStart: "2025-04-01",
   workingDirectory: "",
 };
+
+export const constitutionOptions = [
+  ["PROPRIETORSHIP", "Proprietorship"],
+  ["PARTNERSHIP_REGISTERED", "Registered Partnership"],
+  ["PARTNERSHIP_UNREGISTERED", "Unregistered Partnership"],
+  ["HUF", "HUF"],
+  ["AOP", "AOP"],
+  ["BOI", "BOI"],
+  ["TRUST_REGISTERED", "Registered Trust"],
+  ["TRUST_UNREGISTERED", "Unregistered Trust"],
+  ["SOCIETY_REGISTERED", "Registered Society"],
+  ["RESIDENT_WELFARE_ASSOC", "Resident Welfare Association"],
+  ["STATUTORY_CORP", "Statutory Corporation"],
+  ["OTHER", "Other NCE"],
+] as const;
 
 export const defaultTeamForm = {
   reviewerEmail: "",

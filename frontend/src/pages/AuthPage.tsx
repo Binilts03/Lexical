@@ -1,6 +1,6 @@
 import type { Dispatch, SetStateAction } from "react";
 import { Alert, Field } from "../components/Primitives";
-import { canCreateClient, defaultClientForm, defaultTeamForm, type FirmProfile } from "../workflow/model";
+import { canCreateClient, constitutionOptions, defaultClientForm, defaultTeamForm, type FirmProfile } from "../workflow/model";
 
 export type AuthForm = { email: string; password: string };
 
@@ -75,6 +75,12 @@ export function AuthPage({
               <Field label="Admin email" value={firm.adminEmail} onChange={(value) => setFirm((current) => ({ ...current, adminEmail: value }))} />
               <Field label="Admin password" type="password" value={firm.adminPassword} onChange={(value) => setFirm((current) => ({ ...current, adminPassword: value }))} />
               <Field label="Client" value={clientForm.clientName} onChange={(value) => setClientForm((current) => ({ ...current, clientName: value }))} />
+              <label className="field">
+                <span>Constitution</span>
+                <select value={clientForm.constitution} onChange={(event: { target: { value: string } }) => setClientForm((current) => ({ ...current, constitution: event.target.value }))}>
+                  {constitutionOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              </label>
               <label className="check-row">
                 <input
                   checked={teamForm.reviewerRequired}

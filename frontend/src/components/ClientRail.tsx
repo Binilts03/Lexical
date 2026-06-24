@@ -2,7 +2,7 @@ import { CalendarDays, ChevronDown, UserPlus, X } from "lucide-react";
 import type { Dispatch, SetStateAction } from "react";
 import { Alert, Field } from "./Primitives";
 import type { ClientEngagement, FirmProfile } from "../workflow/model";
-import { canCreateClient, defaultClientForm, defaultTeamForm, financialYearLabel, periodLabel } from "../workflow/model";
+import { canCreateClient, constitutionOptions, defaultClientForm, defaultTeamForm, financialYearLabel, periodLabel } from "../workflow/model";
 
 interface ClientRailProps {
   activeClient: ClientEngagement | null;
@@ -72,6 +72,12 @@ export function ClientRail({
             </>
           ) : null}
           <Field label="Client" value={clientForm.clientName} onChange={(value) => setClientForm((current) => ({ ...current, clientName: value }))} />
+          <label className="field">
+            <span>Constitution</span>
+            <select value={clientForm.constitution} onChange={(event: { target: { value: string } }) => setClientForm((current) => ({ ...current, constitution: event.target.value }))}>
+              {constitutionOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
           <button className="add-link" type="button"><UserPlus size={14} /> Add New Client</button>
           <label className="field select-with-icon">
             <span>Financial Year / Period</span>
