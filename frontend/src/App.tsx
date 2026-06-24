@@ -208,22 +208,19 @@ export function App() {
         refreshToken: tokenResponse?.refresh_token ?? refreshToken,
         tenantId,
       });
-      const [processor, reviewer] = await Promise.all([
-        scopedApi.createUser({
-          email: teamForm.processorEmail,
-          name: teamForm.processorName,
-          password: teamForm.processorPassword,
-          role: "processor",
-          tenant_id: tenantId,
-        }),
-        scopedApi.createUser({
-          email: teamForm.reviewerEmail,
-          name: teamForm.reviewerName,
-          password: teamForm.reviewerPassword,
-          role: "reviewer",
-          tenant_id: tenantId,
-        }),
-      ]);
+      const currentUser = {
+        name: firm.adminName || firm.adminEmail || "Signed-in user",
+        user_id: adminId,
+      };
+      const reviewer = teamForm.reviewerRequired
+        ? await scopedApi.createUser({
+            email: teamForm.reviewerEmail,
+            name: teamForm.reviewerName,
+            password: teamForm.reviewerPassword,
+            role: "reviewer",
+            tenant_id: tenantId,
+          })
+        : null;
       const entity = await scopedApi.createEntity({
         constitution: clientForm.constitution,
         name: clientForm.clientName,
@@ -245,9 +242,9 @@ export function App() {
         tenantId,
       });
       await engagementApi.assignEngagement({
-        comment: "Initial processor and reviewer assignment from frontend setup.",
-        processor_id: processor.user_id,
-        reviewer_id: reviewer.user_id,
+        comment: reviewer ? "Initial processor and reviewer assignment from frontend setup." : "Initial processor assignment from frontend setup.",
+        processor_id: currentUser.user_id,
+        ...(reviewer ? { reviewer_id: reviewer.user_id } : {}),
       });
       const nextFirm = { ...firm, adminPassword: "", tenantId, userId: adminId };
       const nextClient: ClientEngagement = {
@@ -257,10 +254,10 @@ export function App() {
         entityId: entity.entity_id,
         periodEnd: engagement.period_end,
         periodStart: engagement.period_start,
-        processorId: processor.user_id,
-        processorName: processor.name,
-        reviewerId: reviewer.user_id,
-        reviewerName: reviewer.name,
+        processorId: currentUser.user_id,
+        processorName: currentUser.name,
+        reviewerId: reviewer?.user_id,
+        reviewerName: reviewer?.name ?? "",
         tenantId,
         userId: adminId,
       };
@@ -452,7 +449,7 @@ export function App() {
           setRoute(routeFromPath("/login"));
           pushRoute("/login");
         }}
-        onOpenSetup={() => {
+        onOpenSignup={() => {
           setRoute(routeFromPath("/signup"));
           pushRoute("/signup");
         }}

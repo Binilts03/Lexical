@@ -68,7 +68,9 @@ export function WorkbenchShell({
   state,
   teamForm,
 }: WorkbenchShellProps) {
-  const avatarLabel = initials(firm.adminName || firm.firmName || "CA");
+  const userName = firm.adminName || firm.adminEmail || "Signed-in user";
+  const userDetail = firm.adminEmail && firm.adminEmail !== userName ? firm.adminEmail : firm.firmName;
+  const avatarLabel = initials(userName);
   const menuItems: Array<{ badge?: number; icon: ReactNode; section: AppSection; label: string }> = [
     { icon: <FolderOpen size={17} />, label: "Engagements", section: "engagements" },
     { icon: <LayoutDashboard size={17} />, label: "Dashboard", section: "dashboard" },
@@ -114,7 +116,13 @@ export function WorkbenchShell({
           <div className="context-actions">
             <HelpCircle size={19} />
             <Bell size={19} />
-            <span className="avatar">{avatarLabel}</span>
+            <span className="user-chip" title={userDetail || userName}>
+              <span className="avatar">{avatarLabel}</span>
+              <span>
+                <strong>{userName}</strong>
+                {userDetail ? <small>{userDetail}</small> : null}
+              </span>
+            </span>
             <button aria-label="Sign out" className="icon-button" disabled={busy} onClick={onSignOut} type="button"><LogOut size={16} /></button>
             <button className="setup-menu" onClick={() => onNavigateSection("settings")} type="button"><Settings size={16} />Engagement Setup<ChevronDown size={16} /></button>
           </div>
@@ -140,7 +148,7 @@ export function WorkbenchShell({
             </div>
             <div>
               <dt>Reviewer</dt>
-              <dd>{activeClient?.reviewerName || "Unassigned"}</dd>
+              <dd>{activeClient?.reviewerName || "Not required"}</dd>
             </div>
           </dl>
           <p aria-live="polite" className={showRunError ? "run-status error" : "run-status"}>

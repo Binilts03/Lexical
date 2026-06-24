@@ -26,6 +26,7 @@ describe("CA financial statement preparation workflow", () => {
   });
 
   it("shows only client-centered workflow pages and hides backend ids from the accountant", async () => {
+    const user = userEvent.setup();
     mockStateFetch(sampleState());
     render(<App />);
     await waitFor(() => expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:8000/health", expect.any(Object)));
@@ -35,11 +36,21 @@ describe("CA financial statement preparation workflow", () => {
     });
 
     expect(screen.getByLabelText("Client")).toBeInTheDocument();
-    expect(screen.getByLabelText("Processor")).toBeInTheDocument();
-    expect(screen.getByLabelText("Reviewer")).toBeInTheDocument();
+    expect(screen.getByText("admin@example.test")).toBeInTheDocument();
+    expect(within(screen.getByLabelText("Default assignment")).getByText("Processor")).toBeInTheDocument();
+    expect(screen.getByLabelText("Reviewer required")).toBeInTheDocument();
     expect(screen.queryByLabelText("Tenant ID")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Engagement ID")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Current user ID")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Admin email")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Processor")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Processor password")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Reviewer")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Reviewer password")).not.toBeInTheDocument();
+    await user.click(screen.getByLabelText("Reviewer required"));
+    expect(screen.getByLabelText("Reviewer")).toBeInTheDocument();
+    expect(screen.getByLabelText("Reviewer email")).toBeInTheDocument();
+    expect(screen.getByLabelText("Reviewer password")).toBeInTheDocument();
     expect(screen.queryByText("Connection")).not.toBeInTheDocument();
     expect(screen.queryByText("API Base")).not.toBeInTheDocument();
     expect(screen.queryByText("Bearer Token")).not.toBeInTheDocument();
@@ -92,7 +103,7 @@ describe("CA financial statement preparation workflow", () => {
     await user.click(screen.getByRole("button", { name: "Sign up" }));
 
     expect(window.location.pathname).toBe("/signup");
-    expect(screen.getByRole("heading", { name: "Create first engagement" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Sign up" })).toBeInTheDocument();
     expect(screen.getByLabelText("Client")).toBeInTheDocument();
   });
 

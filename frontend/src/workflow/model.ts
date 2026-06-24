@@ -67,12 +67,10 @@ export const defaultClientForm = {
 };
 
 export const defaultTeamForm = {
-  processorEmail: "",
-  processorName: "",
-  processorPassword: "",
   reviewerEmail: "",
   reviewerName: "",
   reviewerPassword: "",
+  reviewerRequired: false,
 };
 
 export const defaultCompliance: ComplianceFields = {
@@ -109,20 +107,16 @@ export function clientConfig(
 }
 
 export function canCreateClient(firm: FirmProfile, clientForm: typeof defaultClientForm, teamForm: typeof defaultTeamForm) {
+  const clientReady = Boolean(clientForm.clientName && clientForm.constitution && clientForm.periodStart && clientForm.periodEnd);
+  const reviewerReady = !teamForm.reviewerRequired || Boolean(teamForm.reviewerName && teamForm.reviewerEmail && teamForm.reviewerPassword);
+  if (firm.tenantId && firm.userId) return Boolean(clientReady && reviewerReady);
+
   const firmReady = Boolean(firm.tenantId || (firm.firmName && firm.adminName && firm.adminEmail));
   return Boolean(
     firmReady &&
       (firm.tenantId || firm.adminPassword) &&
-      clientForm.clientName &&
-      clientForm.constitution &&
-      clientForm.periodStart &&
-      clientForm.periodEnd &&
-      teamForm.processorName &&
-      teamForm.processorEmail &&
-      teamForm.processorPassword &&
-      teamForm.reviewerName &&
-      teamForm.reviewerEmail &&
-      teamForm.reviewerPassword,
+      clientReady &&
+      reviewerReady,
   );
 }
 

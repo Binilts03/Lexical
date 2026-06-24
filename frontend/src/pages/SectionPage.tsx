@@ -79,7 +79,7 @@ export function SectionPage({
                   <td>{client.clientName}</td>
                   <td>{periodLabel(client)}</td>
                   <td>{client.processorName || "Unassigned"}</td>
-                  <td>{client.reviewerName || "Unassigned"}</td>
+                  <td>{client.reviewerName || "Not required"}</td>
                   <td>{client.status ?? "Draft"}</td>
                   <td>
                     <button

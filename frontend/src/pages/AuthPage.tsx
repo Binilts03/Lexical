@@ -13,7 +13,7 @@ interface AuthPageProps {
   mode: "login" | "signup";
   onCreateClient: () => void;
   onOpenLogin: () => void;
-  onOpenSetup: () => void;
+  onOpenSignup: () => void;
   onSignIn: () => void;
   setAuthForm: Dispatch<SetStateAction<AuthForm>>;
   setClientForm: Dispatch<SetStateAction<typeof defaultClientForm>>;
@@ -31,7 +31,7 @@ export function AuthPage({
   mode,
   onCreateClient,
   onOpenLogin,
-  onOpenSetup,
+  onOpenSignup,
   onSignIn,
   setAuthForm,
   setClientForm,
@@ -59,15 +59,15 @@ export function AuthPage({
           </section>
             <section className="panel auth-card">
               <h1>Sign up</h1>
-              <p className="muted">Create your CA firm account, first client engagement, processor, and reviewer.</p>
-              <button onClick={onOpenSetup} type="button">Sign up</button>
+              <p className="muted">Create your CA firm account and first client engagement.</p>
+              <button onClick={onOpenSignup} type="button">Sign up</button>
             </section>
           </div>
         ) : (
           <div className="auth-grid setup">
           <section className="panel auth-card">
-            <h1>Create first engagement</h1>
-            <p className="muted">Set up the firm, client, processor, reviewer, and FY 2025-26 engagement in one backend-backed action.</p>
+            <h1>Sign up</h1>
+            <p className="muted">Set up the firm, client, FY 2025-26 engagement, and optional reviewer in one backend-backed action.</p>
             {error ? <Alert tone="error">{error}</Alert> : null}
             <div className="field-grid">
               <Field label="Firm" value={firm.firmName} onChange={(value) => setFirm((current) => ({ ...current, firmName: value }))} />
@@ -75,12 +75,21 @@ export function AuthPage({
               <Field label="Admin email" value={firm.adminEmail} onChange={(value) => setFirm((current) => ({ ...current, adminEmail: value }))} />
               <Field label="Admin password" type="password" value={firm.adminPassword} onChange={(value) => setFirm((current) => ({ ...current, adminPassword: value }))} />
               <Field label="Client" value={clientForm.clientName} onChange={(value) => setClientForm((current) => ({ ...current, clientName: value }))} />
-              <Field label="Processor" value={teamForm.processorName} onChange={(value) => setTeamForm((current) => ({ ...current, processorName: value }))} />
-              <Field label="Processor email" value={teamForm.processorEmail} onChange={(value) => setTeamForm((current) => ({ ...current, processorEmail: value }))} />
-              <Field label="Processor password" type="password" value={teamForm.processorPassword} onChange={(value) => setTeamForm((current) => ({ ...current, processorPassword: value }))} />
-              <Field label="Reviewer" value={teamForm.reviewerName} onChange={(value) => setTeamForm((current) => ({ ...current, reviewerName: value }))} />
-              <Field label="Reviewer email" value={teamForm.reviewerEmail} onChange={(value) => setTeamForm((current) => ({ ...current, reviewerEmail: value }))} />
-              <Field label="Reviewer password" type="password" value={teamForm.reviewerPassword} onChange={(value) => setTeamForm((current) => ({ ...current, reviewerPassword: value }))} />
+              <label className="check-row">
+                <input
+                  checked={teamForm.reviewerRequired}
+                  onChange={(event: { target: { checked: boolean } }) => setTeamForm((current) => ({ ...current, reviewerRequired: event.target.checked }))}
+                  type="checkbox"
+                />
+                Reviewer required
+              </label>
+              {teamForm.reviewerRequired ? (
+                <>
+                  <Field label="Reviewer" value={teamForm.reviewerName} onChange={(value) => setTeamForm((current) => ({ ...current, reviewerName: value }))} />
+                  <Field label="Reviewer email" value={teamForm.reviewerEmail} onChange={(value) => setTeamForm((current) => ({ ...current, reviewerEmail: value }))} />
+                  <Field label="Reviewer password" type="password" value={teamForm.reviewerPassword} onChange={(value) => setTeamForm((current) => ({ ...current, reviewerPassword: value }))} />
+                </>
+              ) : null}
             </div>
             <button className="primary" disabled={busy || !canCreateClient(firm, clientForm, teamForm)} onClick={onCreateClient} type="button">
               Create engagement
