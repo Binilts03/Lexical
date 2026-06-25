@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.api.auth import hash_password
+from app.application.bootstrap import bootstrap_configured_admin
 from app.core.config import get_settings
 from app.main import app
 from app.persistence.models import Base, RefreshTokenSession, Tenant, User
@@ -382,6 +383,53 @@ def test_local_x_user_id_fallback_works_when_explicitly_enabled() -> None:
         app.dependency_overrides.clear()
 
     assert response.status_code == 201
+
+
+def test_bootstrap_configured_admin_creates_and_updates_firm_admin() -> None:
+    engine = create_engine(
+        "sqlite+pysqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine)
+
+    def override_session() -> Iterator[Session]:
+        with session_factory() as session:
+            yield session
+
+    app.dependency_overrides[get_session] = override_session
+    settings = get_settings()
+    previous = {
+        "bootstrap_admin_email": settings.bootstrap_admin_email,
+        "bootstrap_admin_name": settings.bootstrap_admin_name,
+        "bootstrap_admin_password": settings.bootstrap_admin_password,
+        "bootstrap_firm_name": settings.bootstrap_firm_name,
+    }
+    settings.bootstrap_admin_email = "binil@example.test"
+    settings.bootstrap_admin_name = "CA Binil Thomas Scaria"
+    settings.bootstrap_admin_password = "permanent-admin-password"
+    settings.bootstrap_firm_name = "CA Binil Thomas Scaria"
+    try:
+        bootstrap_configured_admin(settings, session_factory=session_factory)
+        bootstrap_configured_admin(settings, session_factory=session_factory)
+        response = TestClient(app).post(
+            "/auth/login",
+            json={"email": "binil@example.test", "password": "permanent-admin-password"},
+        )
+    finally:
+        for key, value in previous.items():
+            setattr(settings, key, value)
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    with session_factory() as session:
+        users = session.query(User).all()
+        tenants = session.query(Tenant).all()
+    assert len(users) == 1
+    assert len(tenants) == 1
+    assert users[0].role == "firm_admin"
+    assert tenants[0].firm_name == "CA Binil Thomas Scaria"
 
 
 def _session() -> Session:

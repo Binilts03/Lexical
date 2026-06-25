@@ -49,25 +49,31 @@ export function AuthPage({
         {mode === "login" ? (
           <div className="auth-grid single">
             <section className="panel auth-card">
-            <h1>Sign in</h1>
-            <p className="muted">Access existing client engagements and continue the financial statement workflow.</p>
-            <Field label="Email" value={authForm.email} onChange={(value) => setAuthForm((current) => ({ ...current, email: value }))} />
-            <Field label="Password" type="password" value={authForm.password} onChange={(value) => setAuthForm((current) => ({ ...current, password: value }))} />
-            <button className="primary" disabled={busy || !authForm.email || !authForm.password} onClick={onSignIn} type="button">
-              Sign in
-            </button>
-          </section>
+              <p className="eyebrow">Firm workspace</p>
+              <h1>Sign in</h1>
+              <p className="muted">Open your client engagements, source imports, draft reviews, and final outputs.</p>
+              {error ? <Alert tone="error">{error}</Alert> : null}
+              <div className="auth-fields">
+                <Field label="Email" value={authForm.email} onChange={(value) => setAuthForm((current) => ({ ...current, email: value }))} />
+                <Field label="Password" type="password" value={authForm.password} onChange={(value) => setAuthForm((current) => ({ ...current, password: value }))} />
+              </div>
+              <button className="primary" disabled={busy || !authForm.email || !authForm.password} onClick={onSignIn} type="button">
+                {busy ? "Signing in..." : "Sign in"}
+              </button>
+            </section>
             <section className="panel auth-card">
+              <p className="eyebrow">New firm</p>
               <h1>Sign up</h1>
-              <p className="muted">Create your CA firm account and first client engagement.</p>
+              <p className="muted">Create the firm admin and first FY 2025-26 engagement when you are starting a workspace.</p>
               <button onClick={onOpenSignup} type="button">Sign up</button>
             </section>
           </div>
         ) : (
           <div className="auth-grid setup">
           <section className="panel auth-card">
+            <p className="eyebrow">First engagement</p>
             <h1>Sign up</h1>
-            <p className="muted">Set up the firm, client, FY 2025-26 engagement, and optional reviewer in one backend-backed action.</p>
+            <p className="muted">Set up the firm admin, client, FY 2025-26 engagement, and optional reviewer.</p>
             {error ? <Alert tone="error">{error}</Alert> : null}
             <div className="field-grid">
               <Field label="Firm" value={firm.firmName} onChange={(value) => setFirm((current) => ({ ...current, firmName: value }))} />
@@ -98,10 +104,11 @@ export function AuthPage({
               ) : null}
             </div>
             <button className="primary" disabled={busy || !canCreateClient(firm, clientForm, teamForm)} onClick={onCreateClient} type="button">
-              Create engagement
+              {busy ? "Creating..." : "Create engagement"}
             </button>
           </section>
             <section className="panel auth-card">
+              <p className="eyebrow">Existing firm</p>
               <h1>Existing user</h1>
               <p className="muted">Use the login page if your firm and user account already exist.</p>
               <button onClick={onOpenLogin} type="button">Go to login</button>

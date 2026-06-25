@@ -26,11 +26,25 @@ export function errorMessage(caught: unknown) {
     return "The backend service could not be reached. Start the backend and try again.";
   }
   if (caught && typeof caught === "object" && "status" in caught) {
-    const detail = "detail" in caught ? text((caught as { detail?: unknown }).detail) : "";
+    const detail = "detail" in caught ? apiDetail((caught as { detail?: unknown }).detail) : "";
+    if (String((caught as { status: unknown }).status) === "401") {
+      return detail || "Invalid email or password.";
+    }
+    if (String((caught as { status: unknown }).status) === "500") {
+      return "The backend failed while handling this request. The deployment logs have been notified; try again after the fix is deployed.";
+    }
     return detail ? `Backend request failed (${String((caught as { status: unknown }).status)}): ${detail}` : "Backend request failed. Check the entered details and try again.";
   }
   if (caught instanceof Error) return caught.message;
   return "Request failed. Check the selected client, source data, and backend connection.";
+}
+
+function apiDetail(detail: unknown) {
+  if (typeof detail === "string") return detail;
+  if (detail && typeof detail === "object" && "detail" in detail) {
+    return apiDetail((detail as { detail?: unknown }).detail);
+  }
+  return text(detail);
 }
 
 export function cleanRecord(record: Record<string, string>) {

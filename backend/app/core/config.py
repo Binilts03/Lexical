@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     enable_public_import_validation: bool | None = None
     enable_openapi_docs: bool | None = None
     ingestion_job_stale_minutes: int = 30
+    bootstrap_admin_email: str | None = None
+    bootstrap_admin_name: str = "CA Binil Thomas Scaria"
+    bootstrap_admin_password: str | None = None
+    bootstrap_firm_name: str = "CA Binil Thomas Scaria"
     zoho_client_id: str | None = None
     zoho_client_secret: str | None = None
     zoho_redirect_uri: str | None = None

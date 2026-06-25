@@ -107,6 +107,33 @@ describe("CA financial statement preparation workflow", () => {
     expect(screen.getByLabelText("Client")).toBeInTheDocument();
   });
 
+  it("shows sign-in failures on the login page", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/auth/login")) {
+          return new Response(JSON.stringify({ detail: "Invalid email or password." }), {
+            headers: { "Content-Type": "application/json" },
+            status: 401,
+          });
+        }
+        return new Response(JSON.stringify({ schema_id: "test", service: "engine", status: "ok" }), {
+          headers: { "Content-Type": "application/json" },
+          status: 200,
+        });
+      }),
+    );
+    render(<App />);
+
+    await user.type(screen.getByLabelText("Email"), "ca@example.test");
+    await user.type(screen.getByLabelText("Password"), "wrong-password");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(await screen.findByText("Sign in failed. Invalid email or password.")).toBeInTheDocument();
+  });
+
   it("redirects protected workflow routes to login when there is no session", async () => {
     window.history.pushState(null, "", "/upload");
 
