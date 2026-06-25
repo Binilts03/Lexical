@@ -1,7 +1,9 @@
 from functools import lru_cache
+from typing import Any
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings.sources import EnvSettingsSource, PydanticBaseSettingsSource
 
 DEFAULT_LOCAL_SECRET_KEY = "replace-with-a-local-development-secret"
 
@@ -50,6 +52,17 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        return init_settings, Utf8SigEnvSettingsSource(settings_cls), dotenv_settings, file_secret_settings
+
     @model_validator(mode="after")
     def require_production_safe_settings(self) -> "Settings":
         if self.app_env in {"local", "development", "test"}:
@@ -96,3 +109,10 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+class Utf8SigEnvSettingsSource(EnvSettingsSource):
+    def decode_complex_value(self, field_name: str, field: Any, value: Any) -> Any:
+        if isinstance(value, str):
+            value = value.lstrip("\ufeff")
+        return super().decode_complex_value(field_name, field, value)

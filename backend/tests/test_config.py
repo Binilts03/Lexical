@@ -31,6 +31,14 @@ def test_deployment_environment_rejects_localhost_cors_origins() -> None:
         )
 
 
+def test_cors_allowed_origins_accepts_bom_prefixed_json_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CORS_ALLOWED_ORIGINS", '\ufeff["https://nce-fs-engine.vercel.app"]')
+
+    settings = Settings()
+
+    assert settings.cors_allowed_origins == ["https://nce-fs-engine.vercel.app"]
+
+
 def test_deployment_environment_rejects_local_s3_credentials() -> None:
     with pytest.raises(ValidationError, match="S3_ACCESS_KEY_ID must be set"):
         Settings(
