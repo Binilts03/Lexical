@@ -9,7 +9,6 @@ from app.api.engine import router as engine_router
 from app.api.exports import router as exports_router
 from app.api.ingestions import router as ingestions_router
 from app.api.setup import router as setup_router
-from app.application.bootstrap import bootstrap_configured_admin
 from app.core.config import get_settings
 from app.domain.schema_registry import canonical_schema_id
 
@@ -37,11 +36,6 @@ app.include_router(classifications_router)
 app.include_router(exports_router)
 app.include_router(compliance_router)
 app.include_router(engagement_state_router)
-
-
-@app.on_event("startup")
-def bootstrap_admin_user() -> None:
-    bootstrap_configured_admin(settings)
 
 
 @app.get("/health")
