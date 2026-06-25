@@ -134,6 +134,43 @@ describe("CA financial statement preparation workflow", () => {
     expect(await screen.findByText("Sign in failed. Invalid email or password.")).toBeInTheDocument();
   });
 
+  it("uses the tenant returned by /auth/me before loading engagements after sign-in", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = String(input);
+        const body = url.endsWith("/auth/login")
+          ? { access_token: "access", expires_in: 1800, refresh_token: "refresh", token_type: "bearer" }
+          : url.endsWith("/auth/me")
+            ? { email: "ca@example.test", firm_name: "Firm", name: "CA", role: "firm_admin", tenant_id: "tenant/from-me", user_id: "user/from-me" }
+            : url.includes("/engine/engagements?tenant_id=tenant%2Ffrom-me")
+              ? []
+              : { schema_id: "test", service: "engine", status: "ok" };
+        return new Response(JSON.stringify(body), {
+          headers: { "Content-Type": "application/json" },
+          status: 200,
+        });
+      }),
+    );
+    render(<App />);
+
+    await user.type(screen.getByLabelText("Email"), "ca@example.test");
+    await user.type(screen.getByLabelText("Password"), "correct-password");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+
+    await waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith(
+        "http://127.0.0.1:8000/engine/engagements?tenant_id=tenant%2Ffrom-me",
+        expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer access" }) }),
+      ),
+    );
+    expect(fetch).not.toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/engine/engagements?tenant_id=",
+      expect.anything(),
+    );
+  });
+
   it("redirects protected workflow routes to login when there is no session", async () => {
     window.history.pushState(null, "", "/upload");
 

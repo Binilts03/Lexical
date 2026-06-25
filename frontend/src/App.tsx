@@ -157,7 +157,7 @@ export function App() {
     };
     persistFirm(nextFirm);
     setFirm(nextFirm);
-    await refreshEngagements(authApi, user.tenant_id, user.user_id);
+    await refreshEngagements(new EngineApi(clientConfig(null, nextFirm, token, refreshToken, onTokensRefreshed, clearSession)), user.tenant_id, user.user_id);
   }
 
   async function run(scope: Feedback["scope"], label: string, action: () => Promise<void>) {
