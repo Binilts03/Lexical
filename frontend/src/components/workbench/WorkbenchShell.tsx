@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Bell, CheckSquare, ChevronDown, FileText, FolderOpen, HelpCircle, LayoutDashboard, LogOut, Menu, Settings, Users } from "lucide-react";
-import type { ExportResponse } from "../../api/types";
+import type { ClassificationOverridePayload, GeneratedExportState } from "../../api/types";
 import { ClientRail } from "../ClientRail";
 import { SectionPage, type BackendStatus } from "../../pages/SectionPage";
 import type { AppSection } from "../../routes";
@@ -11,21 +11,22 @@ interface WorkbenchShellProps {
   activeClient: ClientEngagement | null;
   activeSection: AppSection;
   activeStage: Stage;
-  apiBaseUrl: string;
   backendStatus: BackendStatus;
   busy: boolean;
-  children: ReactNode;
   clientForm: Parameters<typeof ClientRail>[0]["clientForm"];
   clients: ClientEngagement[];
   error: string | null;
   exportCount: number;
-  exports: ExportResponse[];
+  exports: GeneratedExportState[];
   firm: Parameters<typeof ClientRail>[0]["firm"];
   manualIssues: ReturnType<typeof manualFieldIssues>;
+  onApproveClassification: (ledgerId: string, reason: string) => Promise<void>;
   onCreateClient: () => void;
   onLoadClient: (engagementId?: string) => Promise<void>;
   onNavigateSection: (section: AppSection) => void;
   onNavigateStage: (stage: Stage) => void;
+  onOverrideClassification: (ledgerId: string, payload: ClassificationOverridePayload) => Promise<void>;
+  onSaveFirmTemplates: (templates: Record<string, string>) => Promise<void>;
   onSelectClient: (engagementId: string) => void;
   onSignOut: () => void;
   reviewPointCount: number;
@@ -34,6 +35,7 @@ interface WorkbenchShellProps {
   setFirm: Parameters<typeof ClientRail>[0]["setFirm"];
   setTeamForm: Parameters<typeof ClientRail>[0]["setTeamForm"];
   showRunError: boolean;
+  stageContent: ReactNode;
   state: Parameters<typeof SectionPage>[0]["state"];
   teamForm: Parameters<typeof ClientRail>[0]["teamForm"];
 }
@@ -42,10 +44,8 @@ export function WorkbenchShell({
   activeClient,
   activeSection,
   activeStage,
-  apiBaseUrl,
   backendStatus,
   busy,
-  children,
   clientForm,
   clients,
   error,
@@ -53,10 +53,13 @@ export function WorkbenchShell({
   exports,
   firm,
   manualIssues,
+  onApproveClassification,
   onCreateClient,
   onLoadClient,
   onNavigateSection,
   onNavigateStage,
+  onOverrideClassification,
+  onSaveFirmTemplates,
   onSelectClient,
   onSignOut,
   reviewPointCount,
@@ -65,6 +68,7 @@ export function WorkbenchShell({
   setFirm,
   setTeamForm,
   showRunError,
+  stageContent,
   state,
   teamForm,
 }: WorkbenchShellProps) {
@@ -169,19 +173,21 @@ export function WorkbenchShell({
                     </button>
                   ))}
                 </nav>
-                <div className="stage-content">{children}</div>
+                <div className="stage-content">{stageContent}</div>
               </>
             ) : (
               <SectionPage
                 activeClient={activeClient}
                 activeSection={activeSection}
-                apiBaseUrl={apiBaseUrl}
                 backendStatus={backendStatus}
                 clients={clients}
                 exports={exports}
                 manualIssues={manualIssues}
+                onApproveClassification={onApproveClassification}
                 onLoadClient={onLoadClient}
                 onOpenWorkflow={onNavigateStage}
+                onOverrideClassification={onOverrideClassification}
+                onSaveFirmTemplates={onSaveFirmTemplates}
                 onSelectClient={onSelectClient}
                 reviewPointCount={reviewPointCount}
                 state={state}

@@ -629,9 +629,9 @@ def test_draft_submission_requires_ready_canonical_state() -> None:
             "/engine/users",
             json={
                 "tenant_id": tenant["tenant_id"],
-                "email": "reviewer@example.test",
-                "name": "Reviewer",
-                "role": "reviewer",
+                "email": "admin@example.test",
+                "name": "Admin",
+                "role": "firm_admin",
             },
         ).json()
         entity = client.post(

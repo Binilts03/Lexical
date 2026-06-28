@@ -197,8 +197,13 @@ def override_classification(
             reason=payload.reason,
         )
     except ValueError as exc:
+        status_code = (
+            status.HTTP_422_UNPROCESSABLE_ENTITY
+            if "Unsupported ICAI note code" in str(exc)
+            else status.HTTP_404_NOT_FOUND
+        )
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
+            status_code=status_code,
             detail=str(exc),
         ) from exc
     return _classification_response(classification)

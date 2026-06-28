@@ -14,7 +14,9 @@ from app.application.export_generation import (
     CanonicalStateValidationError,
     generate_engagement_export,
 )
+from app.application.engagement_state import build_engagement_state
 from app.application.ingestion import ObjectStorage
+from app.application.management_representation import build_management_representation_letter
 from app.application.storage import ObjectNotFoundError, ObjectStorageError
 from app.persistence.models import (
     ExportFormat,
@@ -43,6 +45,32 @@ class ExportResponse(BaseModel):
     source_package_sha256: str
     byte_size: int
     validation_summary: str
+
+
+@router.get("/engagements/{engagement_id}/management-representation-letter")
+def management_representation_letter(
+    engagement_id: UUID,
+    tenant_id: UUID,
+    session: Annotated[Session, Depends(get_session)],
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> Response:
+    require_same_tenant(current_user, tenant_id)
+    require_role(current_user, {UserRole.FIRM_ADMIN, UserRole.PROCESSOR, UserRole.REVIEWER})
+    try:
+        canonical_state = build_engagement_state(
+            session,
+            tenant_id=tenant_id,
+            engagement_id=engagement_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    return Response(
+        content=build_management_representation_letter(canonical_state),
+        media_type="text/plain; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="management-representation-letter.txt"'
+        },
+    )
 
 
 @router.post(

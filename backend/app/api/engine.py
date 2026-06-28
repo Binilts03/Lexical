@@ -607,7 +607,11 @@ def _zoho_source_payload(
 
 
 def _zoho_oauth_config(settings) -> ZohoOAuthConfig:
-    if not settings.zoho_client_id or not settings.zoho_client_secret or not settings.zoho_redirect_uri:
+    if (
+        not settings.zoho_client_id
+        or not settings.zoho_client_secret
+        or not settings.zoho_redirect_uri
+    ):
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Zoho Books connector is not configured.",
@@ -655,7 +659,10 @@ def _consume_zoho_oauth_state(
         or state_record.consumed_at is not None
         or _as_utc(state_record.expires_at) < now
     ):
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid or expired Zoho authorization state.")
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Invalid or expired Zoho authorization state.",
+        )
     state_record.consumed_at = now
 
 

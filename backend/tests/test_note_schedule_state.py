@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.api.auth import create_access_token
+from app.domain.note_schedules import NoteScheduleInput, build_note_schedules
 from app.main import app
 from app.persistence.models import (
     Base,
@@ -86,6 +87,8 @@ def test_engagement_state_computes_note_schedules_and_blocks_missing_manual_sche
             },
         ],
     }
+
+
     assert (
         payload["notes"]["note_11"]["title"]
         == "Property, Plant and Equipment and Intangible Assets"
@@ -161,13 +164,14 @@ def test_engagement_state_computes_note_schedules_and_blocks_missing_manual_sche
     assert payload["notes"]["note_26"]["threshold_for_separate_disclosure_cy"] == 100000.0
     assert payload["notes"]["note_26"]["threshold_items"][0]["ledger_name"] == "Audit Fees"
     blocker_codes = {blocker["code"] for blocker in payload["validations"]["hard_blockers"]}
+    final_blocker_codes = {blocker["code"] for blocker in payload["export"]["final_blockers"]}
     assert {
         "NOTE_3_OWNER_CAPITAL_SCHEDULE_REQUIRED",
         "NOTE_5_SECURITY_TERMS_REQUIRED",
         "NOTE_6_DEFERRED_TAX_SCHEDULE_REQUIRED",
         "NOTE_9_MSMED_DETAILS_REQUIRED",
         "NOTE_11_PPE_SCHEDULE_REQUIRED",
-    } <= blocker_codes
+    } <= final_blocker_codes
     assert "NOTE_4_RESERVES_RECONCILIATION_FAILED" not in blocker_codes
     assert "NOTE_7_RECONCILIATION_FAILED" not in blocker_codes
     assert "NOTE_8_PROVISIONS_RECONCILIATION_FAILED" not in blocker_codes
@@ -188,8 +192,58 @@ def test_engagement_state_computes_note_schedules_and_blocks_missing_manual_sche
     assert "NOTE_24_FINANCE_COSTS_RECONCILIATION_FAILED" not in blocker_codes
     assert "NOTE_25_DEPRECIATION_RECONCILIATION_FAILED" not in blocker_codes
     assert "NOTE_26_OTHER_EXPENSES_RECONCILIATION_FAILED" not in blocker_codes
-    assert "NOTE_26_AUDITORS_REMUNERATION_REQUIRED" in blocker_codes
+    assert "NOTE_26_AUDITORS_REMUNERATION_REQUIRED" in final_blocker_codes
     assert payload["export"]["ready_for_draft"] is False
+
+
+def test_note_6_deferred_tax_reconciles_signed_asset_and_liability_balances() -> None:
+    dta = build_note_schedules(
+        [
+            NoteScheduleInput(
+                ledger_id="dta",
+                ledger_name="Deferred tax asset",
+                icai_note="NOTE_6_DEFERRED_TAX",
+                icai_subclassification=None,
+                closing_balance=Decimal("-3000.00"),
+                requires_review=False,
+                confirmed=True,
+            )
+        ],
+        {
+            "note_6": {
+                "deferred_tax_schedule": {
+                    "assets": {"others": {"closing_cy": 3000}},
+                    "liabilities": {},
+                }
+            }
+        },
+    )["note_6"]
+    dtl = build_note_schedules(
+        [
+            NoteScheduleInput(
+                ledger_id="dtl",
+                ledger_name="Deferred tax liability",
+                icai_note="NOTE_6_DEFERRED_TAX",
+                icai_subclassification=None,
+                closing_balance=Decimal("3000.00"),
+                requires_review=False,
+                confirmed=True,
+            )
+        ],
+        {
+            "note_6": {
+                "deferred_tax_schedule": {
+                    "assets": {},
+                    "liabilities": {"others": {"closing_cy": 3000}},
+                }
+            }
+        },
+    )["note_6"]
+
+    assert dta["validation_errors"] == []
+    assert dta["net_deferred_tax_liability_cy"] == -3000.0
+    assert dtl["validation_errors"] == []
+    assert dtl["net_deferred_tax_liability_cy"] == 3000.0
 
 
 def test_manual_note_schedules_clear_related_note_blockers() -> None:
@@ -257,7 +311,7 @@ def test_manual_note_schedules_clear_related_note_blockers() -> None:
         app.dependency_overrides.clear()
 
     assert response.status_code == 200
-    blocker_codes = {blocker["code"] for blocker in response.json()["validations"]["hard_blockers"]}
+    blocker_codes = {blocker["code"] for blocker in response.json()["export"]["final_blockers"]}
     assert "NOTE_3_OWNER_CAPITAL_SCHEDULE_REQUIRED" not in blocker_codes
     assert "NOTE_3_PROFIT_SHARE_TOTAL_INVALID" not in blocker_codes
     assert "NOTE_3_CLOSING_RECONCILIATION_FAILED" not in blocker_codes
@@ -368,7 +422,7 @@ def test_note_15_and_note_22_closing_inventory_must_agree() -> None:
         app.dependency_overrides.clear()
 
     assert response.status_code == 200
-    blocker_codes = {blocker["code"] for blocker in response.json()["validations"]["hard_blockers"]}
+    blocker_codes = {blocker["code"] for blocker in response.json()["export"]["final_blockers"]}
     assert "NOTE_15_INVENTORY_RECONCILIATION_FAILED" not in blocker_codes
     assert "NOTE_22_INVENTORY_CHANGE_RECONCILIATION_FAILED" not in blocker_codes
     assert "NOTE_15_22_INVENTORY_LINKAGE_FAILED" in blocker_codes
@@ -519,7 +573,8 @@ def test_note_21_material_purchase_ledgers_require_consumption_schedule() -> Non
     assert note_21["purchases_of_stock_in_trade"]["categories"]["raw_material"] == 0.0
     assert "raw_material_consumption" in note_21["missing_manual_fields"]
     blocker_codes = {blocker["code"] for blocker in payload["validations"]["hard_blockers"]}
-    assert "NOTE_21_RAW_MATERIAL_CONSUMPTION_REQUIRED" in blocker_codes
+    final_blocker_codes = {blocker["code"] for blocker in payload["export"]["final_blockers"]}
+    assert "NOTE_21_RAW_MATERIAL_CONSUMPTION_REQUIRED" in final_blocker_codes
     assert "NOTE_21_PURCHASES_RECONCILIATION_FAILED" in blocker_codes
 
 
@@ -580,7 +635,7 @@ def test_note_2_contextual_accounting_policies_are_required_when_notes_exist() -
         app.dependency_overrides.clear()
 
     assert response.status_code == 200
-    blocker_codes = {blocker["code"] for blocker in response.json()["validations"]["hard_blockers"]}
+    blocker_codes = {blocker["code"] for blocker in response.json()["export"]["final_blockers"]}
     assert "NOTE_2_REVENUE_RECOGNITION_POLICY_REQUIRED" in blocker_codes
     assert "NOTE_2_USE_OF_ESTIMATES_POLICY_REQUIRED" in blocker_codes
     assert "NOTE_2_INVENTORY_POLICY_REQUIRED" in blocker_codes
@@ -631,7 +686,7 @@ def test_note_11_and_note_25_depreciation_charge_must_agree() -> None:
         app.dependency_overrides.clear()
 
     assert response.status_code == 200
-    blocker_codes = {blocker["code"] for blocker in response.json()["validations"]["hard_blockers"]}
+    blocker_codes = {blocker["code"] for blocker in response.json()["export"]["final_blockers"]}
     assert "NOTE_11_PPE_RECONCILIATION_FAILED" not in blocker_codes
     assert "NOTE_25_DEPRECIATION_RECONCILIATION_FAILED" not in blocker_codes
     assert "NOTE_11_25_DEPRECIATION_LINKAGE_FAILED" in blocker_codes
@@ -822,7 +877,7 @@ def test_note_9_requires_complete_msmed_details_when_msme_amounts_are_due() -> N
         app.dependency_overrides.clear()
 
     assert response.status_code == 200
-    blocker_codes = {blocker["code"] for blocker in response.json()["validations"]["hard_blockers"]}
+    blocker_codes = {blocker["code"] for blocker in response.json()["export"]["final_blockers"]}
     assert "NOTE_9_MSMED_DETAILS_REQUIRED" in blocker_codes
     note_9 = response.json()["notes"]["note_9"]
     assert note_9["msmed_details"]["principal_outstanding"] == 12000.0
@@ -922,7 +977,7 @@ def test_disclosure_notes_require_structured_rows_when_marked_applicable() -> No
     assert payload["applicability"]["note_28"] is True
     assert payload["applicability"]["note_29"] is True
     assert payload["applicability"]["note_30"] is True
-    blocker_codes = {blocker["code"] for blocker in payload["validations"]["hard_blockers"]}
+    blocker_codes = {blocker["code"] for blocker in payload["export"]["final_blockers"]}
     assert "NOTE_27_CONTINGENCIES_REQUIRED" in blocker_codes
     assert "NOTE_28_RELATED_PARTIES_REQUIRED" in blocker_codes
     assert "NOTE_28_RELATED_PARTY_TRANSACTIONS_REQUIRED" in blocker_codes
@@ -1257,6 +1312,77 @@ def test_note_5_structured_borrowings_require_terms_and_reconciliation() -> None
     assert "NOTE_5_SECURITY_TERMS_REQUIRED" in blocker_codes
     assert "NOTE_5_REPAYMENT_TERMS_REQUIRED" in blocker_codes
     assert "NOTE_5_BORROWING_RECONCILIATION_FAILED" in blocker_codes
+
+
+def test_pending_classification_review_is_included_in_draft_statement_notes() -> None:
+    session = _session()
+    tenant_id, user, engagement_id = _seed_note_schedule_engagement(session)
+    ingestion = RawIngestion(
+        ingestion_id=uuid4(),
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        source_channel=SourceChannel.TALLY_XML,
+        status="VALIDATED",
+        file_name="trial-balance.xml",
+        object_key="raw/trial-balance.xml",
+        sha256_hex="0" * 64,
+        byte_size=128,
+        imported_by=user.user_id,
+    )
+    ledger = NormalizedLedger(
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        ingestion_id=ingestion.ingestion_id,
+        ledger_name="Salary expense",
+        source_parent_group="Direct Expenses",
+        source_account_type=None,
+        opening_balance=Decimal("0.00"),
+        closing_balance=Decimal("-25000.00"),
+    )
+    session.add_all([ingestion, ledger])
+    session.flush()
+    session.add(
+        LedgerClassification(
+            tenant_id=tenant_id,
+            engagement_id=engagement_id,
+            ledger_id=ledger.ledger_id,
+            ledger_name=ledger.ledger_name,
+            icai_note="NOTE_23_EMPLOYEE_BENEFITS",
+            icai_subclassification=None,
+            confidence=ClassificationConfidence.MEDIUM,
+            classification_source=ClassificationSource.KEYWORD,
+            confirmed=False,
+            requires_review=True,
+            reason="Mapped from ledger-name keyword fallback; user review is required.",
+            closing_balance=ledger.closing_balance,
+            balance_nature="debit",
+        )
+    )
+    session.commit()
+    access_token = create_access_token(user)
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        response = TestClient(app).put(
+            f"/engine/engagements/{engagement_id}/state",
+            headers={"Authorization": f"Bearer {access_token}"},
+            json={"tenant_id": str(tenant_id)},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    payload = response.json()
+    note_23_rows = payload["notes"]["note_23"]["rows"]
+    assert "Salary expense" in {row["ledger_name"] for row in note_23_rows}
+    assert payload["notes"]["note_23"]["total_cy"] == -31000.0
+    blocker_codes = {blocker["code"] for blocker in payload["validations"]["hard_blockers"]}
+    assert "CLASSIFICATION_REVIEW_PENDING" not in blocker_codes
+    final_blocker_codes = {blocker["code"] for blocker in payload["export"]["final_blockers"]}
+    assert "CLASSIFICATION_REVIEW_PENDING" in final_blocker_codes
 
 
 def test_note_5_structured_borrowings_clear_manual_field_blockers_when_reconciled() -> None:

@@ -163,6 +163,7 @@ async def create_tally_package_ingestion(
     session: Annotated[Session, Depends(get_session)],
     storage: Annotated[ObjectStorage, Depends(get_object_storage)],
     current_user: Annotated[User, Depends(get_current_user)],
+    trial_balance: Annotated[UploadFile | None, File()] = None,
     ledger_master: Annotated[UploadFile | None, File()] = None,
     nce_xml: Annotated[UploadFile | None, File()] = None,
     bills_receivable: Annotated[UploadFile | None, File()] = None,
@@ -184,6 +185,7 @@ async def create_tally_package_ingestion(
         )
     files: dict[str, tuple[str, bytes]] = {}
     for role, upload in {
+        "TRIAL_BALANCE": trial_balance,
         "LEDGER_MASTER": ledger_master,
         "NCE_XML": nce_xml,
         "BILLS_RECEIVABLE": bills_receivable,

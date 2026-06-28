@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { EngineApi } from "./api/client";
-import type { EngagementState, ExportResponse, TallyPackageFiles, WorkbenchConfig } from "./api/types";
+import type { ClassificationOverridePayload, EngagementState, ExportResponse, TallyPackageFiles, WorkbenchConfig } from "./api/types";
 import { WorkbenchShell } from "./components/workbench/WorkbenchShell";
 import { ApprovalFinalPage } from "./pages/ApprovalFinalPage";
 import { AuthPage, type AuthForm } from "./pages/AuthPage";
@@ -50,6 +50,7 @@ export function App() {
   const [manualInputs, setManualInputs] = useState<Record<string, string>>({});
   const [pendingReimport, setPendingReimport] = useState<PendingReimport>(null);
   const [reviewerComments, setReviewerComments] = useState("");
+  const [noteReviewComment, setNoteReviewComment] = useState("");
   const [compliance, setCompliance] = useState(defaultCompliance);
   const [zohoForm, setZohoForm] = useState<ZohoForm>({ authorizationCode: "", authorizationState: "", authorizationUrl: "", organizationId: "" });
 
@@ -74,6 +75,7 @@ export function App() {
     setLastExport(null);
     setManualInputs({});
     setReviewerComments("");
+    setNoteReviewComment("");
     setStatus("Signed out.");
   };
   const config = useMemo<WorkbenchConfig>(
@@ -85,7 +87,8 @@ export function App() {
   const selectedNote = notes.find(([key]) => key === selectedNoteKey) ?? notes[0];
   const canUseBackend = Boolean(activeClient?.tenantId && activeClient.engagementId && config.currentUserId);
   const manualIssues = manualFieldIssues(state);
-  const reviewPointCount = (state?.validations.hard_blockers.length ?? 0) + (state?.validations.warnings.length ?? 0);
+  const classificationReviewCount = state?.classification.mappings.filter((mapping) => mapping.requires_review || !mapping.confirmed).length ?? 0;
+  const reviewPointCount = (state?.validations.hard_blockers.length ?? 0) + (state?.validations.warnings.length ?? 0) + (state?.validations.review_findings?.length ?? 0) + classificationReviewCount;
   const exportCount = state?.export.exports?.length ?? 0;
 
   useEffect(() => {
@@ -430,9 +433,66 @@ export function App() {
     });
   }
 
+  async function submitNoteForReview(noteNumber: number) {
+    await run(activeStage, "Submit note for review", async () => {
+      setState(await api.submitNote(noteNumber, noteReviewComment));
+      setNoteReviewComment("");
+    });
+  }
+
+  async function approveNoteForReview(noteNumber: number) {
+    await run(activeStage, "Approve note", async () => {
+      setState(await api.approveNote(noteNumber, noteReviewComment));
+      setNoteReviewComment("");
+    });
+  }
+
+  async function returnNoteForReview(noteNumber: number, reason: string) {
+    await run(activeStage, "Return note", async () => {
+      setState(await api.returnNote(noteNumber, reason));
+      setNoteReviewComment("");
+    });
+  }
+
+  async function confirmNceFormatApplies() {
+    await run(activeStage, "Confirm NCE format", async () => {
+      setState(await api.updateState({ nce_format_confirmed: true }));
+    });
+  }
+
+  async function saveFirmTemplates(firmTemplates: Record<string, string>) {
+    await run("client", "Save firm templates", async () => {
+      setState(await api.updateState({ firm_templates: firmTemplates }));
+    });
+  }
+
+  async function generateMrl() {
+    await run("Approval & Final", "Generate MRL", async () => {
+      downloadTextFile(
+        "management-representation-letter.txt",
+        await api.generateMrl(),
+      );
+    });
+  }
+
+  async function approveClassification(ledgerId: string, reason: string) {
+    await run("client", "Approve classification", async () => {
+      await api.approveClassification(ledgerId, reason);
+      setState(await api.getState());
+    });
+  }
+
+  async function overrideClassification(ledgerId: string, payload: ClassificationOverridePayload) {
+    await run("client", "Update classification", async () => {
+      await api.overrideClassification(ledgerId, payload);
+      setState(await api.getState());
+    });
+  }
+
   function chooseNote(key: string) {
     setSelectedNoteKey(key);
     setManualInputs(stringMap(manualFields(state?.notes[key])));
+    setNoteReviewComment("");
   }
 
   if (!accessToken) {
@@ -481,7 +541,6 @@ export function App() {
         activeClient={activeClient}
         activeSection={activeSection}
         activeStage={activeStage}
-        apiBaseUrl={apiBaseUrl}
         backendStatus={backendStatus}
         busy={busy}
         clientForm={clientForm}
@@ -492,9 +551,12 @@ export function App() {
         firm={firm}
         manualIssues={manualIssues}
         onCreateClient={createClientEngagement}
+        onApproveClassification={approveClassification}
         onLoadClient={loadSelectedClient}
         onNavigateSection={navigateSection}
         onNavigateStage={navigateStage}
+        onOverrideClassification={overrideClassification}
+        onSaveFirmTemplates={saveFirmTemplates}
         onSelectClient={selectClient}
         onSignOut={() => void signOut()}
         reviewPointCount={reviewPointCount}
@@ -505,7 +567,8 @@ export function App() {
         showRunError={Boolean(feedback)}
         state={state}
         teamForm={teamForm}
-      >
+        stageContent={
+          <>
         {activeStage === "Data Ingestion" ? (
           <DataIngestionPage
             busy={busy}
@@ -530,8 +593,13 @@ export function App() {
             manualInputs={manualInputs}
             notes={notes}
             onChooseNote={chooseNote}
+            onApproveNote={approveNoteForReview}
+            onReturnNote={returnNoteForReview}
             onSave={saveManualData}
+            onSubmitNote={submitNoteForReview}
+            reviewComment={noteReviewComment}
             selectedNote={selectedNote}
+            setReviewComment={setNoteReviewComment}
             setManualInputs={setManualInputs}
             state={state}
           />
@@ -545,7 +613,10 @@ export function App() {
             manualInputs={manualInputs}
             notes={notes}
             onChooseNote={chooseNote}
+            onApproveNote={approveNoteForReview}
+            onConfirmNceFormat={confirmNceFormatApplies}
             onCreateExport={createExport}
+            onReturnNote={returnNoteForReview}
             onSave={saveManualData}
             onSubmit={() =>
               run("Draft Preview", "Submit draft for approval", async () => {
@@ -553,7 +624,10 @@ export function App() {
                 setState(await api.getState());
               })
             }
+            onSubmitNote={submitNoteForReview}
+            reviewComment={noteReviewComment}
             selectedNote={selectedNote}
+            setReviewComment={setNoteReviewComment}
             setManualInputs={setManualInputs}
             state={state}
           />
@@ -573,7 +647,10 @@ export function App() {
               })
             }
             onCreateExport={createExport}
-            onDownload={() => run("Approval & Final", "Download output", async () => void (lastExport && (await api.downloadExport(lastExport.export_id))))}
+            onDownload={() => run("Approval & Final", "Download output", async () => {
+              if (lastExport) downloadBlobFile(lastExport.file_name, await api.downloadExport(lastExport.export_id));
+            })}
+            onGenerateMrl={generateMrl}
             onReturn={() =>
               run("Approval & Final", "Return to processor", async () => {
                 if (reviewerComments.trim()) await api.addEngagementComment(reviewerComments);
@@ -588,7 +665,22 @@ export function App() {
             state={state}
           />
         ) : null}
-      </WorkbenchShell>
+          </>
+        }
+      />
     </>
   );
+}
+
+function downloadTextFile(fileName: string, content: string) {
+  downloadBlobFile(fileName, new Blob([content], { type: "text/plain;charset=utf-8" }));
+}
+
+function downloadBlobFile(fileName: string, content: Blob) {
+  const url = URL.createObjectURL(content);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  link.click();
+  URL.revokeObjectURL(url);
 }

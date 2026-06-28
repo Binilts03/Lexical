@@ -5,9 +5,11 @@ from types import SimpleNamespace
 
 from openpyxl import Workbook
 
+from app.application.engagement_state import _statements_payload
 from app.application.export_generation import (
     _apply_preparation_profile_visibility,
     _write_balance_sheet_face,
+    _write_cash_flow_sheet,
     _write_profit_loss_face,
 )
 
@@ -27,6 +29,89 @@ def test_balance_sheet_face_uses_current_note_11_under_development_key() -> None
     )
 
     assert sheet["D32"].value == 250.0
+
+
+def test_balance_sheet_face_reconciles_owners_funds_to_canonical_statement() -> None:
+    workbook = Workbook()
+    sheet = workbook.active
+    notes = _minimal_notes()
+    notes["note_3"]["note_3a"]["total_closing_cy"] = 100
+    notes["note_3"]["note_3b"]["total_closing_cy"] = 50
+    notes["note_4"]["total_cy"] = 0
+
+    _write_balance_sheet_face(
+        sheet,
+        entity=SimpleNamespace(name="NCE Test"),
+        engagement=SimpleNamespace(period_end=date(2026, 3, 31)),
+        canonical_notes=notes,
+        statement={
+            "owners_funds_total_cy": 175,
+            "non_current_liabilities_total_cy": 0,
+        },
+    )
+
+    assert sheet["D10"].value == 25.0
+    assert sheet["D11"].value == "=SUM(D8:D10)"
+
+
+def test_balance_sheet_face_uses_canonical_rounding_label_and_entity_terminology() -> None:
+    workbook = Workbook()
+    sheet = workbook.active
+    notes = _minimal_notes()
+
+    _write_balance_sheet_face(
+        sheet,
+        entity=SimpleNamespace(name="AOP Test", constitution="AOP"),
+        engagement=SimpleNamespace(period_end=date(2026, 3, 31)),
+        canonical_notes=notes,
+        statement={"non_current_liabilities_total_cy": 0},
+        rounding_label="Amount in Rs. lakhs",
+    )
+
+    assert sheet["D3"].value == "(Amount in Rs. lakhs)"
+    assert sheet["B6"].value == "MEMBERS' FUNDS"
+
+
+def test_balance_sheet_face_hides_nil_current_and_previous_line_rows() -> None:
+    workbook = Workbook()
+    sheet = workbook.active
+    notes = _minimal_notes()
+
+    _write_balance_sheet_face(
+        sheet,
+        entity=SimpleNamespace(name="Nil Rows", constitution="PROPRIETORSHIP"),
+        engagement=SimpleNamespace(period_end=date(2026, 3, 31)),
+        canonical_notes=notes,
+        statement={"non_current_liabilities_total_cy": 0},
+    )
+
+    assert sheet.row_dimensions[10].hidden is True
+    assert sheet.row_dimensions[42].hidden is False
+
+
+def test_cash_flow_sheet_is_created_when_statement_exists() -> None:
+    workbook = Workbook()
+    workbook.active.title = "Note"
+
+    _write_cash_flow_sheet(
+        workbook,
+        entity=SimpleNamespace(name="Cash Flow Entity"),
+        engagement=SimpleNamespace(period_end=date(2026, 3, 31)),
+        cash_flow={
+            "operating_activities": 1000,
+            "investing_activities": -250,
+            "financing_activities": 500,
+            "net_change_in_cash": 1250,
+        },
+        rounding_label="Amount in Rs.",
+    )
+
+    sheet = workbook["Cash Flow Statement"]
+    assert sheet["A1"].value == "Name of the Non-Corporate Entity Cash Flow Entity"
+    assert sheet["A2"].value == "Cash Flow Statement for the year ended 31 March 2026"
+    assert sheet["D3"].value == "(Amount in Rs.)"
+    assert sheet["D8"].value == 1000.0
+    assert sheet["D11"].value == 1250.0
 
 
 def test_profit_loss_face_uses_current_note_21_and_22_keys() -> None:
@@ -52,6 +137,90 @@ def test_profit_loss_face_uses_current_note_21_and_22_keys() -> None:
     assert sheet["D11"].value == 1200.0
     assert sheet["D12"].value == 4500.0
     assert sheet["D13"].value == -200.0
+
+
+def test_canonical_profit_loss_uses_same_inventory_change_key_as_workbook() -> None:
+    notes = _minimal_notes()
+    notes["note_21"]["total_cy"] = 100
+    notes["note_22"]["change_in_inventory_cy"] = -20
+
+    statements = _statements_payload(notes, cash_flow_included=False)
+
+    assert statements["profit_and_loss"]["total_expenses_cy"] == 80.0
+
+
+def test_statement_payload_falls_back_to_note_totals_when_detail_schedules_are_missing() -> None:
+    notes = _minimal_notes()
+    notes["note_3"] = {
+        "total_cy": 100,
+        "note_3a": {"total_closing_cy": 100},
+        "note_3b": {"total_closing_cy": 0},
+    }
+    notes["note_4"] = {"total_cy": 0}
+    notes["note_5"] = {"total_cy": 50, "long_term_total_cy": 0, "short_term_total_cy": 0}
+    notes["note_11"] = {
+        "total_cy": -75,
+        "tangible_assets": {"total": {"net_block_cy": 0}},
+        "intangible_assets": {"total": {"net_block_cy": 0}},
+        "cwip": {"closing_cy": 0},
+        "intangible_assets_under_development": {"closing_cy": 0},
+    }
+    notes["note_16"] = {"total_cy": -25, "net_total_cy": 0}
+    notes["note_15"] = {"total_cy": -5, "inventory_breakup": {"total_cy": 0}}
+
+    statements = _statements_payload(notes, cash_flow_included=False)
+
+    assert statements["balance_sheet"]["non_current_liabilities_total_cy"] == 50.0
+    assert statements["balance_sheet"]["non_current_assets_total_cy"] == 75.0
+    assert statements["balance_sheet"]["current_assets_total_cy"] == 30.0
+
+
+def test_statement_payload_derives_draft_cash_flow_from_cash_note_when_schedule_is_blank() -> None:
+    notes = _minimal_notes()
+    notes["note_17"] = {
+        "total_cy": -1500,
+        "cash_and_cash_equivalents": {"total_cy": -1500},
+        "other_bank_balances": {"total_cy": 0},
+    }
+
+    statements = _statements_payload(
+        notes,
+        cash_flow_included=True,
+        cash_flow_statement={
+            "operating_activities": 0,
+            "investing_activities": 0,
+            "financing_activities": 0,
+            "net_change_in_cash": 0,
+        },
+    )
+
+    assert statements["cash_flow"] == {
+        "operating_activities": 1500.0,
+        "investing_activities": 0.0,
+        "financing_activities": 0.0,
+        "net_change_in_cash": 1500.0,
+    }
+
+
+def test_profit_loss_face_hides_nil_current_and_previous_line_rows() -> None:
+    workbook = Workbook()
+    sheet = workbook.active
+    notes = _minimal_notes()
+
+    _write_profit_loss_face(
+        sheet,
+        entity=SimpleNamespace(name="Nil Rows", constitution="PROPRIETORSHIP"),
+        engagement=SimpleNamespace(period_end=date(2026, 3, 31)),
+        canonical_notes=notes,
+        statement={
+            "partners_remuneration_cy": 0,
+            "current_tax_cy": 0,
+            "deferred_tax_cy": 0,
+        },
+    )
+
+    assert sheet.row_dimensions[7].hidden is True
+    assert sheet.row_dimensions[30].hidden is True
 
 
 def test_operation_profile_hides_inapplicable_goods_and_inventory_rows() -> None:

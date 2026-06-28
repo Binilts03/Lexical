@@ -14,6 +14,7 @@ from app.api.auth import (
     require_role,
     require_same_tenant,
 )
+from app.api.workflow_auth import require_preparer_action, require_reviewer_action
 from app.application.engagement_state import build_engagement_state
 from app.core.config import get_settings
 from app.domain.engagement_setup import DomainValidationError, validate_reporting_period
@@ -411,7 +412,12 @@ def submit_engagement_for_review(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> EngagementResponse:
     require_same_tenant(current_user, tenant_id)
-    engagement = _scoped_engagement(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    engagement = require_preparer_action(
+        session,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        current_user=current_user,
+    )
     if engagement.status != EngagementStatus.DRAFT:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -460,8 +466,12 @@ def approve_engagement(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> EngagementResponse:
     require_same_tenant(current_user, tenant_id)
-    require_role(current_user, {UserRole.FIRM_ADMIN, UserRole.REVIEWER})
-    engagement = _scoped_engagement(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    engagement = require_reviewer_action(
+        session,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        current_user=current_user,
+    )
     if engagement.status != EngagementStatus.IN_REVIEW:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -492,8 +502,12 @@ def return_engagement_to_draft(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> EngagementResponse:
     require_same_tenant(current_user, tenant_id)
-    require_role(current_user, {UserRole.FIRM_ADMIN, UserRole.REVIEWER})
-    engagement = _scoped_engagement(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    engagement = require_reviewer_action(
+        session,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        current_user=current_user,
+    )
     if engagement.status not in {EngagementStatus.IN_REVIEW, EngagementStatus.APPROVED}:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

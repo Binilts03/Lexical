@@ -32,6 +32,21 @@ def test_tally_negative_balance_is_debit_and_maps_bank_accounts_to_cash_note() -
     assert result.confidence == "HIGH"
 
 
+def test_partner_current_account_abbreviation_maps_to_note_3b() -> None:
+    result = classify_ledger(
+        LedgerRow(
+            ledger_name="NAJEEB V.H (CURRENT) A/C",
+            parent_group="Partners Current A/c",
+            primary_group="Partners Current A/c",
+            closing_balance=2913785.03,
+        )
+    )
+
+    assert result.icai_note == "NOTE_3B_CURRENT"
+    assert result.confirmed is True
+    assert result.confidence == "HIGH"
+
+
 def test_unmapped_ledger_is_preserved_for_user_review() -> None:
     row = LedgerRow(
         ledger_name="Founder suspense",
@@ -69,6 +84,43 @@ def test_keyword_fallback_maps_common_ledger_names_when_group_data_is_missing() 
         ("NOTE_10_OTHER_CURRENT_LIABILITIES", "KEYWORD", False),
     ]
     assert summary.unclassified_balance == 0
+
+
+def test_tally_report_parent_group_takes_precedence_over_ledger_name_guessing() -> None:
+    result = classify_ledger(
+        LedgerRow("CONSTRUCTION EXPENSES", "Current Assets", "Current Assets", -2525641.52)
+    )
+
+    assert result.icai_note == "NOTE_13_OR_18_OTHER_CURRENT_ASSET_REVIEW"
+    assert result.classification_source == "TALLY_GROUP"
+    assert result.confirmed is False
+    assert result.confidence == "MEDIUM"
+
+
+def test_specific_tally_group_name_beats_generic_report_parent_group() -> None:
+    result = classify_ledger(
+        LedgerRow(
+            "Cash-in-Hand",
+            "Current Assets",
+            "Current Assets",
+            -178773.90,
+            source_channel="TALLY_XML",
+        )
+    )
+
+    assert result.icai_note == "NOTE_17_CASH_AND_BANK"
+    assert result.classification_source == "TALLY_GROUP"
+    assert result.confirmed is True
+
+
+def test_unknown_ledger_without_tally_group_context_stays_unclassified_for_user() -> None:
+    result = classify_ledger(
+        LedgerRow("CONSTRUCTION EXPENSES", None, None, -2525641.52)
+    )
+
+    assert result.icai_note == "UNCLASSIFIED"
+    assert result.classification_source == "UNCLASSIFIED"
+    assert result.confirmed is False
 
 
 def test_trial_balance_summary_tracks_unclassified_balance() -> None:

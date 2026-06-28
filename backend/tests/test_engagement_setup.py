@@ -52,10 +52,13 @@ def test_rounding_basis_depends_on_total_income_threshold() -> None:
 
 def test_entity_terminology_changes_by_constitution() -> None:
     partnership = terminology_for_constitution("PARTNERSHIP_REGISTERED")
+    llp = terminology_for_constitution("LLP")
     trust = terminology_for_constitution("TRUST_REGISTERED")
 
     assert partnership.owners_funds_label == "Partners' Funds"
     assert partnership.partners_remuneration_applicable is True
+    assert llp.owners_funds_label == "Partners' Funds"
+    assert llp.partners_remuneration_applicable is True
     assert trust.owners_funds_label == "Trust Corpus / Trustee Funds"
     assert trust.partners_capital_label is None
     assert trust.partners_remuneration_applicable is False

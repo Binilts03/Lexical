@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -7,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.api.auth import get_current_user, require_role, require_same_tenant
+from app.api.auth import get_current_user, require_same_tenant
 from app.api.workflow_auth import (
     require_mutable_engagement,
     require_preparer_action,
@@ -53,9 +54,15 @@ class PreparationProfileRequest(BaseModel):
     )
 
 
+class ComparativeBalancesRequest(BaseModel):
+    by_ledger_id: dict[str, Decimal | None] = Field(default_factory=dict)
+    by_ledger_name: dict[str, Decimal | None] = Field(default_factory=dict)
+
+
 class EngagementStateUpdateRequest(BaseModel):
     tenant_id: UUID
     comparative_source: str | None = None
+    comparative_balances: ComparativeBalancesRequest | None = None
     rounding_basis: str | None = None
     is_first_year: bool | None = None
     is_msme: bool | None = None
@@ -64,7 +71,10 @@ class EngagementStateUpdateRequest(BaseModel):
     cash_flow_included: bool | None = None
     cash_flow_decline_reason: str | None = None
     cash_flow_statement: dict | None = None
+    nce_format_confirmed: bool | None = None
+    msme_exemptions_availed: list[str] | None = None
     preparation_profile: PreparationProfileRequest | None = None
+    firm_templates: dict | None = None
     note_1: dict = Field(default_factory=dict)
     note_2: dict = Field(default_factory=dict)
     schedules: dict = Field(default_factory=dict)
@@ -136,15 +146,13 @@ def submit_note_for_review(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
     require_same_tenant(current_user, payload.tenant_id)
-    require_role(current_user, {UserRole.FIRM_ADMIN, UserRole.PROCESSOR})
-    _require_assigned_workflow_actor(
+    require_preparer_action(
         session,
         tenant_id=payload.tenant_id,
         engagement_id=engagement_id,
         current_user=current_user,
-        assignment_field="assigned_processor_id",
-        assignment_label="processor",
     )
+    require_mutable_engagement(session, tenant_id=payload.tenant_id, engagement_id=engagement_id)
     try:
         return update_note_review_status(
             session,
@@ -171,15 +179,13 @@ def approve_note_review(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
     require_same_tenant(current_user, payload.tenant_id)
-    require_role(current_user, {UserRole.FIRM_ADMIN, UserRole.REVIEWER})
-    _require_assigned_workflow_actor(
+    require_reviewer_action(
         session,
         tenant_id=payload.tenant_id,
         engagement_id=engagement_id,
         current_user=current_user,
-        assignment_field="assigned_reviewer_id",
-        assignment_label="reviewer",
     )
+    require_mutable_engagement(session, tenant_id=payload.tenant_id, engagement_id=engagement_id)
     try:
         return update_note_review_status(
             session,
@@ -206,15 +212,13 @@ def return_note_review(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
     require_same_tenant(current_user, payload.tenant_id)
-    require_role(current_user, {UserRole.FIRM_ADMIN, UserRole.REVIEWER})
-    _require_assigned_workflow_actor(
+    require_reviewer_action(
         session,
         tenant_id=payload.tenant_id,
         engagement_id=engagement_id,
         current_user=current_user,
-        assignment_field="assigned_reviewer_id",
-        assignment_label="reviewer",
     )
+    require_mutable_engagement(session, tenant_id=payload.tenant_id, engagement_id=engagement_id)
     try:
         return update_note_review_status(
             session,
@@ -244,15 +248,13 @@ def submit_note_section_for_review(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
     require_same_tenant(current_user, payload.tenant_id)
-    require_role(current_user, {UserRole.FIRM_ADMIN, UserRole.PROCESSOR})
-    _require_assigned_workflow_actor(
+    require_preparer_action(
         session,
         tenant_id=payload.tenant_id,
         engagement_id=engagement_id,
         current_user=current_user,
-        assignment_field="assigned_processor_id",
-        assignment_label="processor",
     )
+    require_mutable_engagement(session, tenant_id=payload.tenant_id, engagement_id=engagement_id)
     try:
         return update_note_review_status(
             session,
@@ -281,15 +283,13 @@ def approve_note_section_review(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
     require_same_tenant(current_user, payload.tenant_id)
-    require_role(current_user, {UserRole.FIRM_ADMIN, UserRole.REVIEWER})
-    _require_assigned_workflow_actor(
+    require_reviewer_action(
         session,
         tenant_id=payload.tenant_id,
         engagement_id=engagement_id,
         current_user=current_user,
-        assignment_field="assigned_reviewer_id",
-        assignment_label="reviewer",
     )
+    require_mutable_engagement(session, tenant_id=payload.tenant_id, engagement_id=engagement_id)
     try:
         return update_note_review_status(
             session,
@@ -318,15 +318,13 @@ def return_note_section_review(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
     require_same_tenant(current_user, payload.tenant_id)
-    require_role(current_user, {UserRole.FIRM_ADMIN, UserRole.REVIEWER})
-    _require_assigned_workflow_actor(
+    require_reviewer_action(
         session,
         tenant_id=payload.tenant_id,
         engagement_id=engagement_id,
         current_user=current_user,
-        assignment_field="assigned_reviewer_id",
-        assignment_label="reviewer",
     )
+    require_mutable_engagement(session, tenant_id=payload.tenant_id, engagement_id=engagement_id)
     try:
         return update_note_review_status(
             session,
@@ -354,7 +352,13 @@ def override_validation(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
     require_same_tenant(current_user, payload.tenant_id)
-    require_role(current_user, {UserRole.FIRM_ADMIN, UserRole.REVIEWER})
+    require_reviewer_action(
+        session,
+        tenant_id=payload.tenant_id,
+        engagement_id=engagement_id,
+        current_user=current_user,
+    )
+    require_mutable_engagement(session, tenant_id=payload.tenant_id, engagement_id=engagement_id)
     try:
         return override_validation_blocker(
             session,
@@ -484,6 +488,11 @@ def update_engagement_state(
                 engagement_id=engagement_id,
                 updated_by=current_user.user_id,
                 comparative_source=payload.comparative_source,
+                comparative_balances=(
+                    payload.comparative_balances.model_dump()
+                    if payload.comparative_balances is not None
+                    else None
+                ),
                 rounding_basis=payload.rounding_basis,
                 is_first_year=payload.is_first_year,
                 is_msme=payload.is_msme,
@@ -494,11 +503,14 @@ def update_engagement_state(
                 cash_flow_included=payload.cash_flow_included,
                 cash_flow_decline_reason=payload.cash_flow_decline_reason,
                 cash_flow_statement=payload.cash_flow_statement,
+                nce_format_confirmed=payload.nce_format_confirmed,
+                msme_exemptions_availed=payload.msme_exemptions_availed,
                 preparation_profile=(
                     payload.preparation_profile.model_dump(exclude_none=True)
                     if payload.preparation_profile is not None
                     else None
                 ),
+                firm_templates=payload.firm_templates,
                 note_1=payload.note_1,
                 note_2=payload.note_2,
                 schedules=payload.schedules,

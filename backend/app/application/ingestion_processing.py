@@ -6,6 +6,7 @@ from uuid import UUID
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from app.application.classification_persistence import classify_engagement_ledgers
 from app.application.import_persistence import persist_normalized_ledgers
 from app.application.ingestion import ObjectStorage
 from app.domain.imports.excel_csv import parse_excel_csv_import
@@ -14,6 +15,7 @@ from app.domain.imports.tally_xml import parse_tally_import
 from app.persistence.models import (
     ClientEntity,
     Engagement,
+    EngagementStatus,
     ImportIssueRecord,
     IngestionStatus,
     NormalizedLedger,
@@ -40,7 +42,14 @@ def process_raw_ingestion(
     )
     if ingestion is None:
         raise ValueError("Raw ingestion does not belong to tenant and engagement.")
+    _require_mutable_engagement(session, tenant_id=tenant_id, engagement_id=engagement_id)
     if ingestion.status == IngestionStatus.VALIDATED:
+        classify_engagement_ledgers(
+            session,
+            tenant_id=tenant_id,
+            engagement_id=engagement_id,
+        )
+        session.commit()
         return _persisted_ledgers(
             session,
             tenant_id=tenant_id,
@@ -63,6 +72,11 @@ def process_raw_ingestion(
             engagement_id=engagement_id,
             ingestion_id=ingestion_id,
             result=result,
+        )
+        classify_engagement_ledgers(
+            session,
+            tenant_id=tenant_id,
+            engagement_id=engagement_id,
         )
         _persist_import_issues(session, ingestion, result.issues)
         ingestion.status = IngestionStatus.VALIDATED
@@ -101,10 +115,16 @@ def _parse_supported_ingestion(
     if ingestion.source_channel == SourceChannel.TALLY_XML:
         engagement, entity = _get_engagement_entity(session, ingestion)
         files = _source_file_bytes(session, storage, ingestion)
-        ledger_master_xml = files.get("LEDGER_MASTER") or storage.get_bytes(ingestion.object_key)
+        trial_balance_xml = files.get("TRIAL_BALANCE")
+        ledger_master_xml = (
+            None
+            if trial_balance_xml is not None
+            else files.get("LEDGER_MASTER") or storage.get_bytes(ingestion.object_key)
+        )
         return parse_tally_import(
             engagement_period_end=engagement.period_end,
             entity_constitution=entity.constitution,
+            trial_balance_xml=trial_balance_xml,
             ledger_master_xml=ledger_master_xml,
             bills_receivable_xml=files.get("BILLS_RECEIVABLE"),
             bills_payable_xml=files.get("BILLS_PAYABLE"),
@@ -205,3 +225,23 @@ def _optional_money(value: float | None) -> Decimal | None:
     if value is None:
         return None
     return Decimal(str(value))
+
+
+def _require_mutable_engagement(
+    session: Session,
+    *,
+    tenant_id: UUID,
+    engagement_id: UUID,
+) -> None:
+    status_value = session.scalar(
+        select(Engagement.status).where(
+            Engagement.tenant_id == tenant_id,
+            Engagement.engagement_id == engagement_id,
+        )
+    )
+    if status_value is None:
+        raise ValueError("Engagement not found.")
+    if status_value not in {EngagementStatus.DRAFT, EngagementStatus.IN_REVIEW}:
+        raise ValueError(
+            "Engagement is approved or exported. Reopen it explicitly before changing source data."
+        )

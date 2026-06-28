@@ -15,6 +15,7 @@ class NoteScheduleInput:
     closing_balance: Decimal
     requires_review: bool
     confirmed: bool
+    previous_year_balance: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -129,7 +130,7 @@ def build_note_schedules(
             "visible": bool(rows) or bool(manual_fields) or bool(manual_schedule),
             "rows": rows,
             "total_cy": float(_sum_balances(grouped[number])),
-            "total_py": None,
+            "total_py": _optional_sum_previous_year(grouped[number]),
             "required_manual_fields": list(required_fields),
             "manual_fields": manual_fields,
             "missing_manual_fields": missing_fields,
@@ -249,7 +250,11 @@ def _schedule_row(row: NoteScheduleInput) -> dict:
         "icai_note": row.icai_note,
         "icai_subclassification": row.icai_subclassification,
         "current_year": float(row.closing_balance),
-        "previous_year": None,
+        "previous_year": (
+            float(row.previous_year_balance)
+            if row.previous_year_balance is not None
+            else None
+        ),
         "confirmed": row.confirmed,
         "requires_review": row.requires_review,
     }
@@ -333,6 +338,12 @@ def _note_5_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> dic
             field
             for field in ("security_terms", "repayment_terms")
             if not str(manual_fields.get(field, "")).strip()
+        )
+        errors.append(
+            {
+                "code": "NOTE_5_BORROWING_SCHEDULE_REQUIRED",
+                "message": "Note 5 classified borrowings require a borrowing schedule before final export.",
+            }
         )
     for index, row in enumerate(borrowings, start=1):
         if _decimal(row["amount_cy"]) and not row["lender_name"]:
@@ -446,7 +457,7 @@ def _note_6_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> dic
     liability_closing = _deferred_tax_closing_total(liabilities)
     net_closing = liability_closing - asset_closing
     if rows and not missing_fields:
-        errors = _reconciliation_errors(
+        errors = _signed_reconciliation_errors(
             code="NOTE_6_DEFERRED_TAX_RECONCILIATION_FAILED",
             message=(
                 "Note 6 deferred tax schedule must reconcile to classified "
@@ -3027,8 +3038,27 @@ def _reconciliation_errors(
     return []
 
 
+def _signed_reconciliation_errors(
+    *,
+    code: str,
+    message: str,
+    scheduled_total: Decimal,
+    classified_total: Decimal,
+) -> list[dict[str, str]]:
+    if not _is_decimal_close(scheduled_total, classified_total):
+        return [{"code": code, "message": message}]
+    return []
+
+
 def _sum_balances(rows: list[NoteScheduleInput]) -> Decimal:
     return sum((row.closing_balance for row in rows), Decimal("0.00"))
+
+
+def _optional_sum_previous_year(rows: list[NoteScheduleInput]) -> float | None:
+    values = [row.previous_year_balance for row in rows if row.previous_year_balance is not None]
+    if not values:
+        return None
+    return float(sum(values, Decimal("0.00")))
 
 
 def _is_decimal_close(left: Decimal, right: Decimal) -> bool:

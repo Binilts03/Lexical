@@ -177,7 +177,7 @@ function TrialBalanceTable({ state }: { state: EngagementState | null }) {
                 <tr key={row.ledger_id ?? row.ledger_name}>
                   <td>{index + 1}</td>
                   <td>{row.ledger_name}</td>
-                  <td>{row.account_code ?? row.ledger_id ?? ""}</td>
+                  <td>{row.account_code ?? "-"}</td>
                   <td>{closing < 0 ? money(Math.abs(closing)) : "-"}</td>
                   <td>{closing > 0 ? money(closing) : "-"}</td>
                 </tr>

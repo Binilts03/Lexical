@@ -17,6 +17,7 @@ from app.persistence.models import (
     Engagement,
     ImportIssueRecord,
     IngestionStatus,
+    LedgerClassification,
     RawIngestion,
     RawIngestionSourceFile,
     SourceChannel,
@@ -112,6 +113,132 @@ def test_ingestion_api_receives_multi_file_tally_package_with_source_file_lineag
     assert all(row["object_key"] in storage.objects for row in source_files)
     persisted_files = session.scalars(select(RawIngestionSourceFile)).all()
     assert len(persisted_files) == 4
+
+
+def test_ingestion_api_processes_trial_balance_xml_as_primary_tally_package_file() -> None:
+    session = _session()
+    tenant_id, user_id, engagement_id = _seed_engagement(session)
+    storage = InMemoryObjectStorage()
+    trial_balance_xml = b"""
+    <ENVELOPE>
+      <DSPACCNAME><DSPDISPNAME>Capital Account</DSPDISPNAME></DSPACCNAME>
+      <DSPACCINFO>
+        <DSPCLDRAMT><DSPCLDRAMTA></DSPCLDRAMTA></DSPCLDRAMT>
+        <DSPCLCRAMT><DSPCLCRAMTA>100.00</DSPCLCRAMTA></DSPCLCRAMT>
+      </DSPACCINFO>
+      <DSPACCNAME><DSPDISPNAME>Cash-in-Hand</DSPDISPNAME></DSPACCNAME>
+      <DSPACCINFO>
+        <DSPCLDRAMT><DSPCLDRAMTA>-100.00</DSPCLDRAMTA></DSPCLDRAMT>
+        <DSPCLCRAMT><DSPCLCRAMTA></DSPCLCRAMTA></DSPCLCRAMT>
+      </DSPACCINFO>
+    </ENVELOPE>
+    """
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    app.dependency_overrides[get_object_storage] = lambda: storage
+    try:
+        client = TestClient(app)
+        upload_response = client.post(
+            "/engine/ingestions/tally-package",
+            headers={"X-User-Id": str(user_id)},
+            data={
+                "tenant_id": str(tenant_id),
+                "engagement_id": str(engagement_id),
+                "imported_by": str(user_id),
+            },
+            files={"trial_balance": ("trial-balance.xml", trial_balance_xml)},
+        )
+        ingestion_id = upload_response.json()["ingestion_id"]
+
+        process_response = client.post(
+            f"/engine/ingestions/{ingestion_id}/process",
+            headers={"X-User-Id": str(user_id)},
+            data={"tenant_id": str(tenant_id), "engagement_id": str(engagement_id)},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert upload_response.status_code == 201
+    payload = upload_response.json()
+    assert payload["source_channel"] == "TALLY_XML"
+    assert payload["file_name"] == "trial-balance.xml"
+    assert payload["source_files"][0]["file_role"] == "TRIAL_BALANCE"
+    assert payload["source_files"][0]["is_primary"] is True
+    assert process_response.status_code == 200
+    processed = process_response.json()
+    assert processed["status"] == "VALIDATED"
+    assert [row["ledger_name"] for row in processed["ledgers"]] == [
+        "Capital Account",
+        "Cash-in-Hand",
+    ]
+    issue = session.scalar(select(ImportIssueRecord))
+    assert issue is not None
+    assert issue.code == "TALLY_TRIAL_BALANCE_OPENING_BALANCES_REQUIRED"
+
+
+def test_ingestion_api_process_creates_classifications_for_trial_balance_xml() -> None:
+    session = _session()
+    tenant_id, user_id, engagement_id = _seed_engagement(session)
+    storage = InMemoryObjectStorage()
+    trial_balance_xml = b"""
+    <ENVELOPE>
+      <DSPACCNAME><DSPDISPNAME>Fixed Assets</DSPDISPNAME></DSPACCNAME>
+      <DSPACCINFO>
+        <DSPCLDRAMT><DSPCLDRAMTA>100.00</DSPCLDRAMTA></DSPCLDRAMT>
+        <DSPCLCRAMT><DSPCLCRAMTA></DSPCLCRAMTA></DSPCLCRAMT>
+      </DSPACCINFO>
+      <DSPACCNAME><DSPDISPNAME>Computer</DSPDISPNAME></DSPACCNAME>
+      <DSPACCINFO>
+        <DSPCLDRAMT><DSPCLDRAMTA>100.00</DSPCLDRAMTA></DSPCLDRAMT>
+        <DSPCLCRAMT><DSPCLCRAMTA></DSPCLCRAMTA></DSPCLCRAMT>
+      </DSPACCINFO>
+      <DSPACCNAME><DSPDISPNAME>Capital Account</DSPDISPNAME></DSPACCNAME>
+      <DSPACCINFO>
+        <DSPCLDRAMT><DSPCLDRAMTA></DSPCLDRAMTA></DSPCLDRAMT>
+        <DSPCLCRAMT><DSPCLCRAMTA>100.00</DSPCLCRAMTA></DSPCLCRAMT>
+      </DSPACCINFO>
+    </ENVELOPE>
+    """
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    app.dependency_overrides[get_object_storage] = lambda: storage
+    try:
+        client = TestClient(app)
+        upload_response = client.post(
+            "/engine/ingestions/tally-package",
+            headers={"X-User-Id": str(user_id)},
+            data={
+                "tenant_id": str(tenant_id),
+                "engagement_id": str(engagement_id),
+                "imported_by": str(user_id),
+            },
+            files={"trial_balance": ("trial-balance.xml", trial_balance_xml)},
+        )
+        ingestion_id = upload_response.json()["ingestion_id"]
+
+        process_response = client.post(
+            f"/engine/ingestions/{ingestion_id}/process",
+            headers={"X-User-Id": str(user_id)},
+            data={"tenant_id": str(tenant_id), "engagement_id": str(engagement_id)},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert upload_response.status_code == 201
+    assert process_response.status_code == 200
+    classifications = session.scalars(
+        select(LedgerClassification).order_by(LedgerClassification.ledger_name)
+    ).all()
+    assert [(row.ledger_name, row.icai_note) for row in classifications] == [
+        ("Capital Account", "NOTE_3A_CAPITAL"),
+        ("Computer", "NOTE_11_PPE"),
+    ]
 
 
 def test_ingestion_api_persists_rejected_tally_processing_issue() -> None:
