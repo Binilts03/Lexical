@@ -55,6 +55,8 @@ TALLY_GROUP_RULES: dict[str, MappingRule] = {
     "partners' capital account": MappingRule("NOTE_3A_CAPITAL"),
     "partners current account": MappingRule("NOTE_3B_CURRENT"),
     "partners' current account": MappingRule("NOTE_3B_CURRENT"),
+    "partners current a/c": MappingRule("NOTE_3B_CURRENT"),
+    "partners' current a/c": MappingRule("NOTE_3B_CURRENT"),
     "reserves & surplus": MappingRule("NOTE_4_RESERVES"),
     "profit & loss a/c": MappingRule("NOTE_4_UNDISTRIBUTED_SURPLUS"),
     "bank od accounts": MappingRule("NOTE_5_ST_BORROWINGS", "LOANS_REPAYABLE_ON_DEMAND_BANKS"),
@@ -303,8 +305,19 @@ def classify_ledger(row: LedgerRow) -> ClassificationResult:
     ]
     rule = next((TALLY_GROUP_RULES[key] for key in lookup_keys if key in TALLY_GROUP_RULES), None)
     if rule is None and row.source_channel == "TALLY_XML":
+        rule = TALLY_GROUP_RULES.get(_normalise_group(row.ledger_name))
+    if rule is None:
+        rule = next(
+            (
+                TALLY_REPORT_GROUP_RULES[key]
+                for key in lookup_keys
+                if key in TALLY_REPORT_GROUP_RULES
+            ),
+            None,
+        )
+    if rule is None and row.source_channel == "TALLY_XML":
         report_group = _normalise_group(row.ledger_name)
-        rule = TALLY_GROUP_RULES.get(report_group) or TALLY_REPORT_GROUP_RULES.get(report_group)
+        rule = TALLY_REPORT_GROUP_RULES.get(report_group)
 
     if rule is None:
         keyword_rule = _keyword_rule(row.ledger_name)

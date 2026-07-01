@@ -16,6 +16,8 @@ from app.domain.imports.zoho import (
     build_authorization_url,
     derive_books_api_base_url,
     pull_zoho_import,
+    trusted_zoho_accounts_base_url,
+    trusted_zoho_api_base_url,
 )
 
 
@@ -70,6 +72,55 @@ def test_derive_zoho_books_api_base_url_uses_accounts_server_data_center() -> No
     assert derive_books_api_base_url("https://accounts.zoho.com") == (
         "https://www.zohoapis.com/books/v3"
     )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://accounts.zoho.in",
+        "https://accounts.zoho.in.evil.test",
+        "https://accounts.zoho.in:8443",
+        "https://user@accounts.zoho.in",
+    ],
+)
+def test_zoho_accounts_base_url_rejects_untrusted_hosts(url: str) -> None:
+    with pytest.raises(ValueError, match="trusted HTTPS Zoho accounts"):
+        trusted_zoho_accounts_base_url(url)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://www.zohoapis.in/books/v3",
+        "https://www.zohoapis.in.evil.test/books/v3",
+        "https://www.zohoapis.in:8443/books/v3",
+        "https://user@www.zohoapis.in/books/v3",
+    ],
+)
+def test_zoho_api_base_url_rejects_untrusted_hosts(url: str) -> None:
+    with pytest.raises(ValueError, match="trusted HTTPS Zoho API"):
+        trusted_zoho_api_base_url(url)
+
+
+def test_zoho_token_exchange_rejects_untrusted_response_origins() -> None:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "access_token": "access",
+                "refresh_token": "refresh",
+                "accounts_server": "https://accounts.zoho.in.evil.test",
+                "api_domain": "https://www.zohoapis.in/books/v3",
+            },
+        )
+
+    oauth = ZohoOAuthClient(
+        ZohoOAuthConfig("client-id", "secret", "https://app.test/callback"),
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+
+    with pytest.raises(ValueError, match="trusted HTTPS Zoho accounts"):
+        oauth.exchange_code_for_token("code-123", accounts_base_url="https://accounts.zoho.in")
 
 
 def test_zoho_client_refreshes_401_and_retries_429_before_pagination() -> None:

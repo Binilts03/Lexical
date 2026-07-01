@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import replace
 from datetime import date
+from decimal import Decimal
 
 from lxml import etree
 
@@ -29,6 +31,31 @@ NCE_XML_SUPPORTED_CONSTITUTIONS = {
     "HUF",
     "PARTNERSHIP_REGISTERED",
     "PARTNERSHIP_UNREGISTERED",
+}
+
+TALLY_TRIAL_BALANCE_GROUP_NAMES = {
+    "BANK ACCOUNTS",
+    "BRANCH / DIVISIONS",
+    "CAPITAL ACCOUNT",
+    "CASH-IN-HAND",
+    "CURRENT ASSETS",
+    "CURRENT LIABILITIES",
+    "DEPOSITS (ASSET)",
+    "DIRECT EXPENSES",
+    "DIRECT INCOME",
+    "DUTIES & TAXES",
+    "FIXED ASSETS",
+    "INDIRECT EXPENSES",
+    "INDIRECT INCOMES",
+    "INDIRECT INCOME",
+    "INVESTMENTS",
+    "LOANS & ADVANCES (ASSET)",
+    "LOANS (LIABILITY)",
+    "PURCHASE ACCOUNTS",
+    "SALES ACCOUNTS",
+    "STOCK-IN-HAND",
+    "SUNDRY CREDITORS",
+    "SUNDRY DEBTORS",
 }
 
 
@@ -168,7 +195,7 @@ def _parse_ledgers(
 
 def _parse_trial_balance_report(file_bytes: bytes) -> list[NormalizedLedger]:
     root = _parse_xml(file_bytes)
-    ledgers: list[NormalizedLedger] = []
+    rows: list[tuple[str, float | None, float | None]] = []
     pending_name: str | None = None
 
     for element in root.iter():
@@ -179,33 +206,87 @@ def _parse_trial_balance_report(file_bytes: bytes) -> list[NormalizedLedger]:
         if local_name != "DSPACCINFO" or pending_name is None:
             continue
 
-        closing_balance = _trial_balance_closing_balance(element)
-        if closing_balance is None:
+        debit = parse_amount(_descendant_text(element, "DSPCLDRAMTA"))
+        credit = parse_amount(_descendant_text(element, "DSPCLCRAMTA"))
+        if debit is None and credit is None:
             pending_name = None
             continue
-        ledgers.append(
-            NormalizedLedger(
-                ledger_name=pending_name.strip(),
-                source_parent_group=None,
-                source_account_type=None,
-                opening_balance=None,
-                closing_balance=closing_balance,
-                source_channel=SourceChannel.TALLY_XML,
-            )
-        )
+        rows.append((pending_name.strip(), debit, credit))
         pending_name = None
 
-    if not ledgers:
+    if not rows:
         hard_block("ZERO_ROW_IMPORT", "Tally XML contains no ledger rows.")
-    return ledgers
+    return _best_trial_balance_candidate(rows)
 
 
-def _trial_balance_closing_balance(element: etree._Element) -> float | None:
-    debit = parse_amount(_descendant_text(element, "DSPCLDRAMTA"))
-    credit = parse_amount(_descendant_text(element, "DSPCLCRAMTA"))
-    if debit is None and credit is None:
-        return None
-    return abs(credit or 0.0) - abs(debit or 0.0)
+def _best_trial_balance_candidate(
+    rows: list[tuple[str, float | None, float | None]],
+) -> list[NormalizedLedger]:
+    candidates = [
+        _prune_trial_balance_subtotals(
+            [
+                _trial_balance_ledger(name, abs(credit or 0.0) - abs(debit or 0.0))
+                for name, debit, credit in rows
+            ]
+        ),
+        _prune_trial_balance_subtotals(
+            [
+                _trial_balance_ledger(name, (debit or 0.0) + (credit or 0.0))
+                for name, debit, credit in rows
+            ]
+        ),
+    ]
+    return min(candidates, key=_trial_balance_abs_difference)
+
+
+def _trial_balance_ledger(name: str, closing_balance: float) -> NormalizedLedger:
+    return NormalizedLedger(
+        ledger_name=name,
+        source_parent_group=None,
+        source_account_type=None,
+        opening_balance=None,
+        closing_balance=closing_balance,
+        source_channel=SourceChannel.TALLY_XML,
+    )
+
+
+def _trial_balance_abs_difference(ledgers: list[NormalizedLedger]) -> Decimal:
+    return abs(
+        sum(
+            (Decimal(str(ledger.closing_balance)) for ledger in ledgers),
+            Decimal("0.00"),
+        ).quantize(Decimal("0.01"))
+    )
+
+
+def _prune_trial_balance_subtotals(ledgers: list[NormalizedLedger]) -> list[NormalizedLedger]:
+    result = list(ledgers)
+    changed = True
+    while changed:
+        changed = False
+        for index in range(len(result) - 2, -1, -1):
+            total = Decimal("0.00")
+            for child_index in range(index + 1, len(result)):
+                total += Decimal(str(result[child_index].closing_balance))
+                child_count = child_index - index
+                subtotal = Decimal(str(result[index].closing_balance))
+                if abs((total - subtotal).quantize(Decimal("0.01"))) <= Decimal("0.01") and (
+                    child_count >= 2
+                    or result[index].ledger_name.upper() in TALLY_TRIAL_BALANCE_GROUP_NAMES
+                ):
+                    parent_group = result[index].ledger_name
+                    for child_position in range(index + 1, child_index + 1):
+                        if result[child_position].source_parent_group is None:
+                            result[child_position] = replace(
+                                result[child_position],
+                                source_parent_group=parent_group,
+                            )
+                    del result[index]
+                    changed = True
+                    break
+            if changed:
+                break
+    return result
 
 
 def _trial_balance_opening_balance_issue() -> ImportIssue:
@@ -443,4 +524,6 @@ def _first_amount(element: etree._Element, child_names: tuple[str, ...]) -> floa
 
 
 def _local_name(element: etree._Element) -> str:
+    if not isinstance(element.tag, str):
+        return ""
     return str(etree.QName(element).localname).upper()

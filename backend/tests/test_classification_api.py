@@ -125,6 +125,48 @@ def test_classification_api_rejects_manual_override_by_processor() -> None:
     assert "reviewer" in response.json()["detail"]
 
 
+def test_classification_api_rejects_unknown_manual_note_code() -> None:
+    session = _session()
+    tenant_id, user_id, engagement_id, ingestion_id = _seed_engagement_with_ingestion(session)
+    ledger_id = _add_ledger(
+        session,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        ingestion_id=ingestion_id,
+        ledger_name="Founder suspense",
+        source_parent_group="Custom Group",
+        closing_balance=Decimal("250.00"),
+    ).ledger_id
+    session.commit()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        client = TestClient(app)
+        client.post(
+            f"/engine/engagements/{engagement_id}/classifications/generate",
+            headers={"X-User-Id": str(user_id)},
+            data={"tenant_id": str(tenant_id)},
+        )
+        response = client.patch(
+            f"/engine/engagements/{engagement_id}/classifications/{ledger_id}",
+            headers={"X-User-Id": str(user_id)},
+            json={
+                "tenant_id": str(tenant_id),
+                "icai_note": "BAD_NOTE",
+                "icai_subclassification": "OTHER_ADVANCES",
+                "reason": "Reviewed supporting schedule.",
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 422
+    assert "Unsupported ICAI note code" in response.json()["detail"]
+
+
 def test_classification_review_queue_and_approval_resolve_suggested_mapping() -> None:
     session = _session()
     tenant_id, user_id, engagement_id, ingestion_id = _seed_engagement_with_ingestion(session)

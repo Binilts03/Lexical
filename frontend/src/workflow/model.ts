@@ -42,8 +42,15 @@ export interface ComplianceFields extends Record<string, string> {
 }
 
 export const workflowStages: Stage[] = ["Data Ingestion", "User Data", "Draft Preview", "Approval & Final"];
+
+const configuredApiBaseUrl = (import.meta as unknown as { env?: { VITE_API_BASE_URL?: string } }).env?.VITE_API_BASE_URL;
+const browserHostname = globalThis.location?.hostname ?? "";
+
 export const apiBaseUrl =
-  ((import.meta as unknown as { env?: { VITE_API_BASE_URL?: string } }).env?.VITE_API_BASE_URL ?? "http://127.0.0.1:8000").replace(/\/$/, "");
+  (configuredApiBaseUrl ??
+    (browserHostname === "localhost" || browserHostname === "127.0.0.1"
+      ? "http://127.0.0.1:8000"
+      : "")).replace(/\/$/, "");
 
 export const emptyFirm: FirmProfile = {
   adminEmail: "",
@@ -56,7 +63,7 @@ export const emptyFirm: FirmProfile = {
 
 export const defaultClientForm = {
   clientName: "",
-  constitution: "Company",
+  constitution: "PROPRIETORSHIP",
   engagementCode: "",
   natureOfBusiness: "",
   notes: "",
@@ -66,13 +73,45 @@ export const defaultClientForm = {
   workingDirectory: "",
 };
 
+export const constitutionOptions = [
+  ["PROPRIETORSHIP", "Proprietorship"],
+  ["LLP", "Limited Liability Partnership"],
+  ["PARTNERSHIP_REGISTERED", "Registered Partnership"],
+  ["PARTNERSHIP_UNREGISTERED", "Unregistered Partnership"],
+  ["HUF", "HUF"],
+  ["AOP", "AOP"],
+  ["BOI", "BOI"],
+  ["TRUST_REGISTERED", "Registered Trust"],
+  ["TRUST_UNREGISTERED", "Unregistered Trust"],
+  ["SOCIETY_REGISTERED", "Registered Society"],
+  ["RESIDENT_WELFARE_ASSOC", "Resident Welfare Association"],
+  ["STATUTORY_CORP", "Statutory Corporation"],
+  ["OTHER", "Other NCE"],
+] as const;
+
+export function isPdfSupported(state: EngagementState | null) {
+  const supported = state?.export.supported_formats;
+  if (supported?.length) return supported.includes("PDF");
+  return state?.entity.constitution !== "LLP";
+}
+
+export function ownersFundsLabel(state: EngagementState | null) {
+  const constitution = state?.entity.constitution;
+  if (constitution === "LLP" || constitution === "LIMITED_LIABILITY_PARTNERSHIP") return "Partners' funds";
+  if (constitution === "PARTNERSHIP_REGISTERED" || constitution === "PARTNERSHIP_UNREGISTERED") return "Partners' funds";
+  return "Owners' funds";
+}
+
+export function reportingFrameworkLabel(state: EngagementState | null) {
+  if (state?.export.reporting_framework_id === "LLP_ICAI_GN") return "ICAI LLP format";
+  return "ICAI NCE format";
+}
+
 export const defaultTeamForm = {
-  processorEmail: "",
-  processorName: "",
-  processorPassword: "",
   reviewerEmail: "",
   reviewerName: "",
   reviewerPassword: "",
+  reviewerRequired: false,
 };
 
 export const defaultCompliance: ComplianceFields = {
@@ -91,8 +130,8 @@ export const defaultCompliance: ComplianceFields = {
 export function clientConfig(
   client: ClientEngagement | null,
   firm: FirmProfile,
-  accessToken = localStorage.getItem("nce.accessToken") ?? "",
-  refreshToken = localStorage.getItem("nce.refreshToken") ?? "",
+  accessToken = "",
+  csrfToken = "",
   onTokensRefreshed?: (tokens: TokenResponse) => void,
   onAuthCleared?: () => void,
 ): WorkbenchConfig {
@@ -103,26 +142,22 @@ export function clientConfig(
     engagementId: client?.engagementId ?? "",
     onAuthCleared,
     onTokensRefreshed,
-    refreshToken,
+    csrfToken,
     tenantId: client?.tenantId || firm.tenantId,
   };
 }
 
 export function canCreateClient(firm: FirmProfile, clientForm: typeof defaultClientForm, teamForm: typeof defaultTeamForm) {
+  const clientReady = Boolean(clientForm.clientName && clientForm.constitution && clientForm.periodStart && clientForm.periodEnd);
+  const reviewerReady = !teamForm.reviewerRequired || Boolean(teamForm.reviewerName && teamForm.reviewerEmail && teamForm.reviewerPassword);
+  if (firm.tenantId && firm.userId) return Boolean(clientReady && reviewerReady);
+
   const firmReady = Boolean(firm.tenantId || (firm.firmName && firm.adminName && firm.adminEmail));
   return Boolean(
     firmReady &&
       (firm.tenantId || firm.adminPassword) &&
-      clientForm.clientName &&
-      clientForm.constitution &&
-      clientForm.periodStart &&
-      clientForm.periodEnd &&
-      teamForm.processorName &&
-      teamForm.processorEmail &&
-      teamForm.processorPassword &&
-      teamForm.reviewerName &&
-      teamForm.reviewerEmail &&
-      teamForm.reviewerPassword,
+      clientReady &&
+      reviewerReady,
   );
 }
 

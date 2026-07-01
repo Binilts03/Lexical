@@ -25,7 +25,7 @@ Do not expose tenant IDs, engagement IDs, or other technical IDs as accountant w
 Use the smallest checks that prove the change:
 
 ```bash
-cd frontend && npm test -- --environment jsdom --globals
+cd frontend && npm test
 cd frontend && npm run build
 PYTHONPATH=backend pytest backend/tests -q -p no:cacheprovider --basetemp=.tmp/pytest-agent
 ```

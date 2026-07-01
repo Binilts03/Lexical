@@ -2,7 +2,7 @@ import { CalendarDays, ChevronDown, UserPlus, X } from "lucide-react";
 import type { Dispatch, SetStateAction } from "react";
 import { Alert, Field } from "./Primitives";
 import type { ClientEngagement, FirmProfile } from "../workflow/model";
-import { canCreateClient, defaultClientForm, defaultTeamForm, financialYearLabel, periodLabel } from "../workflow/model";
+import { canCreateClient, constitutionOptions, defaultClientForm, defaultTeamForm, financialYearLabel, periodLabel } from "../workflow/model";
 
 interface ClientRailProps {
   activeClient: ClientEngagement | null;
@@ -35,6 +35,8 @@ export function ClientRail({
   setTeamForm,
   teamForm,
 }: ClientRailProps) {
+  const signedInUserLabel = firm.adminName || firm.adminEmail || "Signed-in user";
+
   return (
     <aside className="client-panel">
       <section className="rail-section setup-section">
@@ -70,6 +72,12 @@ export function ClientRail({
             </>
           ) : null}
           <Field label="Client" value={clientForm.clientName} onChange={(value) => setClientForm((current) => ({ ...current, clientName: value }))} />
+          <label className="field">
+            <span>Constitution</span>
+            <select value={clientForm.constitution} onChange={(event: { target: { value: string } }) => setClientForm((current) => ({ ...current, constitution: event.target.value }))}>
+              {constitutionOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
           <button className="add-link" type="button"><UserPlus size={14} /> Add New Client</button>
           <label className="field select-with-icon">
             <span>Financial Year / Period</span>
@@ -92,14 +100,25 @@ export function ClientRail({
             </select>
             <ChevronDown aria-hidden="true" size={15} />
           </label>
-          <Field label="Processor" value={teamForm.processorName} onChange={(value) => setTeamForm((current) => ({ ...current, processorName: value }))} />
-          <Field label="Processor email" value={teamForm.processorEmail} onChange={(value) => setTeamForm((current) => ({ ...current, processorEmail: value }))} />
-          <Field label="Processor password" type="password" value={teamForm.processorPassword} onChange={(value) => setTeamForm((current) => ({ ...current, processorPassword: value }))} />
-          <button className="add-link" type="button"><UserPlus size={14} /> Add Processor</button>
-          <Field label="Reviewer" value={teamForm.reviewerName} onChange={(value) => setTeamForm((current) => ({ ...current, reviewerName: value }))} />
-          <Field label="Reviewer email" value={teamForm.reviewerEmail} onChange={(value) => setTeamForm((current) => ({ ...current, reviewerEmail: value }))} />
-          <Field label="Reviewer password" type="password" value={teamForm.reviewerPassword} onChange={(value) => setTeamForm((current) => ({ ...current, reviewerPassword: value }))} />
-          <button className="add-link" type="button"><UserPlus size={14} /> Add Reviewer</button>
+          <div className="assignment-defaults" aria-label="Default assignment">
+            <div><strong>Processor</strong><span>{signedInUserLabel}</span></div>
+          </div>
+          <label className="check-row">
+            <input
+              checked={teamForm.reviewerRequired}
+              onChange={(event: { target: { checked: boolean } }) => setTeamForm((current) => ({ ...current, reviewerRequired: event.target.checked }))}
+              type="checkbox"
+            />
+            Reviewer required
+          </label>
+          {teamForm.reviewerRequired ? (
+            <>
+              <Field label="Reviewer" value={teamForm.reviewerName} onChange={(value) => setTeamForm((current) => ({ ...current, reviewerName: value }))} />
+              <Field label="Reviewer email" value={teamForm.reviewerEmail} onChange={(value) => setTeamForm((current) => ({ ...current, reviewerEmail: value }))} />
+              <Field label="Reviewer password" type="password" value={teamForm.reviewerPassword} onChange={(value) => setTeamForm((current) => ({ ...current, reviewerPassword: value }))} />
+              <button className="add-link" type="button"><UserPlus size={14} /> Add Reviewer</button>
+            </>
+          ) : null}
           <Field label="Engagement Code (Optional)" value={clientForm.engagementCode} onChange={(value) => setClientForm((current) => ({ ...current, engagementCode: value }))} />
           <Field label="Working Directory" value={clientForm.workingDirectory} onChange={(value) => setClientForm((current) => ({ ...current, workingDirectory: value }))} />
           <label className="field">

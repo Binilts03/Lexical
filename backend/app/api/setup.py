@@ -14,6 +14,12 @@ from app.api.auth import (
     require_role,
     require_same_tenant,
 )
+from app.api.workflow_auth import (
+    engagement_participant_filter,
+    require_engagement_participant,
+    require_preparer_action,
+    require_reviewer_action,
+)
 from app.application.engagement_state import build_engagement_state
 from app.core.config import get_settings
 from app.domain.engagement_setup import DomainValidationError, validate_reporting_period
@@ -129,6 +135,11 @@ def create_tenant(
     payload: TenantCreateRequest,
     session: Annotated[Session, Depends(get_session)],
 ) -> TenantResponse:
+    if not get_settings().public_signup_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Public signup is disabled.",
+        )
     tenant = Tenant(firm_name=payload.firm_name)
     session.add(tenant)
     session.commit()
@@ -158,14 +169,22 @@ def create_user(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Only firm admins can create users.",
             )
-    elif (
-        payload.password is None
-        and get_settings().app_env not in {"local", "development", "test"}
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Password is required for production user bootstrap.",
-        )
+    else:
+        if not get_settings().public_signup_enabled:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Public signup is disabled.",
+            )
+        if payload.role != UserRole.FIRM_ADMIN:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="The first public signup user must be a firm admin.",
+            )
+        if payload.password is None and get_settings().app_env not in {"local", "development", "test"}:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Password is required for production user bootstrap.",
+            )
     user = User(
         tenant_id=payload.tenant_id,
         email=str(payload.email).lower(),
@@ -267,9 +286,10 @@ def list_engagements(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> list[EngagementListItemResponse]:
     require_same_tenant(current_user, tenant_id)
+    participant_filter = engagement_participant_filter(current_user)
     engagements = session.scalars(
         select(Engagement)
-        .where(Engagement.tenant_id == tenant_id)
+        .where(Engagement.tenant_id == tenant_id, participant_filter)
         .order_by(Engagement.period_end.desc(), Engagement.created_at.desc())
     ).all()
     return [_engagement_list_response(session, engagement) for engagement in engagements]
@@ -359,7 +379,7 @@ def assign_engagement_users(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> EngagementResponse:
     require_same_tenant(current_user, payload.tenant_id)
-    require_role(current_user, {UserRole.FIRM_ADMIN, UserRole.REVIEWER})
+    require_role(current_user, {UserRole.FIRM_ADMIN})
     engagement = _scoped_engagement(
         session,
         tenant_id=payload.tenant_id,
@@ -375,7 +395,7 @@ def assign_engagement_users(
             session,
             tenant_id=payload.tenant_id,
             user_id=payload.processor_id,
-            role=UserRole.PROCESSOR,
+            roles={UserRole.FIRM_ADMIN, UserRole.PROCESSOR},
         )
         engagement.assigned_processor_id = payload.processor_id
     if payload.reviewer_id is not None:
@@ -411,7 +431,12 @@ def submit_engagement_for_review(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> EngagementResponse:
     require_same_tenant(current_user, tenant_id)
-    engagement = _scoped_engagement(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    engagement = require_preparer_action(
+        session,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        current_user=current_user,
+    )
     if engagement.status != EngagementStatus.DRAFT:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -460,8 +485,12 @@ def approve_engagement(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> EngagementResponse:
     require_same_tenant(current_user, tenant_id)
-    require_role(current_user, {UserRole.FIRM_ADMIN, UserRole.REVIEWER})
-    engagement = _scoped_engagement(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    engagement = require_reviewer_action(
+        session,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        current_user=current_user,
+    )
     if engagement.status != EngagementStatus.IN_REVIEW:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -492,8 +521,12 @@ def return_engagement_to_draft(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> EngagementResponse:
     require_same_tenant(current_user, tenant_id)
-    require_role(current_user, {UserRole.FIRM_ADMIN, UserRole.REVIEWER})
-    engagement = _scoped_engagement(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    engagement = require_reviewer_action(
+        session,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        current_user=current_user,
+    )
     if engagement.status not in {EngagementStatus.IN_REVIEW, EngagementStatus.APPROVED}:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -524,10 +557,11 @@ def add_engagement_comment(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> WorkflowEventResponse:
     require_same_tenant(current_user, payload.tenant_id)
-    engagement = _scoped_engagement(
+    engagement = require_engagement_participant(
         session,
         tenant_id=payload.tenant_id,
         engagement_id=engagement_id,
+        current_user=current_user,
     )
     event = _record_workflow_event(
         session,
@@ -552,7 +586,12 @@ def list_engagement_workflow(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> list[WorkflowEventResponse]:
     require_same_tenant(current_user, tenant_id)
-    _scoped_engagement(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    require_engagement_participant(
+        session,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        current_user=current_user,
+    )
     events = session.scalars(
         select(EngagementWorkflowEvent)
         .where(
@@ -586,20 +625,23 @@ def _require_user_role(
     *,
     tenant_id: UUID,
     user_id: UUID,
-    role: UserRole,
+    role: UserRole | None = None,
+    roles: set[UserRole] | None = None,
 ) -> User:
+    allowed_roles = roles or ({role} if role is not None else set())
     user = session.scalar(
         select(User).where(
             User.tenant_id == tenant_id,
             User.user_id == user_id,
-            User.role == role,
+            User.role.in_(allowed_roles),
             User.is_active.is_(True),
         )
     )
     if user is None:
+        role_names = ", ".join(sorted(role.value for role in allowed_roles))
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"Assigned user must be an active {role.value}.",
+            detail=f"Assigned user must have an active allowed role: {role_names}.",
         )
     return user
 

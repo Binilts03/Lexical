@@ -1,6 +1,6 @@
 import { AlertCircle, CheckCircle2, Link2, TriangleAlert, UploadCloud } from "lucide-react";
 import type { EngagementState, TallyPackageFiles } from "../api/types";
-import { Alert, Field, FileField, Page } from "../components/Primitives";
+import { Alert, Field, FileField, IssueList, Page } from "../components/Primitives";
 import { money } from "../workflow/format";
 import { sourceProcessed } from "../workflow/model";
 
@@ -111,23 +111,34 @@ function SourceCardStatus({ fileName, importedAt, title }: { fileName?: string |
 function SourceSummary({ state }: { state: EngagementState | null }) {
   const issues = state?.validations.import_issues ?? [];
   const warnings = state?.validations.warnings ?? [];
+  const processed = sourceProcessed(state);
+  const hasErrors = issues.length > 0;
   return (
-    <section className="ingestion-status-row">
-      <div className={sourceProcessed(state) ? "status-tile success" : "status-tile neutral"}>
-        <CheckCircle2 aria-hidden="true" size={20} />
-        <div>
-          <strong>{sourceProcessed(state) ? "Import Successful" : "No import processed"}</strong>
-          <span>{sourceProcessed(state) ? "Trial balance imported with no blocking errors." : "Upload XML or import from Zoho to populate notes."}</span>
+    <>
+      <section className="ingestion-status-row">
+        <div className={hasErrors ? "status-tile error" : processed ? "status-tile success" : "status-tile neutral"}>
+          {hasErrors ? <AlertCircle aria-hidden="true" size={20} /> : <CheckCircle2 aria-hidden="true" size={20} />}
+          <div>
+            <strong>{hasErrors ? "Import Failed" : processed ? "Import Successful" : "No import processed"}</strong>
+            <span>
+              {hasErrors
+                ? "The source file was received, but processing found blocking errors."
+                : processed
+                  ? "Trial balance imported with no blocking errors."
+                  : "Upload XML or import from Zoho to populate notes."}
+            </span>
+          </div>
         </div>
-      </div>
-      <div className="count-tile">
-        <AlertCircle aria-hidden="true" size={20} /> <strong>{issues.length}</strong> Errors
-      </div>
-      <div className="count-tile">
-        <TriangleAlert aria-hidden="true" size={20} /> <strong>{warnings.length}</strong> Warnings
-      </div>
-      <button type="button">View Import Log</button>
-    </section>
+        <div className="count-tile">
+          <AlertCircle aria-hidden="true" size={20} /> <strong>{issues.length}</strong> Errors
+        </div>
+        <div className="count-tile">
+          <TriangleAlert aria-hidden="true" size={20} /> <strong>{warnings.length}</strong> Warnings
+        </div>
+        <button type="button">View Import Log</button>
+      </section>
+      {issues.length || warnings.length ? <IssueList empty="No import errors or warnings." issues={[...issues, ...warnings]} /> : null}
+    </>
   );
 }
 
@@ -166,7 +177,7 @@ function TrialBalanceTable({ state }: { state: EngagementState | null }) {
                 <tr key={row.ledger_id ?? row.ledger_name}>
                   <td>{index + 1}</td>
                   <td>{row.ledger_name}</td>
-                  <td>{row.account_code ?? row.ledger_id ?? ""}</td>
+                  <td>{row.account_code ?? "-"}</td>
                   <td>{closing < 0 ? money(Math.abs(closing)) : "-"}</td>
                   <td>{closing > 0 ? money(closing) : "-"}</td>
                 </tr>

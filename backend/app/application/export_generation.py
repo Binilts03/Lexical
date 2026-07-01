@@ -2,6 +2,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
+import subprocess
+import tempfile
+import warnings
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -12,17 +16,18 @@ from uuid import UUID, uuid4
 from openpyxl import load_workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.worksheet.worksheet import Worksheet
-from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import ParagraphStyle, StyleSheet1, getSampleStyleSheet
-from reportlab.lib.units import mm
-from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.application.engagement_state import build_engagement_state
 from app.application.ingestion import ObjectStorage
 from app.application.official_workbook_sections import write_official_workbook_note_sections
+from app.application.reporting_frameworks import (
+    ExportRenderContext,
+    framework_for_constitution,
+    render_export,
+)
+from app.domain.engagement_setup import terminology_for_constitution
 from app.domain.schema_registry import validate_engagement_state
 from app.persistence.models import (
     ClientEntity,
@@ -44,9 +49,13 @@ MANDATORY_IMPORT_NOTICE = (
     "reconciled before importing data."
 )
 
+REPO_ROOT = Path(__file__).resolve().parents[3]
 OFFICIAL_ICAI_TEMPLATE_CANDIDATES = (
-    Path("docs/handoff/75640asb61187a.xlsx"),
-    Path("D:/NCE_FS_Engine/75640asb61187a.xlsx"),
+    REPO_ROOT / "docs" / "handoff" / "75640asb61187a.xlsx",
+)
+
+OFFICIAL_LLP_TEMPLATE_CANDIDATES = (
+    REPO_ROOT / "backend" / "app" / "templates" / "llp_icai_template.xlsx",
 )
 
 NOTE_2_POLICY_LABELS = (
@@ -108,6 +117,7 @@ def generate_engagement_export(
     if mode == ExportMode.FINAL and engagement.status not in final_export_statuses:
         raise ValueError("Final export requires an approved engagement.")
     entity = _get_entity(session, tenant_id=tenant_id, entity_id=engagement.entity_id)
+    framework_for_constitution(entity.constitution)
     compliance_profile = session.get(EngagementComplianceProfile, engagement_id)
     canonical_state = _validated_canonical_state(
         build_engagement_state(
@@ -123,37 +133,28 @@ def generate_engagement_export(
     )
     validation = validate_export_readiness(
         classifications=classifications,
+        canonical_state=canonical_state,
         compliance_profile=compliance_profile,
         mode=mode,
-        state_blockers=_state_error_blockers(canonical_state),
+        state_blockers=_state_error_blockers(canonical_state, mode=mode),
         note_review_blockers=_note_review_blockers(canonical_state, mode=mode),
     )
     if not validation.passed:
         raise ValueError("; ".join(validation.messages))
-    if export_format == ExportFormat.XLSX:
-        content = _build_xlsx_export(
+    rendered = render_export(
+        ExportRenderContext(
             entity=entity,
             engagement=engagement,
             classifications=classifications,
             canonical_state=canonical_state,
             compliance_profile=compliance_profile,
             mode=mode,
+            export_format=export_format,
             generated_by=generated_by,
         )
-        extension = "xlsx"
-    elif export_format == ExportFormat.PDF:
-        content = _build_pdf_export(
-            entity=entity,
-            engagement=engagement,
-            classifications=classifications,
-            canonical_state=canonical_state,
-            compliance_profile=compliance_profile,
-            mode=mode,
-            generated_by=generated_by,
-        )
-        extension = "pdf"
-    else:
-        raise ValueError(f"Unsupported export format: {export_format.value}.")
+    )
+    content = rendered.content
+    extension = rendered.extension
     export_id = uuid4()
     canonical_state_sha256 = _canonical_state_sha256(canonical_state)
     source_package_sha256 = _source_package_sha256(canonical_state)
@@ -193,7 +194,7 @@ def _canonical_state_sha256(canonical_state: dict) -> str:
     auditable_state = {
         key: value
         for key, value in canonical_state.items()
-        if key != "export"
+        if key not in {"export", "firm_templates"}
     }
     return _stable_payload_sha256(auditable_state)
 
@@ -250,6 +251,7 @@ def _validated_canonical_state(canonical_state: dict) -> dict:
 def validate_export_readiness(
     *,
     classifications: list[LedgerClassification],
+    canonical_state: dict | None = None,
     compliance_profile: EngagementComplianceProfile | None = None,
     mode: ExportMode,
     state_blockers: list[str] | None = None,
@@ -282,6 +284,15 @@ def validate_export_readiness(
             f"{', '.join(unconfirmed[:5])}."
         )
     if mode == ExportMode.FINAL:
+        entity_state = (canonical_state or {}).get("entity", {})
+        if (
+            entity_state.get("special_format_required") is True
+            and entity_state.get("nce_format_confirmed") is not True
+        ):
+            blockers.append(
+                "Final export blocked: confirm that no specific statutory or NPO format "
+                "overrides the NCE Guidance Note format."
+            )
         blockers.extend(_final_compliance_blockers(compliance_profile))
         blockers.extend(note_review_blockers or [])
     blockers.extend(state_blockers or [])
@@ -290,10 +301,15 @@ def validate_export_readiness(
     return ExportValidation(passed=True, messages=["All export gates passed."])
 
 
-def _state_error_blockers(state: dict) -> list[str]:
+def _state_error_blockers(state: dict, *, mode: ExportMode) -> list[str]:
+    source = (
+        state["export"].get("final_blockers", [])
+        if mode == ExportMode.FINAL
+        else state["validations"]["hard_blockers"]
+    )
     return [
         f"{blocker['code']}: {blocker['message']}"
-        for blocker in state["validations"]["hard_blockers"]
+        for blocker in source
         if blocker["severity"] == "ERROR"
     ]
 
@@ -355,6 +371,41 @@ def _note_review_blockers(canonical_state: dict, *, mode: ExportMode) -> list[st
     ]
 
 
+def _output_rounding_label(canonical_state: dict) -> str:
+    label = canonical_state.get("entity", {}).get("rounding_display_label")
+    return str(label or "Amount in Rs.")
+
+
+def _framework_title(entity: ClientEntity) -> str:
+    constitution = getattr(entity, "constitution", "")
+    return "LLP" if constitution in {"LLP", "LIMITED_LIABILITY_PARTNERSHIP"} else "NCE"
+
+
+def _framework_subtitle(entity: ClientEntity) -> str:
+    if _framework_title(entity) == "LLP":
+        return "Financial statements for limited liability partnerships"
+    return "Financial statements for non-corporate entities"
+
+
+def _entity_caption(entity: ClientEntity) -> str:
+    if _framework_title(entity) == "LLP":
+        return f"Name of the Limited Liability Partnership {entity.name}"
+    return f"Name of the Non-Corporate Entity {entity.name}"
+
+
+def _terminology_labels(entity: ClientEntity) -> dict[str, str | bool | None]:
+    terminology = terminology_for_constitution(getattr(entity, "constitution", "OTHER"))
+    return {
+        "owners_funds": terminology.owners_funds_label,
+        "capital": terminology.partners_capital_label,
+        "has_partners_remuneration": terminology.partners_remuneration_applicable,
+    }
+
+
+def _amount_heading(label: str) -> str:
+    return f"({label})"
+
+
 def _build_xlsx_export(
     *,
     entity: ClientEntity,
@@ -372,10 +423,8 @@ def _build_xlsx_export(
     profit_loss = workbook["Statement of P&L"]
     note_1_to_3 = workbook["Note 1 to 3"]
     note_detail = review = validations = None
-    if mode == ExportMode.DRAFT:
-        note_detail = _fresh_internal_sheet(workbook, "Canonical Note Detail")
-        review = _fresh_internal_sheet(workbook, "Classification Review")
-        validations = _fresh_internal_sheet(workbook, "Validation Gates")
+    rounding_label = _output_rounding_label(canonical_state)
+    terminology = _terminology_labels(entity)
     _write_note_landing_sheet(
         note,
         entity=entity,
@@ -390,6 +439,8 @@ def _build_xlsx_export(
         engagement=engagement,
         canonical_notes=canonical_state["notes"],
         statement=canonical_state["statements"]["balance_sheet"],
+        rounding_label=rounding_label,
+        terminology=terminology,
     )
     _write_profit_loss_face(
         profit_loss,
@@ -397,7 +448,18 @@ def _build_xlsx_export(
         engagement=engagement,
         canonical_notes=canonical_state["notes"],
         statement=canonical_state["statements"]["profit_and_loss"],
+        rounding_label=rounding_label,
+        terminology=terminology,
     )
+    cash_flow = canonical_state.get("statements", {}).get("cash_flow")
+    if isinstance(cash_flow, dict):
+        _write_cash_flow_sheet(
+            workbook,
+            entity=entity,
+            engagement=engagement,
+            cash_flow=cash_flow,
+            rounding_label=rounding_label,
+        )
     _write_note_1_to_3_sheet(
         note_1_to_3,
         entity=entity,
@@ -406,13 +468,18 @@ def _build_xlsx_export(
         canonical_notes=canonical_state["notes"],
     )
     write_official_workbook_note_sections(workbook, canonical_state["notes"])
+    _write_compliance_exception_memo(workbook, canonical_state)
     _apply_preparation_profile_visibility(
         workbook,
         canonical_state.get("entity", {}).get("preparation_profile", {}),
         canonical_state["notes"],
     )
     _apply_period_labels(workbook, engagement)
+    _apply_template_text_replacements(workbook, entity, engagement)
     if mode == ExportMode.DRAFT:
+        note_detail = _fresh_internal_sheet(workbook, "Canonical Note Detail")
+        review = _fresh_internal_sheet(workbook, "Classification Review")
+        validations = _fresh_internal_sheet(workbook, "Validation Gates")
         assert note_detail is not None
         assert review is not None
         assert validations is not None
@@ -436,18 +503,81 @@ def _build_xlsx_export(
         for column in ("A", "B", "C", "D", "E", "F"):
             sheet.column_dimensions[column].width = 24
 
-    buffer = BytesIO()
-    workbook.save(buffer)
-    return buffer.getvalue()
+    return _workbook_bytes(workbook)
+
+
+def _build_llp_xlsx_export(
+    *,
+    entity: ClientEntity,
+    engagement: Engagement,
+    classifications: list[LedgerClassification],
+    canonical_state: dict,
+    compliance_profile: EngagementComplianceProfile | None,
+    mode: ExportMode,
+    generated_by: UUID,
+) -> bytes:
+    workbook = _load_official_llp_template()
+    _sanitize_llp_template_workbook(workbook)
+    rounding_label = _output_rounding_label(canonical_state)
+    _write_llp_balance_sheet_face(
+        workbook["Balance Sheet"],
+        entity=entity,
+        engagement=engagement,
+        canonical_notes=canonical_state["notes"],
+        statement=canonical_state["statements"]["balance_sheet"],
+        rounding_label=rounding_label,
+    )
+    _write_llp_profit_loss_face(
+        workbook["Statement of P&L"],
+        entity=entity,
+        engagement=engagement,
+        statement=canonical_state["statements"]["profit_and_loss"],
+        rounding_label=rounding_label,
+    )
+    cash_flow = canonical_state.get("statements", {}).get("cash_flow")
+    if isinstance(cash_flow, dict):
+        _write_cash_flow_sheet(
+            workbook,
+            entity=entity,
+            engagement=engagement,
+            cash_flow=cash_flow,
+            rounding_label=rounding_label,
+        )
+    _apply_template_text_replacements(workbook, entity, engagement)
+    if mode == ExportMode.DRAFT:
+        review = _fresh_internal_sheet(workbook, "Classification Review")
+        validations = _fresh_internal_sheet(workbook, "Validation Gates")
+        _write_review_sheet(review, classifications)
+        _write_validation_sheet(validations, classifications, compliance_profile, mode)
+        review.sheet_state = "hidden"
+        validations.sheet_state = "hidden"
+    return _workbook_bytes(workbook)
 
 
 def _load_official_icai_template():
     for candidate in OFFICIAL_ICAI_TEMPLATE_CANDIDATES:
         if candidate.exists():
-            return load_workbook(candidate, keep_links=False)
+            with warnings.catch_warnings():
+                warnings.filterwarnings(
+                    "ignore",
+                    message=r"Print area cannot be set to Defined name: 'Balance Sheet'!\$A:\$F\.",
+                    category=UserWarning,
+                    module="openpyxl.reader.workbook",
+                )
+                return load_workbook(candidate, keep_links=False)
     searched = ", ".join(str(path) for path in OFFICIAL_ICAI_TEMPLATE_CANDIDATES)
     raise ValueError(
         f"Official ICAI illustrative workbook template is missing. Checked: {searched}."
+    )
+
+
+def _load_official_llp_template():
+    for candidate in OFFICIAL_LLP_TEMPLATE_CANDIDATES:
+        if candidate.exists():
+            return load_workbook(candidate, keep_links=False)
+    searched = ", ".join(str(path) for path in OFFICIAL_LLP_TEMPLATE_CANDIDATES)
+    raise ValueError(
+        f"Official ICAI LLP illustrative workbook template is missing. Checked: {searched}."
     )
 
 
@@ -463,10 +593,29 @@ OFFICIAL_PRINT_AREAS = {
 }
 
 
+LLP_PRINT_AREAS = {
+    "Balance Sheet": "$B$1:$F$52",
+    "Statement of P&L": "$B$1:$F$48",
+    "Note 3": "$A$2:$K$15",
+}
+
+
 def _sanitize_official_template_workbook(workbook) -> None:
     for name in list(workbook.defined_names):
         del workbook.defined_names[name]
     for sheet_name, print_area in OFFICIAL_PRINT_AREAS.items():
+        if sheet_name in workbook.sheetnames:
+            workbook[sheet_name].print_area = print_area
+
+
+def _sanitize_llp_template_workbook(workbook) -> None:
+    for name in list(workbook.defined_names):
+        del workbook.defined_names[name]
+    if "Notes to BS 7 to 10" in workbook.sheetnames:
+        workbook["Notes to BS 7 to 10"]["A23"] = "17"
+    if "Statement of P&L" in workbook.sheetnames:
+        workbook["Statement of P&L"]["F38"] = "=F30-F36"
+    for sheet_name, print_area in LLP_PRINT_AREAS.items():
         if sheet_name in workbook.sheetnames:
             workbook[sheet_name].print_area = print_area
 
@@ -477,116 +626,49 @@ def _fresh_internal_sheet(workbook, title: str) -> Worksheet:
     return workbook.create_sheet(title)
 
 
-def _build_pdf_export(
-    *,
-    entity: ClientEntity,
-    engagement: Engagement,
-    classifications: list[LedgerClassification],
-    canonical_state: dict,
-    compliance_profile: EngagementComplianceProfile | None,
-    mode: ExportMode,
-    generated_by: UUID,
-) -> bytes:
-    buffer = BytesIO()
-    document = SimpleDocTemplate(
-        buffer,
-        pagesize=A4,
-        rightMargin=16 * mm,
-        leftMargin=16 * mm,
-        topMargin=14 * mm,
-        bottomMargin=14 * mm,
-        title="NCE Financial Statements",
-    )
-    styles = getSampleStyleSheet()
-    normal = styles["BodyText"]
-    heading = styles["Heading1"]
-    heading.fontName = "Times-Bold"
-    heading.fontSize = 16
-    heading.leading = 20
-    styles["Heading2"].fontName = "Times-Bold"
-    styles["Heading2"].fontSize = 11
-    styles["Heading2"].leading = 14
-    styles["Heading2"].spaceBefore = 8
-    styles["Heading2"].spaceAfter = 4
-    normal.fontName = "Helvetica"
-    normal.fontSize = 9
-    normal.leading = 12
-    small = ParagraphStyle(
-        "Small",
-        parent=normal,
-        fontSize=8,
-        leading=10,
-        textColor=colors.HexColor("#4A453D"),
-    )
-    notice = ParagraphStyle(
-        "DraftNotice",
-        parent=small,
-        borderColor=colors.HexColor("#7A1F1F"),
-        borderPadding=6,
-        borderWidth=0.5,
-        textColor=colors.HexColor("#7A1F1F"),
-        leading=10,
-    )
-    story: list[object] = [
-        Paragraph("NCE Financial Statement Pack", heading),
-        Paragraph("Financial statements for non-corporate entities", small),
-        Spacer(1, 8),
-        Paragraph(f"Entity: {entity.name}", normal),
-        Paragraph(f"Constitution: {entity.constitution}", normal),
-        Paragraph(
-            f"Period: {engagement.period_start.isoformat()} to {engagement.period_end.isoformat()}",
-            normal,
-        ),
-        Paragraph(f"Export mode: {mode.value}", normal),
-        Paragraph(f"Generated by: {generated_by}", small),
-        Spacer(1, 8),
-    ]
-    if mode == ExportMode.DRAFT:
-        story.extend([Paragraph(MANDATORY_IMPORT_NOTICE, notice), Spacer(1, 8)])
-    story.extend(
-        [
-            PageBreak(),
-            Paragraph("Balance Sheet", styles["Heading1"]),
-            _pdf_balance_sheet_table(canonical_state["statements"]["balance_sheet"]),
-            PageBreak(),
-            Paragraph("Statement of Profit and Loss", styles["Heading1"]),
-            _pdf_profit_loss_table(canonical_state["statements"]["profit_and_loss"]),
-            PageBreak(),
-            Paragraph("Notes Forming Part of the Financial Statements", styles["Heading1"]),
-            _pdf_note_status_table(canonical_state["notes"]),
-        ]
-    )
-    story.extend(_pdf_detailed_notes_story(canonical_state["notes"], styles))
-    story.extend([PageBreak(), *_pdf_signoff_story(compliance_profile, styles)])
-    if mode == ExportMode.DRAFT:
-        story.extend(
-            [
-                PageBreak(),
-                Paragraph("Draft Validation Gates", styles["Heading1"]),
-                _pdf_validation_table(classifications, compliance_profile, mode),
-            ]
+def _convert_xlsx_bytes_to_pdf_bytes(xlsx_content: bytes) -> bytes:
+    soffice = _find_soffice_executable()
+    if soffice is None:
+        raise RuntimeError(
+            "PDF export requires LibreOffice/soffice because PDFs must be converted "
+            "from the generated Excel workbook."
         )
-    document.build(
-        story,
-        onFirstPage=_pdf_page_frame(entity.name),
-        onLaterPages=_pdf_page_frame(entity.name),
-    )
-    return buffer.getvalue()
+    with tempfile.TemporaryDirectory(prefix="nce-xlsx-pdf-") as tmp:
+        workdir = Path(tmp)
+        xlsx_path = workdir / "financial-statements.xlsx"
+        pdf_path = workdir / "financial-statements.pdf"
+        xlsx_path.write_bytes(xlsx_content)
+        completed = subprocess.run(
+            [
+                soffice,
+                "--headless",
+                "--convert-to",
+                "pdf",
+                "--outdir",
+                str(workdir),
+                str(xlsx_path),
+            ],
+            cwd=workdir,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        if completed.returncode != 0 or not pdf_path.exists():
+            detail = (completed.stderr or completed.stdout or "").strip()
+            message = "LibreOffice failed to convert the generated Excel workbook to PDF."
+            if detail:
+                message = f"{message} {detail}"
+            raise RuntimeError(message)
+        return pdf_path.read_bytes()
 
 
-def _pdf_page_frame(entity_name: str):
-    def draw_page(canvas, document) -> None:  # noqa: ANN001
-        canvas.saveState()
-        canvas.setStrokeColor(colors.HexColor("#D6D0C4"))
-        canvas.setLineWidth(0.25)
-        canvas.line(document.leftMargin, 14 * mm, A4[0] - document.rightMargin, 14 * mm)
-        canvas.setFont("Helvetica", 7)
-        canvas.setFillColor(colors.HexColor("#6B6258"))
-        canvas.drawString(document.leftMargin, 9 * mm, entity_name[:72])
-        canvas.drawRightString(A4[0] - document.rightMargin, 9 * mm, f"Page {document.page}")
-        canvas.restoreState()
-
-    return draw_page
+def _find_soffice_executable() -> str | None:
+    for command in ("soffice", "libreoffice"):
+        resolved = shutil.which(command)
+        if resolved:
+            return resolved
+    return None
 
 
 def _write_note_landing_sheet(
@@ -764,6 +846,13 @@ def _compact_policy_text(note_2: dict) -> str:
     return " | ".join(policies)
 
 
+def _note_2_policy_rows(note_2: dict) -> list[tuple[str, str]]:
+    return [
+        (label, str(note_2.get(field) or "").strip())
+        for field, label in NOTE_2_POLICY_LABELS
+    ]
+
+
 def _apply_preparation_profile_visibility(workbook, profile: dict, notes: dict) -> None:
     operations = profile.get("operations", {}) if isinstance(profile, dict) else {}
     if not isinstance(operations, dict):
@@ -845,6 +934,55 @@ def _apply_period_labels(workbook, engagement: Engagement) -> None:
                 cell.value = updated
 
 
+def _apply_template_text_replacements(workbook, entity: ClientEntity, engagement: Engagement) -> None:
+    current_date = _display_date(engagement.period_end)
+    period_start = getattr(engagement, "period_start", None)
+    opening_date = _display_date(period_start) if period_start is not None else current_date
+    previous_date = _display_date(_previous_period_end(engagement))
+    replacements = (
+        ("Name of the Entity", f"Name of the Non-Corporate Entity {entity.name}"),
+        (
+            "Name of the Limited Liability Partnership …..............",
+            f"Name of the Limited Liability Partnership {entity.name}",
+        ),
+        (
+            "Name of the Limited Liability Partnership ..............",
+            f"Name of the Limited Liability Partnership {entity.name}",
+        ),
+        ("31st March, 20XX", current_date),
+        ("31st March 20XX", current_date),
+        ("31 March 20XX", current_date),
+        ("31-March-20XX", current_date),
+        ("31- March- 20XX", current_date),
+        ("31- March-20XX", current_date),
+        ("31 March 20X2", current_date),
+        ("31 March 20X1", previous_date),
+        ("1st April 20XX", opening_date),
+        ("1 April 20X1", opening_date),
+        ("Rs.___", "Rs. as applicable"),
+        ("entity Company:", "entity:"),
+    )
+    for sheet in workbook.worksheets:
+        for row in sheet.iter_rows():
+            for cell in row:
+                value = cell.value
+                if not isinstance(value, str) or value.startswith("="):
+                    continue
+                updated = value
+                for old, new in replacements:
+                    updated = updated.replace(old, new)
+                cell.value = updated
+
+
+def _workbook_bytes(workbook) -> bytes:
+    workbook.calculation.calcMode = "auto"
+    workbook.calculation.fullCalcOnLoad = True
+    workbook.calculation.forceFullCalc = True
+    buffer = BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
 def _write_canonical_note_rows(
     sheet: Worksheet,
     *,
@@ -915,7 +1053,8 @@ def _canonical_note_payload_rows(note: dict) -> list[dict]:
             _canonical_row(
                 section="Classified ledgers",
                 line_item=str(row.get("ledger_name", "")),
-                current=row.get("closing_balance"),
+                current=row.get("current_year"),
+                previous=row.get("previous_year"),
                 status="Pending review" if row.get("requires_review") else "Mapped",
             )
         )
@@ -996,6 +1135,12 @@ def _row_from_dict(section: str, value: dict) -> dict | None:
     )
     current_key = next((key for key in amount_keys if key in value), None)
     if current_key is None:
+        if _dict_has_descriptive_label(value):
+            return _canonical_row(
+                section=section,
+                line_item=_row_label_from_dict(section, value),
+                status=str(value.get("source", "Disclosure")),
+            )
         return None
     label = _row_label_from_dict(section, value)
     return _canonical_row(
@@ -1008,6 +1153,22 @@ def _row_from_dict(section: str, value: dict) -> dict | None:
             or value.get("py_closing_balance")
         ),
         status=str(value.get("source", "Schedule")),
+    )
+
+
+def _dict_has_descriptive_label(value: dict) -> bool:
+    return any(
+        bool(str(value.get(key, "")).strip())
+        for key in (
+            "ledger_name",
+            "description",
+            "name",
+            "lender_name",
+            "party_name",
+            "item_name",
+            "category",
+            "segment_name",
+        )
     )
 
 
@@ -1154,269 +1315,6 @@ def _signoff_rows(
     ]
 
 
-def _pdf_signoff_story(
-    profile: EngagementComplianceProfile | None,
-    styles: StyleSheet1,
-) -> list[object]:
-    rows = [["Field", "Value"], *[list(row) for row in _signoff_rows(profile)]]
-    return [
-        Paragraph("Sign-off Details", styles["Heading2"]),
-        _styled_pdf_table(rows),
-        Spacer(1, 10),
-    ]
-
-
-def _pdf_balance_sheet_table(statement: dict) -> Table:
-    rows = [
-        ["Line item", "Current year", "Previous year", "Status"],
-        [
-            "Owners' funds",
-            _format_decimal(_decimal_amount(statement.get("owners_funds_total_cy"))),
-            "-",
-            "Prepared from notes",
-        ],
-        [
-            "Non-current liabilities",
-            _format_decimal(_decimal_amount(statement.get("non_current_liabilities_total_cy"))),
-            "-",
-            "Prepared from notes",
-        ],
-        [
-            "Current liabilities",
-            _format_decimal(_decimal_amount(statement.get("current_liabilities_total_cy"))),
-            "-",
-            "Prepared from notes",
-        ],
-        [
-            "Total liabilities",
-            _format_decimal(_decimal_amount(statement.get("total_liabilities_cy"))),
-            "-",
-            "Computed",
-        ],
-        [
-            "Non-current assets",
-            _format_decimal(_decimal_amount(statement.get("non_current_assets_total_cy"))),
-            "-",
-            "Prepared from notes",
-        ],
-        [
-            "Current assets",
-            _format_decimal(_decimal_amount(statement.get("current_assets_total_cy"))),
-            "-",
-            "Prepared from notes",
-        ],
-        [
-            "Total assets",
-            _format_decimal(_decimal_amount(statement.get("total_assets_cy"))),
-            "-",
-            "Computed",
-        ],
-        [
-            "Balance difference",
-            _format_decimal(_decimal_amount(statement.get("balance_difference_cy"))),
-            "-",
-            "Validation input",
-        ],
-    ]
-    return _styled_pdf_table(rows)
-
-
-def _pdf_profit_loss_table(statement: dict) -> Table:
-    rows = [
-        ["Line item", "Current year", "Previous year", "Status"],
-        [
-            "Revenue from operations",
-            _format_decimal(_decimal_amount(statement.get("revenue_from_operations_cy"))),
-            "-",
-            "Prepared from notes",
-        ],
-        [
-            "Other income",
-            _format_decimal(_decimal_amount(statement.get("other_income_cy"))),
-            "-",
-            "Prepared from notes",
-        ],
-        [
-            "Total income",
-            _format_decimal(_decimal_amount(statement.get("total_income_cy"))),
-            "-",
-            "Computed",
-        ],
-        [
-            "Total expenses",
-            _format_decimal(_decimal_amount(statement.get("total_expenses_cy"))),
-            "-",
-            "Prepared from notes",
-        ],
-        [
-            "Profit before tax",
-            _format_decimal(_decimal_amount(statement.get("profit_before_tax_cy"))),
-            "-",
-            "Computed",
-        ],
-        [
-            "Profit/(loss) for the year",
-            _format_decimal(_decimal_amount(statement.get("profit_loss_for_year_cy"))),
-            "-",
-            "Computed",
-        ],
-    ]
-    return _styled_pdf_table(rows)
-
-
-def _pdf_note_status_table(notes: dict) -> Table:
-    rows = [["Note", "Current year", "Previous year", "Status"]]
-    rows.append(["Note 1 - Brief about the entity", "-", "-", "Prepared"])
-    rows.append(["Note 2 - Summary of significant accounting policies", "-", "-", "Prepared"])
-    for number in range(3, 31):
-        note = notes[f"note_{number}"]
-        if not note.get("visible") and not note.get("missing_manual_fields"):
-            continue
-        rows.append(
-            [
-                f"Note {number} - {note['title']}",
-                _format_decimal(_decimal_amount(note.get("total_cy"))),
-                "-",
-                _canonical_note_status(note),
-            ]
-        )
-    if len(rows) == 1:
-        rows.append(["No applicable notes", "-", "-", "Not applicable"])
-    return _styled_pdf_table(rows)
-
-
-def _pdf_detailed_notes_story(notes: dict, styles: StyleSheet1) -> list[object]:
-    story: list[object] = []
-    note_1 = notes["note_1"]
-    note_2 = notes["note_2"]
-    story.extend(
-        [
-            Spacer(1, 10),
-            Paragraph("Note 1 - Brief about the entity", styles["Heading2"]),
-            _styled_pdf_table(
-                [
-                    ["Field", "Value"],
-                    ["Brief about entity", str(note_1.get("brief_about_entity", ""))],
-                    ["Constitution", str(note_1.get("constitution_text", ""))],
-                    ["Principal activity", str(note_1.get("principal_activity", ""))],
-                    [
-                        "Registration details",
-                        str(note_1.get("registration_details_narrative", "")),
-                    ],
-                ]
-            ),
-            Spacer(1, 10),
-            Paragraph("Note 2 - Summary of significant accounting policies", styles["Heading2"]),
-            _styled_pdf_table([["Policy", "Disclosure"], *_note_2_policy_rows(note_2)]),
-        ]
-    )
-    for number in range(3, 31):
-        note = notes[f"note_{number}"]
-        if not note.get("visible") and not note.get("missing_manual_fields"):
-            continue
-        if number in {11, 17, 27}:
-            story.append(PageBreak())
-        story.extend(
-            [
-                Spacer(1, 10),
-                Paragraph(f"Note {number} - {note['title']}", styles["Heading2"]),
-                _pdf_note_detail_table(note),
-            ]
-        )
-    return story
-
-
-def _note_2_policy_rows(note_2: dict) -> list[list[str]]:
-    rows: list[list[str]] = []
-    for key, label in NOTE_2_POLICY_LABELS:
-        value = note_2.get(key)
-        if value is None:
-            continue
-        disclosure = str(value).strip()
-        if not disclosure:
-            continue
-        rows.append([label, disclosure])
-    if rows:
-        return rows
-    return [["Basis of preparation", "Pending preparer accounting policy disclosure."]]
-
-
-def _pdf_note_detail_table(note: dict) -> Table:
-    rows = [["Section", "Line item", "Current year", "Status"]]
-    for row in _canonical_note_payload_rows(note):
-        rows.append(
-            [
-                str(row["section"]),
-                str(row["line_item"]),
-                _format_optional_amount(row["current_year"]),
-                str(row["status"]),
-            ]
-        )
-    if len(rows) == 1:
-        rows.append(["Schedule", "No applicable rows", "-", _canonical_note_status(note)])
-    rows.append(
-        [
-            "Total",
-            str(note["title"]),
-            _format_decimal(_decimal_amount(note.get("total_cy"))),
-            _canonical_note_status(note),
-        ]
-    )
-    return _styled_pdf_table(rows)
-
-
-def _pdf_validation_table(
-    classifications: list[LedgerClassification],
-    compliance_profile: EngagementComplianceProfile | None,
-    mode: ExportMode,
-) -> Table:
-    rows = [["Gate", "Status", "Detail"]]
-    rows.extend(
-        [
-            [gate.gate, gate.status, gate.detail]
-            for gate in _validation_gate_rows(classifications, compliance_profile, mode)
-        ]
-    )
-    return _styled_pdf_table(rows)
-
-
-def _styled_pdf_table(rows: list[list[str]]) -> Table:
-    table = Table(rows, repeatRows=1, hAlign="LEFT", colWidths=_pdf_table_widths(rows))
-    table.setStyle(
-        TableStyle(
-            [
-                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#26211B")),
-                ("TEXTCOLOR", (0, 0), (-1, 0), colors.HexColor("#FBF7EF")),
-                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-                ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
-                ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#D6D0C4")),
-                ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                ("FONTSIZE", (0, 0), (-1, -1), 8),
-                ("LEADING", (0, 0), (-1, -1), 10),
-                ("LEFTPADDING", (0, 0), (-1, -1), 5),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 5),
-                ("TOPPADDING", (0, 0), (-1, -1), 4),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-                ("ROWBACKGROUNDS", (0, 1), (-1, -2), [colors.white, colors.HexColor("#FBF7EF")]),
-            ]
-        )
-    )
-    return table
-
-
-def _pdf_table_widths(rows: list[list[str]]) -> list[float] | None:
-    if not rows:
-        return None
-    column_count = len(rows[0])
-    if column_count == 2:
-        return [45 * mm, 120 * mm]
-    if column_count == 3:
-        return [55 * mm, 55 * mm, 55 * mm]
-    if column_count == 4:
-        return [42 * mm, 72 * mm, 28 * mm, 28 * mm]
-    return None
-
-
 def _write_balance_sheet_face(
     sheet: Worksheet,
     *,
@@ -1424,16 +1322,20 @@ def _write_balance_sheet_face(
     engagement: Engagement,
     canonical_notes: dict,
     statement: dict,
+    rounding_label: str = "Amount in Rs.",
+    terminology: dict[str, str | bool | None] | None = None,
 ) -> None:
+    labels = terminology or _terminology_labels(entity)
     current_date = _display_date(engagement.period_end)
     previous_date = _display_date(_previous_period_end(engagement))
     sheet["A1"] = f"Name of the Non-Corporate Entity {entity.name}"
     sheet["A2"] = f"Balance Sheet as at {current_date}"
-    sheet["D3"] = "(Amount in Rs.)"
+    sheet["D3"] = _amount_heading(rounding_label)
     sheet["B4"] = "Particulars"
     sheet["C4"] = "Note"
     sheet["D4"] = current_date
     sheet["F4"] = previous_date
+    sheet["B6"] = str(labels["owners_funds"]).upper()
 
     values = {
         8: _abs_note_total(canonical_notes["note_3"].get("note_3a", {}), "total_closing_cy"),
@@ -1490,9 +1392,36 @@ def _write_balance_sheet_face(
     }
     # Long-term borrowings are separately disclosed in Note 5.
     values[13] = _amount(canonical_notes["note_5"].get("long_term_total_cy"))
+    if "owners_funds_total_cy" in statement:
+        values[10] = _amount(statement.get("owners_funds_total_cy")) - values[8] - values[9]
+    values_py = {
+        row_number: Decimal("0.00")
+        for row_number in values
+    }
+    values_py.update(
+        {
+            8: _note_rows_total(canonical_notes["note_3"], prefix="NOTE_3A"),
+            9: _note_rows_total(canonical_notes["note_3"], prefix="NOTE_3B"),
+            10: _abs_note_total(canonical_notes["note_4"], "total_py"),
+            13: _borrowing_amount_py(canonical_notes["note_5"], "long_term"),
+            15: _abs_note_total(canonical_notes["note_7"], "total_py"),
+            19: _borrowing_amount_py(canonical_notes["note_5"], "short_term"),
+            20: _abs_note_total(canonical_notes["note_9"], "total_py"),
+            21: _abs_note_total(canonical_notes["note_10"], "total_py"),
+            33: _investment_section_amount_py(canonical_notes["note_12"], "non_current"),
+            36: _abs_note_total(canonical_notes["note_14"], "total_py"),
+            39: _investment_section_amount_py(canonical_notes["note_12"], "current"),
+            40: _amount(canonical_notes["note_15"].get("inventory_breakup", {}).get("total_py")),
+            41: _amount(canonical_notes["note_16"].get("total_py")),
+            42: _abs_note_total(canonical_notes["note_17"], "total_py"),
+            35: _loan_advance_amount_py(canonical_notes["note_13"], "long_term"),
+            43: _loan_advance_amount_py(canonical_notes["note_13"], "short_term"),
+            44: _abs_note_total(canonical_notes["note_18"], "total_py"),
+        }
+    )
     for row_number, value in values.items():
         sheet.cell(row=row_number, column=4, value=float(value))
-        sheet.cell(row=row_number, column=6, value=0)
+        sheet.cell(row=row_number, column=6, value=float(values_py.get(row_number, 0)))
 
     formulas = {
         11: "=SUM(D8:D10)",
@@ -1506,6 +1435,140 @@ def _write_balance_sheet_face(
     for row_number, formula in formulas.items():
         sheet.cell(row=row_number, column=4, value=formula)
         sheet.cell(row=row_number, column=6, value=formula.replace("D", "F"))
+    _hide_nil_amount_rows(
+        sheet,
+        (8, 9, 10, 13, 14, 15, 16, 19, 20, 21, 22, 29, 30, 31, 32, 33, 34, 35, 36, 39, 40, 41, 42, 43, 44),
+        always_visible=(42,),
+    )
+
+
+def _write_cash_flow_sheet(
+    workbook,
+    *,
+    entity: ClientEntity,
+    engagement: Engagement,
+    cash_flow: dict,
+    rounding_label: str,
+) -> None:
+    sheet = _fresh_internal_sheet(workbook, "Cash Flow Statement")
+    sheet["A1"] = _entity_caption(entity)
+    sheet["A2"] = (
+        "Cash Flow Statement for the year ended "
+        f"{engagement.period_end.strftime('%d %B %Y')}"
+    )
+    sheet["D3"] = _amount_heading(rounding_label)
+    rows = [
+        (5, "Particulars", "Current year"),
+        (8, "Operating activities", cash_flow.get("operating_activities")),
+        (9, "Investing activities", cash_flow.get("investing_activities")),
+        (10, "Financing activities", cash_flow.get("financing_activities")),
+        (11, "Net change in cash and cash equivalents", cash_flow.get("net_change_in_cash")),
+    ]
+    for row_number, label, value in rows:
+        sheet.cell(row=row_number, column=2, value=label)
+        sheet.cell(
+            row=row_number,
+            column=4,
+            value=value if row_number == 5 else float(_amount(value)),
+        )
+    sheet.column_dimensions["B"].width = 46
+    sheet.column_dimensions["D"].width = 18
+    _bold_label_rows(sheet, (1, 2, 5, 11))
+
+
+def _compliance_exception_rows(canonical_state: dict) -> list[tuple[str, str, str]]:
+    rows: list[tuple[str, str, str]] = []
+    for issue in canonical_state.get("validations", {}).get("hard_blockers", []):
+        rows.append(("Hard blocker", str(issue.get("code", "")), str(issue.get("message", ""))))
+    for issue in canonical_state.get("validations", {}).get("warnings", []):
+        rows.append(("Warning", str(issue.get("code", "")), str(issue.get("message", ""))))
+    for issue in canonical_state.get("export", {}).get("final_blockers", []):
+        rows.append(("Final blocker", str(issue.get("code", "")), str(issue.get("message", ""))))
+    return rows or [("Status", "CLEAR", "No compliance exceptions loaded.")]
+
+
+def _write_compliance_exception_memo(workbook, canonical_state: dict) -> None:
+    sheet = _fresh_internal_sheet(workbook, "Compliance Exception Memo")
+    sheet["A1"] = "Compliance Exception Memo"
+    sheet["A3"] = "Type"
+    sheet["B3"] = "Code"
+    sheet["C3"] = "Message"
+    for row_number, (kind, code, message) in enumerate(
+        _compliance_exception_rows(canonical_state),
+        start=4,
+    ):
+        sheet.cell(row=row_number, column=1, value=kind)
+        sheet.cell(row=row_number, column=2, value=code)
+        sheet.cell(row=row_number, column=3, value=message)
+    sheet.column_dimensions["A"].width = 22
+    sheet.column_dimensions["B"].width = 28
+    sheet.column_dimensions["C"].width = 90
+    _bold_label_rows(sheet, (1, 3))
+
+
+def _write_llp_balance_sheet_face(
+    sheet: Worksheet,
+    *,
+    entity: ClientEntity,
+    engagement: Engagement,
+    canonical_notes: dict,
+    statement: dict,
+    rounding_label: str,
+) -> None:
+    _write_balance_sheet_face(
+        sheet,
+        entity=entity,
+        engagement=engagement,
+        canonical_notes=canonical_notes,
+        statement=statement,
+        rounding_label=rounding_label,
+        terminology={
+            "owners_funds": "Partners' Funds",
+            "capital": "Partners' Capital Account",
+            "has_partners_remuneration": True,
+        },
+    )
+    current_date = _display_date(engagement.period_end)
+    sheet["A1"] = f"Name of the Limited Liability Partnership {entity.name}"
+    sheet["A2"] = f"Balance Sheet as at {current_date}"
+    sheet["B6"] = "Partners' Funds"
+
+
+def _write_llp_profit_loss_face(
+    sheet: Worksheet,
+    *,
+    entity: ClientEntity,
+    engagement: Engagement,
+    statement: dict,
+    rounding_label: str,
+) -> None:
+    current_date = _display_date(engagement.period_end)
+    previous_date = _display_date(_previous_period_end(engagement))
+    sheet["A1"] = f"Name of the Limited Liability Partnership {entity.name}"
+    sheet["A2"] = (
+        "Statement of Profit and Loss for the year ended "
+        f"{current_date}"
+    )
+    sheet["D4"] = _amount_heading(rounding_label)
+    sheet["D5"] = current_date
+    sheet["F5"] = previous_date
+    sheet["D6"] = float(_amount(statement.get("revenue_from_operations_cy")))
+    sheet["D7"] = float(_amount(statement.get("other_income_cy")))
+    sheet["D8"] = "=D6+D7"
+    sheet["D15"] = float(_amount(statement.get("total_expenses_cy")))
+    sheet["D16"] = "=SUM(D11:D15)"
+    sheet["D18"] = "=D8-D16"
+    sheet["D28"] = float(_amount(statement.get("profit_before_tax_cy")))
+    sheet["D30"] = float(_amount(statement.get("partners_remuneration_cy")))
+    sheet["D31"] = "=D28-D30"
+    sheet["D36"] = (
+        f"=SUM({float(_amount(statement.get('current_tax_cy')))},"
+        f"{float(_amount(statement.get('deferred_tax_cy')))})"
+    )
+    sheet["D38"] = "=D31-D36"
+    sheet["D44"] = float(_amount(statement.get("profit_loss_for_year_cy")))
+    for row_number in (6, 7, 11, 12, 13, 14, 15, 28, 30, 33, 35, 44):
+        sheet.cell(row=row_number, column=6, value=0)
 
 
 def _write_profit_loss_face(
@@ -1515,7 +1578,10 @@ def _write_profit_loss_face(
     engagement: Engagement,
     canonical_notes: dict,
     statement: dict,
+    rounding_label: str = "Amount in Rs.",
+    terminology: dict[str, str | bool | None] | None = None,
 ) -> None:
+    labels = terminology or _terminology_labels(entity)
     current_date = _display_date(engagement.period_end)
     previous_date = _display_date(_previous_period_end(engagement))
     sheet["A1"] = f"Name of the Non-Corporate Entity {entity.name}"
@@ -1523,11 +1589,13 @@ def _write_profit_loss_face(
         "Statement of Profit and Loss for the year ended "
         f"{current_date}"
     )
-    sheet["D4"] = "(Amount in Rs.)"
+    sheet["D4"] = _amount_heading(rounding_label)
     sheet["B5"] = "Particulars"
     sheet["C5"] = "Note"
     sheet["D5"] = current_date
     sheet["F5"] = previous_date
+    if not labels["has_partners_remuneration"]:
+        sheet.row_dimensions[30].hidden = True
     values = {
         6: _abs_note_total(canonical_notes["note_19"], "total_cy"),
         7: _abs_note_total(canonical_notes["note_20"], "total_cy"),
@@ -1549,9 +1617,19 @@ def _write_profit_loss_face(
         39: 0,
         40: 0,
     }
+    values_py = {
+        6: _abs_note_total(canonical_notes["note_19"], "total_py"),
+        7: _abs_note_total(canonical_notes["note_20"], "total_py"),
+        11: _abs_note_total(canonical_notes["note_21"], "total_py"),
+        13: _abs_note_total(canonical_notes["note_22"], "total_py"),
+        14: _abs_note_total(canonical_notes["note_23"], "total_py"),
+        15: _abs_note_total(canonical_notes["note_24"], "total_py"),
+        16: _abs_note_total(canonical_notes["note_25"], "total_py"),
+        17: _abs_note_total(canonical_notes["note_26"], "total_py"),
+    }
     for row_number, value in values.items():
         sheet.cell(row=row_number, column=4, value=float(value))
-        sheet.cell(row=row_number, column=6, value=0)
+        sheet.cell(row=row_number, column=6, value=float(values_py.get(row_number, 0)))
     formulas = {
         8: "=D6+D7",
         18: "=SUM(D11:D17)",
@@ -1567,6 +1645,29 @@ def _write_profit_loss_face(
     for row_number, formula in formulas.items():
         sheet.cell(row=row_number, column=4, value=formula)
         sheet.cell(row=row_number, column=6, value=formula.replace("D", "F"))
+    _hide_nil_amount_rows(
+        sheet,
+        (6, 7, 11, 12, 13, 14, 15, 16, 17, 22, 26, 30, 33, 34, 35, 39, 40),
+        always_visible=(6,),
+    )
+
+
+def _hide_nil_amount_rows(
+    sheet: Worksheet,
+    row_numbers: tuple[int, ...],
+    *,
+    current_col: int = 4,
+    previous_col: int = 6,
+    always_visible: tuple[int, ...] = (),
+) -> None:
+    for row_number in row_numbers:
+        if row_number in always_visible:
+            continue
+        if sheet.row_dimensions[row_number].hidden:
+            continue
+        current = _amount(sheet.cell(row=row_number, column=current_col).value)
+        previous = _amount(sheet.cell(row=row_number, column=previous_col).value)
+        sheet.row_dimensions[row_number].hidden = current == 0 and previous == 0
 
 
 def _amount(value: object) -> Decimal:
@@ -1579,11 +1680,53 @@ def _abs_note_total(note: dict, key: str) -> Decimal:
     return abs(_amount(note.get(key)))
 
 
+def _note_rows_total(note: dict, *, prefix: str | None = None) -> Decimal:
+    total = Decimal("0.00")
+    for row in note.get("rows", []):
+        if prefix is not None and not str(row.get("icai_note", "")).startswith(prefix):
+            continue
+        total += _amount(row.get("previous_year"))
+    return abs(total)
+
+
 def _bucket_amount(note: dict, bucket_name: str) -> Decimal:
     bucket = note.get("buckets", {}).get(bucket_name, {})
     if not isinstance(bucket, dict):
         return Decimal("0.00")
     return sum((_amount(value) for value in bucket.values()), Decimal("0.00"))
+
+
+def _borrowing_amount_py(note: dict, classification: str) -> Decimal:
+    return sum(
+        (
+            _amount(row.get("amount_py"))
+            for row in note.get("borrowings", [])
+            if isinstance(row, dict) and row.get("classification") == classification
+        ),
+        Decimal("0.00"),
+    )
+
+
+def _investment_section_amount_py(note: dict, section: str) -> Decimal:
+    return sum(
+        (
+            _amount(row.get("book_value_py")) - _amount(row.get("provision_for_diminution_py"))
+            for row in note.get("investments", [])
+            if isinstance(row, dict) and row.get("section") == section
+        ),
+        Decimal("0.00"),
+    )
+
+
+def _loan_advance_amount_py(note: dict, prefix: str) -> Decimal:
+    return sum(
+        (
+            _amount(row.get("amount_py"))
+            for row in note.get("details", [])
+            if isinstance(row, dict) and str(row.get("bucket", "")).startswith(prefix)
+        ),
+        Decimal("0.00"),
+    )
 
 
 def _loan_advance_amount(note: dict, prefix: str) -> Decimal:
@@ -1750,6 +1893,12 @@ def _validation_gate_rows(
 def _title(sheet: Worksheet, cell: str, value: str) -> None:
     sheet[cell] = value
     sheet[cell].font = Font(bold=True, size=15, color="0F172A")
+
+
+def _bold_label_rows(sheet: Worksheet, row_numbers: tuple[int, ...]) -> None:
+    for row_number in row_numbers:
+        for cell in sheet[row_number]:
+            cell.font = Font(bold=True)
 
 
 def _style_header_row(sheet: Worksheet, row_number: int, max_column: int) -> None:

@@ -7,6 +7,7 @@ import "./test/setup";
 
 afterEach(() => {
   localStorage.clear();
+  document.cookie = "nce.csrf_token=; Max-Age=0; path=/";
   window.history.pushState(null, "", "/");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -26,6 +27,7 @@ describe("CA financial statement preparation workflow", () => {
   });
 
   it("shows only client-centered workflow pages and hides backend ids from the accountant", async () => {
+    const user = userEvent.setup();
     mockStateFetch(sampleState());
     render(<App />);
     await waitFor(() => expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:8000/health", expect.any(Object)));
@@ -35,14 +37,26 @@ describe("CA financial statement preparation workflow", () => {
     });
 
     expect(screen.getByLabelText("Client")).toBeInTheDocument();
-    expect(screen.getByLabelText("Processor")).toBeInTheDocument();
-    expect(screen.getByLabelText("Reviewer")).toBeInTheDocument();
+    expect(screen.getByText("admin@example.test")).toBeInTheDocument();
+    expect(within(screen.getByLabelText("Default assignment")).getByText("Processor")).toBeInTheDocument();
+    expect(screen.getByLabelText("Reviewer required")).toBeInTheDocument();
     expect(screen.queryByLabelText("Tenant ID")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Engagement ID")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Current user ID")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Admin email")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Processor")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Processor password")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Reviewer")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Reviewer password")).not.toBeInTheDocument();
+    await user.click(screen.getByLabelText("Reviewer required"));
+    expect(screen.getByLabelText("Reviewer")).toBeInTheDocument();
+    expect(screen.getByLabelText("Reviewer email")).toBeInTheDocument();
+    expect(screen.getByLabelText("Reviewer password")).toBeInTheDocument();
     expect(screen.queryByText("Connection")).not.toBeInTheDocument();
     expect(screen.queryByText("API Base")).not.toBeInTheDocument();
     expect(screen.queryByText("Bearer Token")).not.toBeInTheDocument();
+    expect(screen.queryByText(/S K & Co\./)).not.toBeInTheDocument();
+    expect(screen.getByText("Developed by CA Binil Thomas Scaria")).toBeInTheDocument();
   });
 
   it("makes the left menu navigable instead of decorative", async () => {
@@ -50,7 +64,7 @@ describe("CA financial statement preparation workflow", () => {
     mockStateFetch(sampleState());
     render(<App />);
 
-    await user.click(screen.getByRole("button", { name: "Dashboard" }));
+    await user.click(await screen.findByRole("button", { name: "Dashboard" }));
     expect(screen.getByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Clients" }));
@@ -58,7 +72,7 @@ describe("CA financial statement preparation workflow", () => {
     expect(screen.getByRole("table", { name: "Client engagements" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Engagements" }));
-    expect(screen.getByRole("heading", { name: "Data Ingestion" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Data Ingestion" })).toBeInTheDocument();
   });
 
   it("keeps each workflow purpose on its own screen", async () => {
@@ -66,7 +80,7 @@ describe("CA financial statement preparation workflow", () => {
     mockStateFetch(sampleState());
     render(<App />);
 
-    expect(screen.getByRole("heading", { name: "Data Ingestion" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Data Ingestion" })).toBeInTheDocument();
     await waitFor(() => expect(window.location.pathname).toBe("/upload"));
     expect(screen.queryByRole("heading", { name: "User Data" })).not.toBeInTheDocument();
 
@@ -85,11 +99,77 @@ describe("CA financial statement preparation workflow", () => {
     expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
     expect(screen.queryByLabelText("Client")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Create first engagement" }));
+    expect(screen.getByText("Developed by CA Binil Thomas Scaria")).toBeInTheDocument();
 
-    expect(window.location.pathname).toBe("/setup");
-    expect(screen.getByRole("heading", { name: "Create first engagement" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Sign up" }));
+
+    expect(window.location.pathname).toBe("/signup");
+    expect(screen.getByRole("heading", { name: "Sign up" })).toBeInTheDocument();
     expect(screen.getByLabelText("Client")).toBeInTheDocument();
+  });
+
+  it("shows sign-in failures on the login page", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/auth/login")) {
+          return new Response(JSON.stringify({ detail: "Invalid email or password." }), {
+            headers: { "Content-Type": "application/json" },
+            status: 401,
+          });
+        }
+        return new Response(JSON.stringify({ schema_id: "test", service: "engine", status: "ok" }), {
+          headers: { "Content-Type": "application/json" },
+          status: 200,
+        });
+      }),
+    );
+    render(<App />);
+
+    await user.type(screen.getByLabelText("Email"), "ca@example.test");
+    await user.type(screen.getByLabelText("Password"), "wrong-password");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(await screen.findByText("Sign in failed. Invalid email or password.")).toBeInTheDocument();
+  });
+
+  it("uses the tenant returned by /auth/me before loading engagements after sign-in", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = String(input);
+        const body = url.endsWith("/auth/login")
+          ? { access_token: "access", csrf_token: "csrf", expires_in: 1800, token_type: "bearer" }
+          : url.endsWith("/auth/me")
+            ? { email: "ca@example.test", firm_name: "Firm", name: "CA", role: "firm_admin", tenant_id: "tenant/from-me", user_id: "user/from-me" }
+            : url.includes("/engine/engagements?tenant_id=tenant%2Ffrom-me")
+              ? []
+              : { schema_id: "test", service: "engine", status: "ok" };
+        return new Response(JSON.stringify(body), {
+          headers: { "Content-Type": "application/json" },
+          status: 200,
+        });
+      }),
+    );
+    render(<App />);
+
+    await user.type(screen.getByLabelText("Email"), "ca@example.test");
+    await user.type(screen.getByLabelText("Password"), "correct-password");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+
+    await waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith(
+        "http://127.0.0.1:8000/engine/engagements?tenant_id=tenant%2Ffrom-me",
+        expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer access" }) }),
+      ),
+    );
+    expect(fetch).not.toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/engine/engagements?tenant_id=",
+      expect.anything(),
+    );
   });
 
   it("redirects protected workflow routes to login when there is no session", async () => {
@@ -128,6 +208,50 @@ describe("CA financial statement preparation workflow", () => {
     expect(within(screen.getByRole("table", { name: "Imported trial balance" })).getAllByText("1,000.00")).toHaveLength(4);
   });
 
+  it("shows rejected XML processing status and import issue details", async () => {
+    const user = userEvent.setup();
+    const initialState = stateWithoutSourceData();
+    const rejectedState = stateWithoutSourceData();
+    rejectedState.source_data.import_log = [{ file_name: "TrialBal.xml", format: "TALLY_XML", sha256_hex: "abc" }];
+    rejectedState.source_data.trial_balance_summary.primary_file_name = "TrialBal.xml";
+    rejectedState.validations.import_issues = [
+      {
+        code: "TRIAL_BALANCE_NOT_TALLY",
+        difference: 1822.9,
+        message: "Trial balance does not tally by 1822.90.",
+        severity: "HARD_BLOCK",
+      },
+    ];
+    mockStateFetch(initialState);
+    vi.spyOn(EngineApi.prototype, "getState")
+      .mockResolvedValueOnce(initialState)
+      .mockResolvedValueOnce(rejectedState);
+    vi.spyOn(EngineApi.prototype, "uploadTallyPackage").mockResolvedValue({
+      byte_size: 35394,
+      engagement_id: "engagement-1",
+      file_name: "TrialBal.xml",
+      ingestion_id: "ingestion-1",
+      object_key: "raw/TrialBal.xml",
+      sha256_hex: "abc",
+      source_channel: "TALLY_XML",
+      status: "RECEIVED",
+      tenant_id: "tenant-1",
+    });
+    vi.spyOn(EngineApi.prototype, "processIngestion").mockRejectedValue(new Error("TRIAL_BALANCE_NOT_TALLY: Trial balance does not tally by 1822.90."));
+    vi.spyOn(EngineApi.prototype, "generateClassifications").mockResolvedValue({});
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "Load selected engagement" }));
+    await user.upload(screen.getByLabelText("Upload XML"), new File(["<ENVELOPE />"], "TrialBal.xml", { type: "text/xml" }));
+    await user.click(screen.getByRole("button", { name: "Process XML" }));
+
+    expect(await screen.findByText("Import Failed")).toBeInTheDocument();
+    expect(screen.getByText("The source file was received, but processing found blocking errors.")).toBeInTheDocument();
+    expect(screen.getByText("TRIAL_BALANCE_NOT_TALLY")).toBeInTheDocument();
+    expect(screen.getByText("Trial balance does not tally by 1822.90.")).toBeInTheDocument();
+    expect(screen.getAllByText(/Process XML source failed/).length).toBeGreaterThan(0);
+  });
+
   it("puts user-provided note data on a separate page from source ingestion", async () => {
     const user = userEvent.setup();
     mockStateFetch(sampleState());
@@ -161,6 +285,53 @@ describe("CA financial statement preparation workflow", () => {
     expect(screen.getByRole("button", { name: "Submit draft for approval" })).toBeInTheDocument();
   });
 
+  it("shows note review status and lets the user respond to review", async () => {
+    const user = userEvent.setup();
+    const state = sampleState();
+    state.note_review.note_1 = { comment: "Please confirm the registered office address.", note_number: 1, status: "CHANGES_REQUESTED", title: "Entity information" };
+    mockStateFetch(state);
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "Load selected engagement" }));
+    await user.click(screen.getByRole("button", { name: "Draft Preview" }));
+
+    expect(screen.getByText("Review status")).toBeInTheDocument();
+    expect(screen.getAllByText("CHANGES_REQUESTED").length).toBeGreaterThan(0);
+    expect(screen.getByText("Please confirm the registered office address.")).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Review comment"), "Address confirmed.");
+    await user.click(screen.getByRole("button", { name: "Submit note for review" }));
+
+    await waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith(
+        "http://127.0.0.1:8000/engine/engagements/engagement-1/notes/1/submit-review",
+        expect.objectContaining({ method: "POST" }),
+      ),
+    );
+  });
+
+  it("shows the NCE format confirmation for entities with another possible prescribed format", async () => {
+    const user = userEvent.setup();
+    const state = sampleState();
+    state.entity.constitution = "SOCIETY_REGISTERED";
+    state.entity.special_format_required = true;
+    state.entity.nce_format_confirmed = false;
+    mockStateFetch(state);
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "Load selected engagement" }));
+    await user.click(screen.getByRole("button", { name: "Draft Preview" }));
+
+    expect(screen.getByText(/specific statutory or NPO format/i)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Confirm NCE format applies" }));
+
+    await waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith(
+        "http://127.0.0.1:8000/engine/engagements/engagement-1/state",
+        expect.objectContaining({ method: "PUT" }),
+      ),
+    );
+  });
+
   it("keeps reviewer comments, approval, and final ICAI output on the final workflow page", async () => {
     const user = userEvent.setup();
     mockStateFetch(sampleState());
@@ -175,6 +346,194 @@ describe("CA financial statement preparation workflow", () => {
     expect(screen.getByRole("button", { name: "Approve draft" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Generate final Excel" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Generate final PDF" })).toBeInTheDocument();
+  });
+
+  it("uses LLP framework support to enable exports and show partner terminology", async () => {
+    const user = userEvent.setup();
+    const state = sampleState();
+    state.entity.constitution = "LLP";
+    (state.export as Record<string, unknown>).reporting_framework_id = "LLP_ICAI_GN";
+    (state.export as Record<string, unknown>).supported_formats = ["XLSX", "PDF"];
+    mockStateFetch(state);
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "Load selected engagement" }));
+    await user.click(screen.getByRole("button", { name: "Draft Preview" }));
+
+    expect(screen.getByText("Partners' funds")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Generate draft Excel" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Generate draft PDF" })).toBeEnabled();
+
+    await user.click(screen.getByRole("button", { name: "Approval & Final" }));
+    expect(screen.getByRole("button", { name: "Generate final PDF" })).toBeEnabled();
+  });
+
+  it("renders deterministic review findings and counts them as review points", async () => {
+    const user = userEvent.setup();
+    const state = sampleState();
+    state.validations.review_findings = [
+      {
+        action: "Capture security terms in Note 5 before finalising.",
+        category: "DISCLOSURE_COMPLETENESS",
+        code: "SECURED_LOAN_SECURITY_DISCLOSURE_MISSING",
+        message: "Security disclosure is missing for secured borrowing Bank Term Loan.",
+        severity: "WARNING",
+        source: "note_5",
+      },
+    ];
+    mockStateFetch(state);
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "Load selected engagement" }));
+    await user.click(screen.getByRole("button", { name: /Review Points/ }));
+
+    expect(screen.getByText("1 engine review point for this engagement.")).toBeInTheDocument();
+    expect(screen.getByText("Review Findings")).toBeInTheDocument();
+    expect(screen.getByText("DISCLOSURE_COMPLETENESS")).toBeInTheDocument();
+    expect(screen.getByText("Security disclosure is missing for secured borrowing Bank Term Loan.")).toBeInTheDocument();
+    expect(screen.getByText("Capture security terms in Note 5 before finalising.")).toBeInTheDocument();
+  });
+
+  it("shows prior-year and capital movement cues on user data", async () => {
+    const user = userEvent.setup();
+    const state = sampleState();
+    state.entity.comparative_period = { source: "PRIOR_ENGAGEMENT" };
+    state.meta.prior_engagement_id = "prior-1";
+    state.validations.review_findings = [
+      {
+        action: "Ask the preparer to explain capital erosion.",
+        category: "ANALYTICAL_REVIEW",
+        code: "CAPITAL_EROSION_REVIEW",
+        message: "Partner drawings exceed profit.",
+        severity: "WARNING",
+        source: "note_3",
+      },
+    ];
+    mockStateFetch(state);
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "Load selected engagement" }));
+    await user.click(screen.getByRole("button", { name: "User Data" }));
+
+    expect(screen.getByText("Prior-year comparatives")).toBeInTheDocument();
+    expect(screen.getByText("PRIOR_ENGAGEMENT")).toBeInTheDocument();
+    expect(screen.getByText("Capital movement")).toBeInTheDocument();
+    expect(screen.getByText("Partner drawings exceed profit.")).toBeInTheDocument();
+  });
+
+  it("saves firm template preferences from settings", async () => {
+    const user = userEvent.setup();
+    const state = sampleState();
+    state.firm_templates = { footer_signature_block: "For Demo Firm" };
+    mockStateFetch(state);
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    await user.clear(screen.getByLabelText("Footer/signature block"));
+    await user.type(screen.getByLabelText("Footer/signature block"), "For Updated Firm");
+    await user.click(screen.getByRole("button", { name: "Save firm templates" }));
+
+    await waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith(
+        "http://127.0.0.1:8000/engine/engagements/engagement-1/state",
+        expect.objectContaining({
+          body: expect.stringContaining('"footer_signature_block":"For Updated Firm"'),
+          method: "PUT",
+        }),
+      ),
+    );
+  });
+
+  it("generates a management representation letter from final output actions", async () => {
+    const user = userEvent.setup();
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, value: vi.fn() });
+    Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: vi.fn() });
+    const createObjectUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mrl");
+    const revokeObjectUrl = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    mockStateFetch(sampleState());
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "Load selected engagement" }));
+    await user.click(screen.getByRole("button", { name: "Approval & Final" }));
+    await user.click(screen.getByRole("button", { name: "Generate MRL" }));
+
+    await waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith(
+        "http://127.0.0.1:8000/engine/engagements/engagement-1/management-representation-letter?tenant_id=tenant-1",
+        expect.objectContaining({ method: "GET" }),
+      ),
+    );
+    expect(createObjectUrl).toHaveBeenCalled();
+    expect(click).toHaveBeenCalled();
+    expect(revokeObjectUrl).toHaveBeenCalledWith("blob:mrl");
+  });
+
+  it("shows classification review points and lets the reviewer respond", async () => {
+    const user = userEvent.setup();
+    const state = sampleState();
+    state.classification.mappings = [
+      {
+        balance_nature: "CREDIT",
+        classification_source: "TALLY_GROUP",
+        closing_balance: "3283669.34",
+        confidence: "MEDIUM",
+        confirmed: false,
+        icai_note: "NOTE_5_LT_BORROWINGS",
+        ledger_id: "secured-loans",
+        ledger_name: "Secured Loans",
+        reason: "Mapped from Tally parent or primary group.",
+        requires_review: true,
+      },
+    ];
+    mockStateFetch(state);
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "Load selected engagement" }));
+    await user.click(screen.getByRole("button", { name: "Review Points" }));
+
+    expect(screen.getByText("Classification Review")).toBeInTheDocument();
+    expect(screen.getByText("Secured Loans")).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Review response for Secured Loans"), "Security terms confirmed.");
+    await user.click(screen.getByRole("button", { name: "Approve Secured Loans" }));
+
+    await waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith(
+        "http://127.0.0.1:8000/engine/engagements/engagement-1/classifications/secured-loans/approve",
+        expect.objectContaining({ method: "POST" }),
+      ),
+    );
+  });
+
+  it("counts unconfirmed classifications as review points and requires backend ledger ids", async () => {
+    const user = userEvent.setup();
+    const state = sampleState();
+    state.classification.mappings = [
+      {
+        balance_nature: "DEBIT",
+        classification_source: "KEYWORD",
+        closing_balance: "-25000.00",
+        confidence: "MEDIUM",
+        confirmed: false,
+        icai_note: "NOTE_23_EMPLOYEE_BENEFITS",
+        ledger_id: null,
+        ledger_name: "Salary expense",
+        reason: "Mapped from ledger-name keyword fallback; user review is required.",
+        requires_review: false,
+      },
+    ];
+    mockStateFetch(state);
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: "Load selected engagement" }));
+
+    const reviewButton = screen.getByRole("button", { name: /Review Points/ });
+    expect(reviewButton).toHaveTextContent("1");
+    await user.click(reviewButton);
+    expect(screen.getByText("Salary expense")).toBeInTheDocument();
+    expect(screen.getByText("Missing ledger reference")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve Salary expense" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Apply classification" })).toBeDisabled();
   });
 
   it("uses backend endpoints for client setup, team assignment, Zoho import, comments, and approval", async () => {
@@ -216,11 +575,35 @@ describe("CA financial statement preparation workflow", () => {
     );
   });
 
+  it("sends tenant and engagement when processing imported source data", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ ingestion_id: "ing/a", ledger_count: 0, status: "VALIDATED" }), {
+        headers: { "Content-Type": "application/json" },
+        status: 200,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const api = new EngineApi({
+      accessToken: "token",
+      apiBaseUrl: "http://backend.test",
+      currentUserId: "user/a",
+      engagementId: "eng/a",
+      tenantId: "tenant/a",
+    });
+
+    await api.processIngestion("ing/a");
+
+    const request = fetchMock.mock.calls[0][1] as RequestInit;
+    const body = request.body as FormData;
+    expect(body.get("tenant_id")).toBe("tenant/a");
+    expect(body.get("engagement_id")).toBe("eng/a");
+  });
+
   it("uses bearer auth endpoints for sign-in and session restore", async () => {
     const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
       const url = String(input);
       const body = url.endsWith("/auth/login")
-        ? { access_token: "access", expires_in: 1800, refresh_token: "refresh", token_type: "bearer" }
+        ? { access_token: "access", csrf_token: "csrf", expires_in: 1800, token_type: "bearer" }
         : { email: "ca@example.test", firm_name: "Firm", name: "CA", role: "firm_admin", tenant_id: "tenant/a", user_id: "user/a" };
       return new Response(JSON.stringify(body), {
         headers: { "Content-Type": "application/json" },
@@ -257,7 +640,7 @@ describe("CA financial statement preparation workflow", () => {
         }),
       )
       .mockResolvedValueOnce(
-        new Response(JSON.stringify({ access_token: "access-2", expires_in: 1800, refresh_token: "refresh-2", token_type: "bearer" }), {
+        new Response(JSON.stringify({ access_token: "access-2", csrf_token: "csrf-2", expires_in: 1800, token_type: "bearer" }), {
           headers: { "Content-Type": "application/json" },
           status: 200,
         }),
@@ -274,30 +657,29 @@ describe("CA financial statement preparation workflow", () => {
     await new EngineApi({
       accessToken: "expired",
       apiBaseUrl: "http://backend.test",
+      csrfToken: "csrf-1",
       currentUserId: "",
       engagementId: "",
       onTokensRefreshed,
-      refreshToken: "refresh-1",
       tenantId: "",
     }).currentUser();
 
     expect(fetchMock).toHaveBeenNthCalledWith(
       2,
       "http://backend.test/auth/refresh",
-      expect.objectContaining({ body: JSON.stringify({ refresh_token: "refresh-1" }), method: "POST" }),
+      expect.objectContaining({ body: JSON.stringify({}), credentials: "include", headers: expect.objectContaining({ "X-CSRF-Token": "csrf-1" }), method: "POST" }),
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
       3,
       "http://backend.test/auth/me",
       expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer access-2" }) }),
     );
-    expect(onTokensRefreshed).toHaveBeenCalledWith(expect.objectContaining({ access_token: "access-2", refresh_token: "refresh-2" }));
+    expect(onTokensRefreshed).toHaveBeenCalledWith(expect.objectContaining({ access_token: "access-2", csrf_token: "csrf-2" }));
   });
 
   it("signs out and clears engagement state from the UI", async () => {
     const user = userEvent.setup();
-    localStorage.setItem("nce.accessToken", "access");
-    localStorage.setItem("nce.refreshToken", "refresh");
+    document.cookie = "nce.csrf_token=csrf; path=/";
     mockStateFetch(sampleState(), {
       me: { email: "admin@example.test", firm_name: "Demo Firm", name: "Admin", role: "firm_admin", tenant_id: "tenant-1", user_id: "user-1" },
     });
@@ -309,11 +691,11 @@ describe("CA financial statement preparation workflow", () => {
     expect(localStorage.getItem("nce.refreshToken")).toBeNull();
     expect(fetch).toHaveBeenCalledWith(
       "http://127.0.0.1:8000/auth/logout",
-      expect.objectContaining({ body: JSON.stringify({ refresh_token: "refresh" }), method: "POST" }),
+      expect.objectContaining({ body: JSON.stringify({}), credentials: "include", headers: expect.objectContaining({ "X-CSRF-Token": "csrf" }), method: "POST" }),
     );
     expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/login");
-    expect(screen.getByRole("heading", { name: "New firm setup" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Sign up" })).toBeInTheDocument();
   });
 
   it("uses an in-app confirmation before replacing imported source data", async () => {
@@ -339,6 +721,8 @@ function mockStateFetch(state: EngagementState, options: { me?: Record<string, u
       const url = String(input);
       const body = url.endsWith("/health")
         ? { schema_id: "test", service: "engine", status: "ok" }
+        : url.endsWith("/auth/refresh")
+          ? { access_token: "access", csrf_token: "csrf", expires_in: 1800, token_type: "bearer" }
         : url.endsWith("/auth/me")
           ? currentUser
         : url.includes("/engine/engagements?tenant_id=")
@@ -370,13 +754,34 @@ function mockStateFetch(state: EngagementState, options: { me?: Record<string, u
 }
 
 function seedWorkspace() {
-  localStorage.setItem("nce.accessToken", "access");
-  localStorage.setItem("nce.refreshToken", "refresh");
+  document.cookie = "nce.csrf_token=csrf; path=/";
   localStorage.setItem(
     "nce.firm",
     JSON.stringify({ adminEmail: "admin@example.test", adminName: "Admin", firmName: "Demo Firm", tenantId: "tenant-1", userId: "user-1" }),
   );
   localStorage.setItem("nce.selectedEngagementId", "engagement-1");
+}
+
+function stateWithoutSourceData(): EngagementState {
+  const state = JSON.parse(JSON.stringify(sampleState())) as EngagementState;
+  state.source_data.import_log = [];
+  state.source_data.trial_balance = [];
+  state.source_data.trial_balance_summary = {
+    credit_total_cy: 0,
+    debit_total_cy: 0,
+    difference_cy: 0,
+    is_tallied: false,
+    ledger_count: 0,
+    primary_file_name: null,
+    primary_file_sha256: null,
+    source_channel: null,
+  };
+  state.validations.import_issues = [];
+  state.validations.warnings = [];
+  state.validations.hard_blockers = [];
+  state.export.ready_for_draft = false;
+  state.export.ready_for_final = false;
+  return state;
 }
 
 function sampleState(): EngagementState {
@@ -389,7 +794,20 @@ function sampleState(): EngagementState {
       preparation_profile: { complete: true, required_questions: [] },
       rounding_basis: "RUPEES",
     },
-    export: { final_blockers: [], ready_for_draft: true, ready_for_final: true },
+    export: {
+      exports: [],
+      final_blockers: [],
+      ready_for_draft: true,
+      ready_for_final: true,
+      reporting_framework_id: "NCE_ICAI_GN",
+      supported_formats: ["XLSX", "PDF"],
+      version_summary: {
+        canonical_state_changed_since_latest_export: false,
+        latest_export: null,
+        source_package_changed_since_latest_export: false,
+      },
+    },
+    firm_templates: {},
     meta: {
       assigned_processor_id: "processor-1",
       assigned_reviewer_id: "reviewer-1",
@@ -459,6 +877,7 @@ function sampleState(): EngagementState {
       hard_blockers: [],
       import_issues: [],
       override_policy: { allowed_codes: [], non_overridable_categories: [], reason_required: true },
+      review_findings: [],
       warnings: [],
     },
   };

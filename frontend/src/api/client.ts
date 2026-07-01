@@ -2,6 +2,8 @@ import type {
   EngagementState,
   EngagementListItemResponse,
   EngagementResponse,
+  ClassificationMapping,
+  ClassificationOverridePayload,
   CurrentUserResponse,
   EntityResponse,
   ExportResponse,
@@ -29,7 +31,7 @@ export class ApiError extends Error {
 
 export class EngineApi {
   private accessToken = "";
-  private refreshToken = "";
+  private csrfToken = "";
 
   constructor(private readonly config: WorkbenchConfig) {}
 
@@ -37,8 +39,8 @@ export class EngineApi {
     return this.accessToken || this.config.accessToken;
   }
 
-  private get effectiveRefreshToken() {
-    return this.refreshToken || this.config.refreshToken || "";
+  private get effectiveCsrfToken() {
+    return this.csrfToken || this.config.csrfToken || csrfTokenFromCookie();
   }
 
   async health(): Promise<{ status: string; service: string; schema_id: string }> {
@@ -48,19 +50,23 @@ export class EngineApi {
   async login(email: string, password: string): Promise<TokenResponse> {
     return this.request<TokenResponse>("/auth/login", {
       method: "POST",
+      credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email, password }),
     });
   }
 
   async logout(): Promise<void> {
-    const token = this.effectiveRefreshToken;
-    if (!token) return;
     await this.request<void>("/auth/logout", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refresh_token: token }),
+      credentials: "include",
+      headers: { "Content-Type": "application/json", ...this.csrfHeaders() },
+      body: JSON.stringify({}),
     });
+  }
+
+  async refreshSession(): Promise<TokenResponse> {
+    return this.refreshAccessToken();
   }
 
   async currentUser(): Promise<CurrentUserResponse> {
@@ -159,20 +165,46 @@ export class EngineApi {
   }
 
   async processIngestion(ingestionId: string): Promise<ProcessIngestionResponse> {
-    return this.formRequest<ProcessIngestionResponse>(`/engine/ingestions/${encodeURIComponent(ingestionId)}/process`);
+    return this.formRequest<ProcessIngestionResponse>(`/engine/ingestions/${encodeURIComponent(ingestionId)}/process`, {
+      engagement_id: this.config.engagementId,
+    });
   }
 
   async enqueueIngestionProcessing(ingestionId: string): Promise<unknown> {
-    return this.formRequest(`/engine/ingestions/${encodeURIComponent(ingestionId)}/processing-jobs`);
+    return this.formRequest(`/engine/ingestions/${encodeURIComponent(ingestionId)}/processing-jobs`, {
+      engagement_id: this.config.engagementId,
+    });
   }
 
   async generateClassifications(): Promise<unknown> {
     return this.formRequest(`/engine/engagements/${encodeURIComponent(this.config.engagementId)}/classifications/generate`);
   }
 
-  async getClassificationReviewQueue(): Promise<unknown> {
-    return this.request(
+  async getClassificationReviewQueue(): Promise<ClassificationMapping[]> {
+    return this.request<ClassificationMapping[]>(
       `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/classifications/review-queue?tenant_id=${encodeURIComponent(this.config.tenantId)}`,
+    );
+  }
+
+  async approveClassification(ledgerId: string, reason: string): Promise<ClassificationMapping> {
+    return this.request<ClassificationMapping>(
+      `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/classifications/${encodeURIComponent(ledgerId)}/approve`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tenant_id: this.config.tenantId, reason }),
+      },
+    );
+  }
+
+  async overrideClassification(ledgerId: string, payload: ClassificationOverridePayload): Promise<ClassificationMapping> {
+    return this.request<ClassificationMapping>(
+      `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/classifications/${encodeURIComponent(ledgerId)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tenant_id: this.config.tenantId, ...payload }),
+      },
     );
   }
 
@@ -183,15 +215,33 @@ export class EngineApi {
     });
   }
 
-  async submitNote(noteNumber: number): Promise<EngagementState> {
-    return this.formRequest<EngagementState>(
-      `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/notes/${noteNumber}/submit-review`,
+  async generateMrl(): Promise<string> {
+    const params = new URLSearchParams({ tenant_id: this.config.tenantId });
+    return this.request<string>(
+      `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/management-representation-letter?${params.toString()}`,
+      { method: "GET" },
     );
   }
 
-  async approveNote(noteNumber: number): Promise<EngagementState> {
-    return this.formRequest<EngagementState>(
+  async submitNote(noteNumber: number, comment = ""): Promise<EngagementState> {
+    return this.request<EngagementState>(
+      `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/notes/${noteNumber}/submit-review`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tenant_id: this.config.tenantId, comment }),
+      },
+    );
+  }
+
+  async approveNote(noteNumber: number, comment = ""): Promise<EngagementState> {
+    return this.request<EngagementState>(
       `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/notes/${noteNumber}/approve`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tenant_id: this.config.tenantId, comment }),
+      },
     );
   }
 
@@ -360,14 +410,15 @@ export class EngineApi {
   }
 
   private canRefresh(path: string) {
-    return Boolean(this.effectiveRefreshToken && !path.startsWith("/auth/login") && !path.startsWith("/auth/logout") && !path.startsWith("/auth/refresh"));
+    return Boolean(this.effectiveCsrfToken && !path.startsWith("/auth/login") && !path.startsWith("/auth/logout") && !path.startsWith("/auth/refresh"));
   }
 
-  private async refreshAccessToken() {
+  private async refreshAccessToken(): Promise<TokenResponse> {
     const response = await fetch(`${this.config.apiBaseUrl.replace(/\/$/, "")}/auth/refresh`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refresh_token: this.effectiveRefreshToken }),
+      credentials: "include",
+      headers: { "Content-Type": "application/json", ...this.csrfHeaders() },
+      body: JSON.stringify({}),
     });
     if (!response.ok) {
       this.config.onAuthCleared?.();
@@ -376,9 +427,24 @@ export class EngineApi {
     }
     const tokens = (await responseBody(response)) as TokenResponse;
     this.accessToken = tokens.access_token;
-    this.refreshToken = tokens.refresh_token;
+    this.csrfToken = tokens.csrf_token;
     this.config.onTokensRefreshed?.(tokens);
+    return tokens;
   }
+
+  private csrfHeaders(): Record<string, string> {
+    const token = this.effectiveCsrfToken;
+    return token ? { "X-CSRF-Token": token } : {};
+  }
+}
+
+function csrfTokenFromCookie(): string {
+  const cookie = globalThis.document?.cookie ?? "";
+  return cookie
+    .split(";")
+    .map((item) => item.trim())
+    .find((item) => item.startsWith("nce.csrf_token="))
+    ?.split("=", 2)[1] ?? "";
 }
 
 async function responseBody(response: Response): Promise<unknown> {
