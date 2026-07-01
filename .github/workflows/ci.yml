@@ -49,4 +49,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Validate production compose config
-        run: docker compose -f docker-compose.prod.yml --env-file .env.production.example config
+        run: |
+          cp .env.production.example .env.production
+          docker compose -f docker-compose.prod.yml --env-file .env.production.example config

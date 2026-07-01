@@ -49,12 +49,13 @@ MANDATORY_IMPORT_NOTICE = (
     "reconciled before importing data."
 )
 
+REPO_ROOT = Path(__file__).resolve().parents[3]
 OFFICIAL_ICAI_TEMPLATE_CANDIDATES = (
-    Path("docs/handoff/75640asb61187a.xlsx"),
+    REPO_ROOT / "docs" / "handoff" / "75640asb61187a.xlsx",
 )
 
 OFFICIAL_LLP_TEMPLATE_CANDIDATES = (
-    Path("backend/app/templates/llp_icai_template.xlsx"),
+    REPO_ROOT / "backend" / "app" / "templates" / "llp_icai_template.xlsx",
 )
 
 NOTE_2_POLICY_LABELS = (

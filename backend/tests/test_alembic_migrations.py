@@ -7,10 +7,14 @@ from alembic import command
 from alembic.config import Config
 from app.persistence.models import Base
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
+BACKEND_DIR = REPO_ROOT / "backend"
+
 
 def test_alembic_upgrade_head_creates_foundation_tables(tmp_path: Path) -> None:
     database_path = tmp_path / "migration-smoke.db"
-    config = Config("backend/alembic.ini")
+    config = Config(str(BACKEND_DIR / "alembic.ini"))
+    config.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
     config.set_main_option("sqlalchemy.url", f"sqlite:///{database_path}")
 
     command.upgrade(config, "head")
@@ -48,7 +52,9 @@ def test_alembic_upgrade_head_creates_foundation_tables(tmp_path: Path) -> None:
 
 
 def test_supabase_rls_migration_covers_all_public_tables() -> None:
-    migration = runpy.run_path("backend/alembic/versions/20260701_0003_lock_down_public_tables.py")
+    migration = runpy.run_path(
+        str(BACKEND_DIR / "alembic" / "versions" / "20260701_0003_lock_down_public_tables.py")
+    )
 
     assert set(migration["APP_MODEL_TABLES"]) == set(Base.metadata.tables)
     assert set(migration["PUBLIC_RLS_TABLES"]) == {
