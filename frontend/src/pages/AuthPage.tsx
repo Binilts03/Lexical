@@ -1,4 +1,5 @@
 import type { Dispatch, SetStateAction } from "react";
+import { ArrowRight, Scale } from "lucide-react";
 import { Alert, Field } from "../components/Primitives";
 import { canCreateClient, constitutionOptions, defaultClientForm, defaultTeamForm, type FirmProfile } from "../workflow/model";
 
@@ -43,12 +44,15 @@ export function AuthPage({
     <main className="auth-page">
       <section className="auth-shell" aria-label="Account access">
         <div className="auth-brand">
-          <strong><span>NCE</span> FS Engine</strong>
-          <small>Developed by CA Binil Thomas Scaria</small>
+          <span className="brand-mark" aria-hidden="true"><Scale size={19} /></span>
+          <span>
+            <strong><span>NCE</span> FS Engine</strong>
+            <small>Developed by CA Binil Thomas Scaria</small>
+          </span>
         </div>
         {mode === "login" ? (
           <div className="auth-grid single">
-            <section className="panel auth-card">
+            <section className="panel auth-card auth-primary-card">
               <p className="eyebrow">Firm workspace</p>
               <h1>Sign in</h1>
               <p className="muted">Open your client engagements, source imports, draft reviews, and final outputs.</p>
@@ -58,19 +62,20 @@ export function AuthPage({
                 <Field label="Password" type="password" value={authForm.password} onChange={(value) => setAuthForm((current) => ({ ...current, password: value }))} />
               </div>
               <button className="primary" disabled={busy || !authForm.email || !authForm.password} onClick={onSignIn} type="button">
-                {busy ? "Signing in..." : "Sign in"}
+                {busy ? "Signing in..." : <>Sign in <ArrowRight size={16} /></>}
               </button>
             </section>
-            <section className="panel auth-card">
-              <p className="eyebrow">New firm</p>
-              <h1>Sign up</h1>
-              <p className="muted">Create the firm admin and first FY 2025-26 engagement when you are starting a workspace.</p>
-              <button onClick={onOpenSignup} type="button">Sign up</button>
-            </section>
+            <div className="auth-switch">
+              <span>
+                <small>New firm workspace?</small>
+                <h2>Sign up</h2>
+              </span>
+              <button onClick={onOpenSignup} type="button">Sign up <ArrowRight size={16} /></button>
+            </div>
           </div>
         ) : (
           <div className="auth-grid setup">
-          <section className="panel auth-card">
+          <section className="panel auth-card auth-signup-card">
             <p className="eyebrow">First engagement</p>
             <h1>Sign up</h1>
             <p className="muted">Set up the firm admin, client, FY 2025-26 engagement, and optional reviewer.</p>
@@ -107,12 +112,13 @@ export function AuthPage({
               {busy ? "Creating..." : "Create engagement"}
             </button>
           </section>
-            <section className="panel auth-card">
-              <p className="eyebrow">Existing firm</p>
-              <h1>Existing user</h1>
-              <p className="muted">Use the login page if your firm and user account already exist.</p>
+            <div className="auth-switch">
+              <span>
+                <small>Existing firm user?</small>
+                <h2>Existing user</h2>
+              </span>
               <button onClick={onOpenLogin} type="button">Go to login</button>
-            </section>
+            </div>
           </div>
         )}
       </section>
