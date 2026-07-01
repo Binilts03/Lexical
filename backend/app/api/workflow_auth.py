@@ -94,3 +94,33 @@ def require_reviewer_action(
             detail="Only the assigned reviewer can perform this action.",
         )
     return engagement
+
+
+def require_engagement_participant(
+    session: Session,
+    *,
+    tenant_id: UUID,
+    engagement_id: UUID,
+    current_user: User,
+) -> Engagement:
+    engagement = scoped_engagement(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    if current_user.role == UserRole.FIRM_ADMIN:
+        return engagement
+    if current_user.user_id in {
+        engagement.assigned_processor_id,
+        engagement.assigned_reviewer_id,
+    }:
+        return engagement
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Only assigned engagement participants can access this engagement.",
+    )
+
+
+def engagement_participant_filter(user: User):
+    if user.role == UserRole.FIRM_ADMIN:
+        return True
+    return (
+        (Engagement.assigned_processor_id == user.user_id)
+        | (Engagement.assigned_reviewer_id == user.user_id)
+    )

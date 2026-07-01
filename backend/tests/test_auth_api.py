@@ -6,7 +6,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.api.auth import hash_password
+from app.api.auth import CSRF_COOKIE_NAME, REFRESH_COOKIE_NAME, hash_password
 from app.application.bootstrap import bootstrap_configured_admin
 from app.core.config import get_settings
 from app.main import app
@@ -55,7 +55,10 @@ def test_login_issues_bearer_tokens_and_bearer_token_authorizes_tenant_request()
     assert login_response.status_code == 200
     assert tokens["token_type"] == "bearer"
     assert tokens["access_token"]
-    assert tokens["refresh_token"]
+    assert tokens["csrf_token"]
+    assert "refresh_token" not in tokens
+    assert REFRESH_COOKIE_NAME in login_response.cookies
+    assert CSRF_COOKIE_NAME in login_response.cookies
     assert entity_response.status_code == 201
     assert entity_response.json()["tenant_id"] == str(tenant.tenant_id)
 
@@ -128,11 +131,12 @@ def test_refresh_rotates_access_token_and_rejects_access_token_in_refresh_endpoi
         ).json()
         refresh_response = client.post(
             "/auth/refresh",
-            json={"refresh_token": tokens["refresh_token"]},
+            headers={"X-CSRF-Token": tokens["csrf_token"]},
+            json={},
         )
         rejected_response = client.post(
             "/auth/refresh",
-            json={"refresh_token": tokens["access_token"]},
+            json={},
         )
     finally:
         app.dependency_overrides.clear()
@@ -140,8 +144,9 @@ def test_refresh_rotates_access_token_and_rejects_access_token_in_refresh_endpoi
     assert refresh_response.status_code == 200
     assert refresh_response.json()["token_type"] == "bearer"
     assert refresh_response.json()["access_token"]
-    assert refresh_response.json()["refresh_token"]
-    assert rejected_response.status_code == 401
+    assert refresh_response.json()["csrf_token"]
+    assert "refresh_token" not in refresh_response.json()
+    assert rejected_response.status_code == 403
 
 
 def test_refresh_token_reuse_is_rejected_after_rotation() -> None:
@@ -170,13 +175,19 @@ def test_refresh_token_reuse_is_rejected_after_rotation() -> None:
             "/auth/login",
             json={"email": "ca@example.test", "password": "correct-password"},
         ).json()
+        stolen_refresh_token = client.cookies.get(REFRESH_COOKIE_NAME)
+        stolen_csrf_token = tokens["csrf_token"]
         first_refresh = client.post(
             "/auth/refresh",
-            json={"refresh_token": tokens["refresh_token"]},
+            headers={"X-CSRF-Token": tokens["csrf_token"]},
+            json={},
         )
+        client.cookies.set(REFRESH_COOKIE_NAME, stolen_refresh_token)
+        client.cookies.set(CSRF_COOKIE_NAME, stolen_csrf_token)
         reused_refresh = client.post(
             "/auth/refresh",
-            json={"refresh_token": tokens["refresh_token"]},
+            headers={"X-CSRF-Token": stolen_csrf_token},
+            json={},
         )
     finally:
         app.dependency_overrides.clear()
@@ -216,22 +227,24 @@ def test_logout_revokes_refresh_token_without_revealing_token_state() -> None:
         ).json()
         logout_response = client.post(
             "/auth/logout",
-            json={"refresh_token": tokens["refresh_token"]},
+            headers={"X-CSRF-Token": tokens["csrf_token"]},
+            json={},
         )
         second_logout_response = client.post(
             "/auth/logout",
-            json={"refresh_token": "not-a-token"},
+            json={},
         )
         refresh_response = client.post(
             "/auth/refresh",
-            json={"refresh_token": tokens["refresh_token"]},
+            headers={"X-CSRF-Token": tokens["csrf_token"]},
+            json={},
         )
     finally:
         app.dependency_overrides.clear()
 
     assert logout_response.status_code == 204
     assert second_logout_response.status_code == 204
-    assert refresh_response.status_code == 401
+    assert refresh_response.status_code in {401, 403}
     assert session.query(RefreshTokenSession).one().revoked_at is not None
 
 

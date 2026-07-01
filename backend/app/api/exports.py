@@ -9,7 +9,11 @@ from sqlalchemy.orm import Session
 
 from app.api.auth import get_current_user, require_role, require_same_tenant
 from app.api.ingestions import get_object_storage
-from app.api.workflow_auth import require_preparer_action, require_reviewer_action
+from app.api.workflow_auth import (
+    require_engagement_participant,
+    require_preparer_action,
+    require_reviewer_action,
+)
 from app.application.export_generation import (
     CanonicalStateValidationError,
     generate_engagement_export,
@@ -56,6 +60,12 @@ def management_representation_letter(
 ) -> Response:
     require_same_tenant(current_user, tenant_id)
     require_role(current_user, {UserRole.FIRM_ADMIN, UserRole.PROCESSOR, UserRole.REVIEWER})
+    require_engagement_participant(
+        session,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        current_user=current_user,
+    )
     try:
         canonical_state = build_engagement_state(
             session,
@@ -136,6 +146,12 @@ def download_export(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> Response:
     require_same_tenant(current_user, tenant_id)
+    require_engagement_participant(
+        session,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        current_user=current_user,
+    )
     export = session.scalar(
         select(GeneratedExport).where(
             GeneratedExport.export_id == export_id,

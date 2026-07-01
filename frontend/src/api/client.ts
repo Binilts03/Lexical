@@ -31,7 +31,7 @@ export class ApiError extends Error {
 
 export class EngineApi {
   private accessToken = "";
-  private refreshToken = "";
+  private csrfToken = "";
 
   constructor(private readonly config: WorkbenchConfig) {}
 
@@ -39,8 +39,8 @@ export class EngineApi {
     return this.accessToken || this.config.accessToken;
   }
 
-  private get effectiveRefreshToken() {
-    return this.refreshToken || this.config.refreshToken || "";
+  private get effectiveCsrfToken() {
+    return this.csrfToken || this.config.csrfToken || csrfTokenFromCookie();
   }
 
   async health(): Promise<{ status: string; service: string; schema_id: string }> {
@@ -50,19 +50,23 @@ export class EngineApi {
   async login(email: string, password: string): Promise<TokenResponse> {
     return this.request<TokenResponse>("/auth/login", {
       method: "POST",
+      credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email, password }),
     });
   }
 
   async logout(): Promise<void> {
-    const token = this.effectiveRefreshToken;
-    if (!token) return;
     await this.request<void>("/auth/logout", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refresh_token: token }),
+      credentials: "include",
+      headers: { "Content-Type": "application/json", ...this.csrfHeaders() },
+      body: JSON.stringify({}),
     });
+  }
+
+  async refreshSession(): Promise<TokenResponse> {
+    return this.refreshAccessToken();
   }
 
   async currentUser(): Promise<CurrentUserResponse> {
@@ -406,14 +410,15 @@ export class EngineApi {
   }
 
   private canRefresh(path: string) {
-    return Boolean(this.effectiveRefreshToken && !path.startsWith("/auth/login") && !path.startsWith("/auth/logout") && !path.startsWith("/auth/refresh"));
+    return Boolean(this.effectiveCsrfToken && !path.startsWith("/auth/login") && !path.startsWith("/auth/logout") && !path.startsWith("/auth/refresh"));
   }
 
-  private async refreshAccessToken() {
+  private async refreshAccessToken(): Promise<TokenResponse> {
     const response = await fetch(`${this.config.apiBaseUrl.replace(/\/$/, "")}/auth/refresh`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refresh_token: this.effectiveRefreshToken }),
+      credentials: "include",
+      headers: { "Content-Type": "application/json", ...this.csrfHeaders() },
+      body: JSON.stringify({}),
     });
     if (!response.ok) {
       this.config.onAuthCleared?.();
@@ -422,9 +427,24 @@ export class EngineApi {
     }
     const tokens = (await responseBody(response)) as TokenResponse;
     this.accessToken = tokens.access_token;
-    this.refreshToken = tokens.refresh_token;
+    this.csrfToken = tokens.csrf_token;
     this.config.onTokensRefreshed?.(tokens);
+    return tokens;
   }
+
+  private csrfHeaders(): Record<string, string> {
+    const token = this.effectiveCsrfToken;
+    return token ? { "X-CSRF-Token": token } : {};
+  }
+}
+
+function csrfTokenFromCookie(): string {
+  const cookie = globalThis.document?.cookie ?? "";
+  return cookie
+    .split(";")
+    .map((item) => item.trim())
+    .find((item) => item.startsWith("nce.csrf_token="))
+    ?.split("=", 2)[1] ?? "";
 }
 
 async function responseBody(response: Response): Promise<unknown> {

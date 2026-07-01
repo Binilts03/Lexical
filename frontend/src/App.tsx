@@ -32,8 +32,9 @@ export function App() {
   const activeSection = route.section;
   const activeStage = route.stage;
   const [backendStatus, setBackendStatus] = useState<BackendStatus>("checking");
-  const [accessToken, setAccessToken] = useState(() => localStorage.getItem("nce.accessToken") ?? "");
-  const [refreshToken, setRefreshToken] = useState(() => localStorage.getItem("nce.refreshToken") ?? "");
+  const [accessToken, setAccessToken] = useState("");
+  const [csrfToken, setCsrfToken] = useState(() => csrfTokenFromCookie());
+  const [sessionChecked, setSessionChecked] = useState(false);
   const [firm, setFirm] = useState(loadFirm);
   const [clients, setClients] = useState<ClientEngagement[]>([]);
   const [selectedEngagementId, setSelectedEngagementId] = useState(() => localStorage.getItem("nce.selectedEngagementId") ?? "");
@@ -55,11 +56,9 @@ export function App() {
   const [zohoForm, setZohoForm] = useState<ZohoForm>({ authorizationCode: "", authorizationState: "", authorizationUrl: "", organizationId: "" });
 
   const activeClient = clients.find((client) => client.engagementId === selectedEngagementId) ?? clients[0] ?? null;
-  const onTokensRefreshed = (tokens: { access_token: string; refresh_token: string }) => {
-    localStorage.setItem("nce.accessToken", tokens.access_token);
-    localStorage.setItem("nce.refreshToken", tokens.refresh_token);
+  const onTokensRefreshed = (tokens: { access_token: string; csrf_token: string }) => {
     setAccessToken(tokens.access_token);
-    setRefreshToken(tokens.refresh_token);
+    setCsrfToken(tokens.csrf_token);
   };
   const clearSession = () => {
     localStorage.removeItem("nce.accessToken");
@@ -67,7 +66,7 @@ export function App() {
     localStorage.removeItem("nce.selectedEngagementId");
     localStorage.removeItem("nce.firm");
     setAccessToken("");
-    setRefreshToken("");
+    setCsrfToken("");
     setFirm(emptyFirm);
     setClients([]);
     setSelectedEngagementId("");
@@ -79,8 +78,8 @@ export function App() {
     setStatus("Signed out.");
   };
   const config = useMemo<WorkbenchConfig>(
-    () => clientConfig(activeClient, firm, accessToken, refreshToken, onTokensRefreshed, clearSession),
-    [accessToken, activeClient, firm, refreshToken],
+    () => clientConfig(activeClient, firm, accessToken, csrfToken, onTokensRefreshed, clearSession),
+    [accessToken, activeClient, csrfToken, firm],
   );
   const api = useMemo(() => new EngineApi(config), [config]);
   const notes = visibleNotes(state);
@@ -98,6 +97,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (!sessionChecked) return;
     if (!accessToken && window.location.pathname === "/") {
       replaceRoute("/login");
       setRoute(routeFromPath("/login"));
@@ -117,24 +117,29 @@ export function App() {
       replaceRoute(stagePaths["Data Ingestion"]);
       setRoute({ publicPage: null, section: "engagements", stage: "Data Ingestion" });
     }
-  }, [accessToken, route.publicPage]);
+  }, [accessToken, route.publicPage, sessionChecked]);
 
   useEffect(() => {
     if (!firm.tenantId || !firm.userId) return;
-    void refreshEngagements(new EngineApi(clientConfig(null, firm, accessToken, refreshToken, onTokensRefreshed, clearSession)), firm.tenantId, firm.userId).catch(() => undefined);
-  }, [accessToken, firm.tenantId, firm.userId, refreshToken]);
+    void refreshEngagements(new EngineApi(clientConfig(null, firm, accessToken, csrfToken, onTokensRefreshed, clearSession)), firm.tenantId, firm.userId).catch(() => undefined);
+  }, [accessToken, csrfToken, firm.tenantId, firm.userId]);
 
   useEffect(() => {
-    if (!accessToken) return;
-    void restoreSession(accessToken).catch(() => {
-      clearSession();
-    });
+    if (!csrfToken) {
+      setSessionChecked(true);
+      return;
+    }
+    new EngineApi(clientConfig(null, firm, "", csrfToken, onTokensRefreshed, clearSession))
+      .refreshSession()
+      .then((tokens) => restoreSession(tokens.access_token, tokens.csrf_token))
+      .catch(() => clearSession())
+      .finally(() => setSessionChecked(true));
   }, []);
 
   useEffect(() => {
     let cancelled = false;
     setBackendStatus("checking");
-    new EngineApi(clientConfig(null, firm, accessToken, refreshToken, onTokensRefreshed, clearSession))
+    new EngineApi(clientConfig(null, firm, accessToken, csrfToken, onTokensRefreshed, clearSession))
       .health()
       .then(() => {
         if (!cancelled) setBackendStatus("online");
@@ -145,10 +150,10 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [accessToken, firm.tenantId, firm.userId, refreshToken]);
+  }, [accessToken, csrfToken, firm.tenantId, firm.userId]);
 
-  async function restoreSession(token: string) {
-    const authApi = new EngineApi(clientConfig(null, firm, token, refreshToken, onTokensRefreshed, clearSession));
+  async function restoreSession(token: string, csrf = csrfToken) {
+    const authApi = new EngineApi(clientConfig(null, firm, token, csrf, onTokensRefreshed, clearSession));
     const user = await authApi.currentUser();
     const nextFirm = {
       adminEmail: user.email,
@@ -160,7 +165,7 @@ export function App() {
     };
     persistFirm(nextFirm);
     setFirm(nextFirm);
-    await refreshEngagements(new EngineApi(clientConfig(null, nextFirm, token, refreshToken, onTokensRefreshed, clearSession)), user.tenant_id, user.user_id);
+    await refreshEngagements(new EngineApi(clientConfig(null, nextFirm, token, csrf, onTokensRefreshed, clearSession)), user.tenant_id, user.user_id);
   }
 
   async function run(scope: Feedback["scope"], label: string, action: () => Promise<void>) {
@@ -180,8 +185,8 @@ export function App() {
 
   async function createClientEngagement() {
     await run("client", "Create client engagement", async () => {
-      const tenantId = firm.tenantId || (await new EngineApi(clientConfig(null, firm, accessToken, refreshToken, onTokensRefreshed, clearSession)).createTenant(firm.firmName)).tenant_id;
-      const adminApi = new EngineApi(clientConfig(null, { ...firm, tenantId }, accessToken, refreshToken, onTokensRefreshed, clearSession));
+      const tenantId = firm.tenantId || (await new EngineApi(clientConfig(null, firm, accessToken, csrfToken, onTokensRefreshed, clearSession)).createTenant(firm.firmName)).tenant_id;
+      const adminApi = new EngineApi(clientConfig(null, { ...firm, tenantId }, accessToken, csrfToken, onTokensRefreshed, clearSession));
       const adminId =
         firm.userId ||
         (
@@ -195,11 +200,10 @@ export function App() {
         ).user_id;
       const tokenResponse = accessToken ? null : await adminApi.login(firm.adminEmail, firm.adminPassword);
       const nextAccessToken = tokenResponse?.access_token ?? accessToken;
+      const nextCsrfToken = tokenResponse?.csrf_token ?? csrfToken;
       if (tokenResponse) {
-        localStorage.setItem("nce.accessToken", tokenResponse.access_token);
-        localStorage.setItem("nce.refreshToken", tokenResponse.refresh_token);
         setAccessToken(tokenResponse.access_token);
-        setRefreshToken(tokenResponse.refresh_token);
+        setCsrfToken(tokenResponse.csrf_token);
       }
       const scopedApi = new EngineApi({
         accessToken: nextAccessToken,
@@ -208,7 +212,7 @@ export function App() {
         engagementId: "",
         onAuthCleared: clearSession,
         onTokensRefreshed,
-        refreshToken: tokenResponse?.refresh_token ?? refreshToken,
+        csrfToken: nextCsrfToken,
         tenantId,
       });
       const currentUser = {
@@ -241,7 +245,7 @@ export function App() {
         engagementId: engagement.engagement_id,
         onAuthCleared: clearSession,
         onTokensRefreshed,
-        refreshToken: tokenResponse?.refresh_token ?? refreshToken,
+        csrfToken: nextCsrfToken,
         tenantId,
       });
       await engagementApi.assignEngagement({
@@ -284,11 +288,9 @@ export function App() {
       if (!authForm.email.trim() || !authForm.password) throw new Error("Email and password are required.");
       const authApi = new EngineApi(clientConfig(null, firm, "", "", onTokensRefreshed, clearSession));
       const tokens = await authApi.login(authForm.email.trim(), authForm.password);
-      localStorage.setItem("nce.accessToken", tokens.access_token);
-      localStorage.setItem("nce.refreshToken", tokens.refresh_token);
       setAccessToken(tokens.access_token);
-      setRefreshToken(tokens.refresh_token);
-      await restoreSession(tokens.access_token);
+      setCsrfToken(tokens.csrf_token);
+      await restoreSession(tokens.access_token, tokens.csrf_token);
       setAuthForm({ email: "", password: "" });
       setRoute({ publicPage: null, section: "engagements", stage: "Data Ingestion" });
       pushRoute(stagePaths["Data Ingestion"]);
@@ -347,7 +349,7 @@ export function App() {
     const client = clients.find((item) => item.engagementId === engagementId) ?? activeClient;
     if (!client) return;
     await run("client", "Load selected client", async () => {
-      const clientApi = new EngineApi(clientConfig(client, firm, accessToken, refreshToken, onTokensRefreshed, clearSession));
+      const clientApi = new EngineApi(clientConfig(client, firm, accessToken, csrfToken, onTokensRefreshed, clearSession));
       setSelectedEngagementId(client.engagementId);
       localStorage.setItem("nce.selectedEngagementId", client.engagementId);
       setState(await clientApi.getState());
@@ -494,6 +496,8 @@ export function App() {
     setManualInputs(stringMap(manualFields(state?.notes[key])));
     setNoteReviewComment("");
   }
+
+  if (!sessionChecked) return null;
 
   if (!accessToken) {
     return (
@@ -670,6 +674,14 @@ export function App() {
       />
     </>
   );
+}
+
+function csrfTokenFromCookie(): string {
+  return document.cookie
+    .split(";")
+    .map((item) => item.trim())
+    .find((item) => item.startsWith("nce.csrf_token="))
+    ?.split("=", 2)[1] ?? "";
 }
 
 function downloadTextFile(fileName: string, content: string) {

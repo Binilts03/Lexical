@@ -366,6 +366,14 @@ def zoho_authorize_url(
     settings = get_settings()
     config = _zoho_oauth_config(settings)
     state = str(uuid4())
+    try:
+        authorize_url = build_authorization_url(
+            config,
+            state=state,
+            accounts_base_url=accounts_base_url or settings.zoho_accounts_base_url,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     _remember_zoho_oauth_state(
         session,
         state,
@@ -373,11 +381,7 @@ def zoho_authorize_url(
         user_id=current_user.user_id,
     )
     return ZohoAuthorizeUrlResponse(
-        authorize_url=build_authorization_url(
-            config,
-            state=state,
-            accounts_base_url=accounts_base_url or settings.zoho_accounts_base_url,
-        ),
+        authorize_url=authorize_url,
         state=state,
     )
 

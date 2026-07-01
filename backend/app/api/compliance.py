@@ -9,7 +9,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.auth import get_current_user, require_same_tenant
-from app.api.workflow_auth import require_mutable_engagement, require_reviewer_action
+from app.api.workflow_auth import (
+    require_engagement_participant,
+    require_mutable_engagement,
+    require_reviewer_action,
+)
 from app.persistence.models import Engagement, EngagementComplianceProfile, User
 from app.persistence.session import get_session
 
@@ -81,7 +85,12 @@ def get_compliance_profile(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> ComplianceProfileResponse:
     require_same_tenant(current_user, tenant_id)
-    _require_engagement(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    require_engagement_participant(
+        session,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        current_user=current_user,
+    )
     profile = session.get(EngagementComplianceProfile, engagement_id)
     if profile is None:
         raise HTTPException(

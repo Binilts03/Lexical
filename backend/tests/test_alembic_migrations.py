@@ -1,9 +1,11 @@
 from pathlib import Path
+import runpy
 
 from sqlalchemy import create_engine, inspect
 
 from alembic import command
 from alembic.config import Config
+from app.persistence.models import Base
 
 
 def test_alembic_upgrade_head_creates_foundation_tables(tmp_path: Path) -> None:
@@ -32,6 +34,7 @@ def test_alembic_upgrade_head_creates_foundation_tables(tmp_path: Path) -> None:
         "import_issue_records",
         "generated_exports",
         "engagement_compliance_profiles",
+        "refresh_token_sessions",
     }.issubset(tables)
     generated_exports_columns = {
         column["name"]
@@ -42,3 +45,10 @@ def test_alembic_upgrade_head_creates_foundation_tables(tmp_path: Path) -> None:
         "canonical_state_sha256",
         "source_package_sha256",
     }.issubset(generated_exports_columns)
+
+
+def test_supabase_rls_migration_covers_all_model_tables() -> None:
+    migration = runpy.run_path("backend/alembic/versions/20260701_0003_lock_down_public_tables.py")
+
+    assert set(migration["LOCKED_DOWN_TABLES"]) == set(Base.metadata.tables)
+    assert migration["SUPABASE_PUBLIC_ROLES"] == ("anon", "authenticated")

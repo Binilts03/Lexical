@@ -7,6 +7,7 @@ import "./test/setup";
 
 afterEach(() => {
   localStorage.clear();
+  document.cookie = "nce.csrf_token=; Max-Age=0; path=/";
   window.history.pushState(null, "", "/");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -63,7 +64,7 @@ describe("CA financial statement preparation workflow", () => {
     mockStateFetch(sampleState());
     render(<App />);
 
-    await user.click(screen.getByRole("button", { name: "Dashboard" }));
+    await user.click(await screen.findByRole("button", { name: "Dashboard" }));
     expect(screen.getByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Clients" }));
@@ -71,7 +72,7 @@ describe("CA financial statement preparation workflow", () => {
     expect(screen.getByRole("table", { name: "Client engagements" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Engagements" }));
-    expect(screen.getByRole("heading", { name: "Data Ingestion" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Data Ingestion" })).toBeInTheDocument();
   });
 
   it("keeps each workflow purpose on its own screen", async () => {
@@ -79,7 +80,7 @@ describe("CA financial statement preparation workflow", () => {
     mockStateFetch(sampleState());
     render(<App />);
 
-    expect(screen.getByRole("heading", { name: "Data Ingestion" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Data Ingestion" })).toBeInTheDocument();
     await waitFor(() => expect(window.location.pathname).toBe("/upload"));
     expect(screen.queryByRole("heading", { name: "User Data" })).not.toBeInTheDocument();
 
@@ -141,7 +142,7 @@ describe("CA financial statement preparation workflow", () => {
       vi.fn().mockImplementation((input: RequestInfo | URL) => {
         const url = String(input);
         const body = url.endsWith("/auth/login")
-          ? { access_token: "access", expires_in: 1800, refresh_token: "refresh", token_type: "bearer" }
+          ? { access_token: "access", csrf_token: "csrf", expires_in: 1800, token_type: "bearer" }
           : url.endsWith("/auth/me")
             ? { email: "ca@example.test", firm_name: "Firm", name: "CA", role: "firm_admin", tenant_id: "tenant/from-me", user_id: "user/from-me" }
             : url.includes("/engine/engagements?tenant_id=tenant%2Ffrom-me")
@@ -602,7 +603,7 @@ describe("CA financial statement preparation workflow", () => {
     const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
       const url = String(input);
       const body = url.endsWith("/auth/login")
-        ? { access_token: "access", expires_in: 1800, refresh_token: "refresh", token_type: "bearer" }
+        ? { access_token: "access", csrf_token: "csrf", expires_in: 1800, token_type: "bearer" }
         : { email: "ca@example.test", firm_name: "Firm", name: "CA", role: "firm_admin", tenant_id: "tenant/a", user_id: "user/a" };
       return new Response(JSON.stringify(body), {
         headers: { "Content-Type": "application/json" },
@@ -639,7 +640,7 @@ describe("CA financial statement preparation workflow", () => {
         }),
       )
       .mockResolvedValueOnce(
-        new Response(JSON.stringify({ access_token: "access-2", expires_in: 1800, refresh_token: "refresh-2", token_type: "bearer" }), {
+        new Response(JSON.stringify({ access_token: "access-2", csrf_token: "csrf-2", expires_in: 1800, token_type: "bearer" }), {
           headers: { "Content-Type": "application/json" },
           status: 200,
         }),
@@ -656,30 +657,29 @@ describe("CA financial statement preparation workflow", () => {
     await new EngineApi({
       accessToken: "expired",
       apiBaseUrl: "http://backend.test",
+      csrfToken: "csrf-1",
       currentUserId: "",
       engagementId: "",
       onTokensRefreshed,
-      refreshToken: "refresh-1",
       tenantId: "",
     }).currentUser();
 
     expect(fetchMock).toHaveBeenNthCalledWith(
       2,
       "http://backend.test/auth/refresh",
-      expect.objectContaining({ body: JSON.stringify({ refresh_token: "refresh-1" }), method: "POST" }),
+      expect.objectContaining({ body: JSON.stringify({}), credentials: "include", headers: expect.objectContaining({ "X-CSRF-Token": "csrf-1" }), method: "POST" }),
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
       3,
       "http://backend.test/auth/me",
       expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer access-2" }) }),
     );
-    expect(onTokensRefreshed).toHaveBeenCalledWith(expect.objectContaining({ access_token: "access-2", refresh_token: "refresh-2" }));
+    expect(onTokensRefreshed).toHaveBeenCalledWith(expect.objectContaining({ access_token: "access-2", csrf_token: "csrf-2" }));
   });
 
   it("signs out and clears engagement state from the UI", async () => {
     const user = userEvent.setup();
-    localStorage.setItem("nce.accessToken", "access");
-    localStorage.setItem("nce.refreshToken", "refresh");
+    document.cookie = "nce.csrf_token=csrf; path=/";
     mockStateFetch(sampleState(), {
       me: { email: "admin@example.test", firm_name: "Demo Firm", name: "Admin", role: "firm_admin", tenant_id: "tenant-1", user_id: "user-1" },
     });
@@ -691,7 +691,7 @@ describe("CA financial statement preparation workflow", () => {
     expect(localStorage.getItem("nce.refreshToken")).toBeNull();
     expect(fetch).toHaveBeenCalledWith(
       "http://127.0.0.1:8000/auth/logout",
-      expect.objectContaining({ body: JSON.stringify({ refresh_token: "refresh" }), method: "POST" }),
+      expect.objectContaining({ body: JSON.stringify({}), credentials: "include", headers: expect.objectContaining({ "X-CSRF-Token": "csrf" }), method: "POST" }),
     );
     expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/login");
@@ -721,6 +721,8 @@ function mockStateFetch(state: EngagementState, options: { me?: Record<string, u
       const url = String(input);
       const body = url.endsWith("/health")
         ? { schema_id: "test", service: "engine", status: "ok" }
+        : url.endsWith("/auth/refresh")
+          ? { access_token: "access", csrf_token: "csrf", expires_in: 1800, token_type: "bearer" }
         : url.endsWith("/auth/me")
           ? currentUser
         : url.includes("/engine/engagements?tenant_id=")
@@ -752,8 +754,7 @@ function mockStateFetch(state: EngagementState, options: { me?: Record<string, u
 }
 
 function seedWorkspace() {
-  localStorage.setItem("nce.accessToken", "access");
-  localStorage.setItem("nce.refreshToken", "refresh");
+  document.cookie = "nce.csrf_token=csrf; path=/";
   localStorage.setItem(
     "nce.firm",
     JSON.stringify({ adminEmail: "admin@example.test", adminName: "Admin", firmName: "Demo Firm", tenantId: "tenant-1", userId: "user-1" }),

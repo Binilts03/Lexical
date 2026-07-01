@@ -31,6 +31,16 @@ def test_deployment_environment_rejects_localhost_cors_origins() -> None:
         )
 
 
+def test_deployment_environment_rejects_wildcard_cors_origins() -> None:
+    with pytest.raises(ValidationError, match="CORS_ALLOWED_ORIGINS must not include wildcard"):
+        Settings(
+            app_env="production",
+            cors_allowed_origins=["*"],
+            database_url="postgresql+psycopg://nce:strong-password@postgres:5432/nce_fs_engine",
+            secret_key="deployment-specific-secret",
+        )
+
+
 def test_cors_allowed_origins_accepts_bom_prefixed_json_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CORS_ALLOWED_ORIGINS", '\ufeff["https://nce-fs-engine.vercel.app"]')
 
@@ -66,6 +76,19 @@ def test_deployment_environment_accepts_explicit_production_settings() -> None:
     )
 
     assert settings.openapi_docs_enabled is False
+
+
+def test_deployment_environment_rejects_non_https_supabase_url() -> None:
+    with pytest.raises(ValidationError, match="SUPABASE_URL must be set to a production HTTPS"):
+        Settings(
+            app_env="production",
+            cors_allowed_origins=["https://fs.example.test"],
+            database_url="postgresql+psycopg://nce:strong-password@postgres:5432/nce_fs_engine",
+            object_storage_backend="supabase",
+            secret_key="deployment-specific-secret",
+            supabase_service_role_key="service-role-key",
+            supabase_url="http://project.supabase.co",
+        )
 
 
 def test_render_postgres_urls_use_installed_psycopg_driver() -> None:

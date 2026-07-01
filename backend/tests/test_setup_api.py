@@ -513,6 +513,7 @@ def test_setup_api_requires_password_for_production_bootstrap(
 
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.setenv("CORS_ALLOWED_ORIGINS", '["https://fs.example.test"]')
+    monkeypatch.setenv("ENABLE_PUBLIC_SIGNUP", "true")
     monkeypatch.setenv(
         "DATABASE_URL",
         "postgresql+psycopg://nce:strong-password@postgres:5432/nce_fs_engine",
@@ -589,8 +590,18 @@ def test_setup_api_rejects_entity_creation_by_processor_role() -> None:
     try:
         client = TestClient(app)
         tenant = client.post("/engine/tenants", json={"firm_name": "NCE Test Firm"}).json()
+        admin = client.post(
+            "/engine/users",
+            json={
+                "tenant_id": tenant["tenant_id"],
+                "email": "admin@example.test",
+                "name": "Admin",
+                "role": "firm_admin",
+            },
+        ).json()
         processor = client.post(
             "/engine/users",
+            headers={"X-User-Id": admin["user_id"]},
             json={
                 "tenant_id": tenant["tenant_id"],
                 "email": "processor@example.test",
@@ -907,8 +918,18 @@ def test_approved_engagement_can_be_returned_to_draft_and_clears_approval_audit(
     try:
         client = TestClient(app)
         tenant = client.post("/engine/tenants", json={"firm_name": "NCE Test Firm"}).json()
+        admin = client.post(
+            "/engine/users",
+            json={
+                "tenant_id": tenant["tenant_id"],
+                "email": "admin@example.test",
+                "name": "Admin",
+                "role": "firm_admin",
+            },
+        ).json()
         reviewer = client.post(
             "/engine/users",
+            headers={"X-User-Id": admin["user_id"]},
             json={
                 "tenant_id": tenant["tenant_id"],
                 "email": "reviewer@example.test",
@@ -954,6 +975,113 @@ def test_approved_engagement_can_be_returned_to_draft_and_clears_approval_audit(
     assert response.json()["status"] == "DRAFT"
     assert response.json()["approved_by"] is None
     assert response.json()["approved_at"] is None
+
+
+def test_public_signup_first_user_must_be_firm_admin() -> None:
+    session = _session()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        client = TestClient(app)
+        tenant = client.post("/engine/tenants", json={"firm_name": "NCE Test Firm"}).json()
+        response = client.post(
+            "/engine/users",
+            json={
+                "tenant_id": tenant["tenant_id"],
+                "email": "processor@example.test",
+                "name": "Processor",
+                "role": "processor",
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "The first public signup user must be a firm admin."
+
+
+def test_non_admin_engagement_list_is_limited_to_assigned_engagements() -> None:
+    session = _session()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        client = TestClient(app)
+        tenant = client.post("/engine/tenants", json={"firm_name": "NCE Test Firm"}).json()
+        admin = client.post(
+            "/engine/users",
+            json={
+                "tenant_id": tenant["tenant_id"],
+                "email": "admin@example.test",
+                "name": "Admin",
+                "role": "firm_admin",
+            },
+        ).json()
+        processor = client.post(
+            "/engine/users",
+            headers={"X-User-Id": admin["user_id"]},
+            json={
+                "tenant_id": tenant["tenant_id"],
+                "email": "processor@example.test",
+                "name": "Processor",
+                "role": "processor",
+            },
+        ).json()
+        headers = {"X-User-Id": admin["user_id"]}
+        first_entity = client.post(
+            "/engine/entities",
+            headers=headers,
+            json={"tenant_id": tenant["tenant_id"], "name": "Assigned", "constitution": "LLP"},
+        ).json()
+        second_entity = client.post(
+            "/engine/entities",
+            headers=headers,
+            json={"tenant_id": tenant["tenant_id"], "name": "Unassigned", "constitution": "LLP"},
+        ).json()
+        first_engagement = client.post(
+            "/engine/engagements",
+            headers=headers,
+            json={
+                "tenant_id": tenant["tenant_id"],
+                "entity_id": first_entity["entity_id"],
+                "period_start": "2025-04-01",
+                "period_end": "2026-03-31",
+                "created_by": admin["user_id"],
+            },
+        ).json()
+        client.post(
+            f"/engine/engagements/{first_engagement['engagement_id']}/assign",
+            headers=headers,
+            json={"tenant_id": tenant["tenant_id"], "processor_id": processor["user_id"]},
+        )
+        client.post(
+            "/engine/engagements",
+            headers=headers,
+            json={
+                "tenant_id": tenant["tenant_id"],
+                "entity_id": second_entity["entity_id"],
+                "period_start": "2025-04-01",
+                "period_end": "2026-03-31",
+                "created_by": admin["user_id"],
+            },
+        )
+        response = client.get(
+            "/engine/engagements",
+            headers={"X-User-Id": processor["user_id"]},
+            params={"tenant_id": tenant["tenant_id"]},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert [row["engagement_id"] for row in response.json()] == [
+        first_engagement["engagement_id"]
+    ]
 
 
 def _session() -> Session:

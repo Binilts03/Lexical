@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 from typing import Protocol, cast
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 from uuid import uuid4
 
 import httpx
@@ -38,6 +38,29 @@ REQUIRED_ZOHO_SCOPES = (
     "ZohoBooks.bills.READ",
     "ZohoBooks.contacts.READ",
     "ZohoBooks.fixedassets.READ",
+)
+
+TRUSTED_ZOHO_ACCOUNTS_HOSTS = frozenset(
+    {
+        "accounts.zoho.com",
+        "accounts.zoho.eu",
+        "accounts.zoho.in",
+        "accounts.zoho.com.au",
+        "accounts.zoho.jp",
+        "accounts.zoho.ca",
+        "accounts.zoho.sa",
+    }
+)
+TRUSTED_ZOHO_API_HOSTS = frozenset(
+    {
+        "www.zohoapis.com",
+        "www.zohoapis.eu",
+        "www.zohoapis.in",
+        "www.zohoapis.com.au",
+        "www.zohoapis.jp",
+        "www.zohoapis.ca",
+        "www.zohoapis.sa",
+    }
 )
 
 
@@ -146,7 +169,9 @@ class ZohoOAuthClient:
         *,
         accounts_base_url: str | None = None,
     ) -> ZohoToken:
-        accounts_base = accounts_base_url or self.config.default_accounts_base_url
+        accounts_base = trusted_zoho_accounts_base_url(
+            accounts_base_url or self.config.default_accounts_base_url
+        )
         response = self.http_client.post(
             f"{accounts_base.rstrip('/')}/oauth/v2/token",
             params={
@@ -159,24 +184,23 @@ class ZohoOAuthClient:
         )
         response.raise_for_status()
         payload = response.json()
-        accounts_server = str(
-            payload.get("accounts_server")
-            or accounts_base_url
-            or self.config.default_accounts_base_url
+        accounts_server = trusted_zoho_accounts_base_url(
+            str(payload.get("accounts_server") or accounts_base)
         )
         return ZohoToken(
             connection_id=str(uuid4()),
             access_token=str(payload["access_token"]),
             refresh_token=str(payload["refresh_token"]),
             accounts_server=accounts_server,
-            api_base_url=str(
-                payload.get("api_domain") or derive_books_api_base_url(accounts_server)
+            api_base_url=trusted_zoho_api_base_url(
+                str(payload.get("api_domain") or derive_books_api_base_url(accounts_server))
             ),
         )
 
     def refresh_access_token(self, token: ZohoToken) -> ZohoToken:
+        accounts_server = trusted_zoho_accounts_base_url(token.accounts_server)
         response = self.http_client.post(
-            f"{token.accounts_server.rstrip('/')}/oauth/v2/token",
+            f"{accounts_server.rstrip('/')}/oauth/v2/token",
             params={
                 "refresh_token": token.refresh_token,
                 "client_id": self.config.client_id,
@@ -190,8 +214,12 @@ class ZohoOAuthClient:
             token,
             access_token=str(payload["access_token"]),
             refresh_token=str(payload.get("refresh_token") or token.refresh_token),
-            accounts_server=str(payload.get("accounts_server") or token.accounts_server),
-            api_base_url=str(payload.get("api_domain") or token.api_base_url),
+            accounts_server=trusted_zoho_accounts_base_url(
+                str(payload.get("accounts_server") or token.accounts_server)
+            ),
+            api_base_url=trusted_zoho_api_base_url(
+                str(payload.get("api_domain") or token.api_base_url)
+            ),
         )
 
 
@@ -245,7 +273,8 @@ class ZohoBooksClient:
         params: dict[str, str | int],
         refreshed: bool = False,
     ) -> httpx.Response:
-        url = f"{self.token.api_base_url.rstrip('/')}/{path.lstrip('/')}"
+        api_base_url = trusted_zoho_api_base_url(self.token.api_base_url)
+        url = f"{api_base_url.rstrip('/')}/{path.lstrip('/')}"
         for attempt in range(4):
             response = self.http_client.request(
                 method,
@@ -292,17 +321,48 @@ def build_authorization_url(
             "state": state,
         }
     )
-    accounts_base = accounts_base_url or config.default_accounts_base_url
+    accounts_base = trusted_zoho_accounts_base_url(
+        accounts_base_url or config.default_accounts_base_url
+    )
     return f"{accounts_base.rstrip('/')}/oauth/v2/auth?{query}"
 
 
 def derive_books_api_base_url(accounts_server: str) -> str:
+    accounts_server = trusted_zoho_accounts_base_url(accounts_server)
     host = accounts_server.split("//", 1)[-1].split("/", 1)[0]
     if host.endswith(".zoho.com"):
         suffix = ".com"
     else:
         suffix = host.split(".zoho", 1)[-1]
     return f"https://www.zohoapis{suffix}/books/v3"
+
+
+def trusted_zoho_accounts_base_url(url: str) -> str:
+    parsed = urlparse(url)
+    if (
+        parsed.scheme != "https"
+        or parsed.username
+        or parsed.password
+        or parsed.port
+        or not parsed.hostname
+        or parsed.hostname not in TRUSTED_ZOHO_ACCOUNTS_HOSTS
+    ):
+        raise ValueError("Zoho accounts URL must be a trusted HTTPS Zoho accounts host.")
+    return f"https://{parsed.hostname}"
+
+
+def trusted_zoho_api_base_url(url: str) -> str:
+    parsed = urlparse(url)
+    if (
+        parsed.scheme != "https"
+        or parsed.username
+        or parsed.password
+        or parsed.port
+        or not parsed.hostname
+        or parsed.hostname not in TRUSTED_ZOHO_API_HOSTS
+    ):
+        raise ValueError("Zoho API URL must be a trusted HTTPS Zoho API host.")
+    return f"https://{parsed.hostname}{parsed.path.rstrip('/')}"
 
 
 def pull_zoho_import(

@@ -130,8 +130,8 @@ export const defaultCompliance: ComplianceFields = {
 export function clientConfig(
   client: ClientEngagement | null,
   firm: FirmProfile,
-  accessToken = localStorage.getItem("nce.accessToken") ?? "",
-  refreshToken = localStorage.getItem("nce.refreshToken") ?? "",
+  accessToken = "",
+  csrfToken = "",
   onTokensRefreshed?: (tokens: TokenResponse) => void,
   onAuthCleared?: () => void,
 ): WorkbenchConfig {
@@ -142,7 +142,7 @@ export function clientConfig(
     engagementId: client?.engagementId ?? "",
     onAuthCleared,
     onTokensRefreshed,
-    refreshToken,
+    csrfToken,
     tenantId: client?.tenantId || firm.tenantId,
   };
 }

@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.api.auth import get_current_user, require_same_tenant
 from app.api.workflow_auth import (
+    require_engagement_participant,
     require_mutable_engagement,
     require_preparer_action,
     require_reviewer_action,
@@ -107,6 +108,12 @@ def get_engagement_state(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
     require_same_tenant(current_user, tenant_id)
+    require_engagement_participant(
+        session,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        current_user=current_user,
+    )
     try:
         return _validated_state_response(
             build_engagement_state(session, tenant_id=tenant_id, engagement_id=engagement_id)

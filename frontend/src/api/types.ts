@@ -235,7 +235,7 @@ export interface TenantResponse {
 
 export interface TokenResponse {
   access_token: string;
-  refresh_token: string;
+  csrf_token: string;
   token_type: "bearer";
   expires_in: number;
 }
@@ -289,7 +289,7 @@ export interface EngagementListItemResponse extends EngagementResponse {
 export interface WorkbenchConfig {
   apiBaseUrl: string;
   accessToken: string;
-  refreshToken?: string;
+  csrfToken?: string;
   tenantId: string;
   engagementId: string;
   currentUserId: string;
