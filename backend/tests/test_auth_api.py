@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
 from jose import jwt
@@ -248,6 +249,40 @@ def test_logout_revokes_refresh_token_without_revealing_token_state() -> None:
     assert session.query(RefreshTokenSession).one().revoked_at is not None
 
 
+def test_logout_without_csrf_still_revokes_refresh_cookie_token() -> None:
+    session = _session()
+    tenant = Tenant(firm_name="NCE Test Firm")
+    session.add(tenant)
+    session.flush()
+    session.add(
+        User(
+            tenant_id=tenant.tenant_id,
+            email="ca@example.test",
+            name="CA Reviewer",
+            role="firm_admin",
+            password_hash=hash_password("correct-password"),
+        )
+    )
+    session.commit()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        client = TestClient(app)
+        client.post(
+            "/auth/login",
+            json={"email": "ca@example.test", "password": "correct-password"},
+        )
+        logout_response = client.post("/auth/logout", json={})
+    finally:
+        app.dependency_overrides.clear()
+
+    assert logout_response.status_code == 204
+    assert session.query(RefreshTokenSession).one().revoked_at is not None
+
+
 def test_login_rejects_bad_password_without_disclosing_account_state() -> None:
     session = _session()
     tenant = Tenant(firm_name="NCE Test Firm")
@@ -356,6 +391,101 @@ def test_bearer_token_rejects_tenant_claim_mismatch() -> None:
                 "name": "M/s Ram Traders",
                 "constitution": "PROPRIETORSHIP",
             },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Invalid or expired token."}
+
+
+def test_bearer_token_requires_expiration_claim() -> None:
+    session = _session()
+    tenant = Tenant(firm_name="NCE Test Firm")
+    session.add(tenant)
+    session.flush()
+    user = User(
+        tenant_id=tenant.tenant_id,
+        email="ca@example.test",
+        name="CA Reviewer",
+        role="firm_admin",
+    )
+    session.add(user)
+    session.commit()
+    token = jwt.encode(
+        {
+            "sub": str(user.user_id),
+            "tenant_id": str(tenant.tenant_id),
+            "type": "access",
+            "jti": "missing-exp",
+            "iat": datetime.now(UTC),
+        },
+        get_settings().secret_key,
+        algorithm="HS256",
+    )
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        response = TestClient(app).get(
+            "/auth/me",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Invalid or expired token."}
+
+
+def test_refresh_token_requires_expiration_claim() -> None:
+    session = _session()
+    tenant = Tenant(firm_name="NCE Test Firm")
+    session.add(tenant)
+    session.flush()
+    user = User(
+        tenant_id=tenant.tenant_id,
+        email="ca@example.test",
+        name="CA Reviewer",
+        role="firm_admin",
+    )
+    session.add(user)
+    session.flush()
+    token = jwt.encode(
+        {
+            "sub": str(user.user_id),
+            "tenant_id": str(tenant.tenant_id),
+            "type": "refresh",
+            "jti": "missing-exp-refresh",
+            "iat": datetime.now(UTC),
+        },
+        get_settings().secret_key,
+        algorithm="HS256",
+    )
+    session.add(
+        RefreshTokenSession(
+            tenant_id=tenant.tenant_id,
+            user_id=user.user_id,
+            jti_hash="unused",
+            expires_at=datetime.now(UTC) + timedelta(days=30),
+        )
+    )
+    session.commit()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        client = TestClient(app)
+        client.cookies.set(REFRESH_COOKIE_NAME, token)
+        client.cookies.set(CSRF_COOKIE_NAME, "csrf")
+        response = client.post(
+            "/auth/refresh",
+            headers={"X-CSRF-Token": "csrf"},
+            json={},
         )
     finally:
         app.dependency_overrides.clear()

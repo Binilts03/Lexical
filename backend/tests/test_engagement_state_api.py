@@ -219,6 +219,40 @@ def test_engagement_state_api_persists_setup_controls_and_returns_canonical_sect
     ]
 
 
+def test_unassigned_processor_cannot_update_engagement_state() -> None:
+    session = _session()
+    tenant_id, _admin, engagement_id = _seed_engagement(session)
+    processor = User(
+        user_id=uuid4(),
+        tenant_id=tenant_id,
+        email="processor@example.test",
+        name="Processor",
+        role=UserRole.PROCESSOR,
+    )
+    session.add(processor)
+    session.commit()
+    access_token = create_access_token(processor)
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        response = TestClient(app).put(
+            f"/engine/engagements/{engagement_id}/state",
+            headers={"Authorization": f"Bearer {access_token}"},
+            json={
+                "tenant_id": str(tenant_id),
+                "rounding_basis": "THOUSANDS",
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Only the assigned processor can perform this action."}
+
+
 def test_engagement_state_api_tracks_nce_format_confirmation_for_special_format_entities() -> None:
     session = _session()
     tenant_id, user, engagement_id = _seed_engagement(session)
@@ -1366,6 +1400,10 @@ def test_note_review_workflow_enforces_processor_reviewer_separation() -> None:
         role=UserRole.REVIEWER,
     )
     session.add_all([processor, reviewer])
+    engagement = session.get(Engagement, engagement_id)
+    assert engagement is not None
+    engagement.assigned_processor_id = processor.user_id
+    engagement.assigned_reviewer_id = reviewer.user_id
     session.commit()
     processor_token = create_access_token(processor)
     reviewer_token = create_access_token(reviewer)

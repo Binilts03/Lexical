@@ -510,6 +510,56 @@ def test_ingestion_api_returns_ingestion_status() -> None:
     assert payload["file_name"] == "trial-balance.csv"
 
 
+def test_ingestion_api_rejects_unassigned_processor_status_read() -> None:
+    session = _session()
+    tenant_id, assigned_processor_id, engagement_id = _seed_engagement(session)
+    other_processor_id = uuid4()
+    session.add(
+        User(
+            user_id=other_processor_id,
+            tenant_id=tenant_id,
+            email="other-processor@example.test",
+            name="Other Processor",
+            role="processor",
+        )
+    )
+    engagement = session.get(Engagement, engagement_id)
+    assert engagement is not None
+    engagement.assigned_processor_id = assigned_processor_id
+    ingestion_id = uuid4()
+    session.add(
+        RawIngestion(
+            ingestion_id=ingestion_id,
+            tenant_id=tenant_id,
+            engagement_id=engagement_id,
+            source_channel=SourceChannel.CSV,
+            status=IngestionStatus.RECEIVED,
+            file_name="trial-balance.csv",
+            object_key="raw/trial-balance.csv",
+            sha256_hex="1" * 64,
+            byte_size=19,
+            imported_by=assigned_processor_id,
+        )
+    )
+    session.commit()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        response = TestClient(app).get(
+            f"/engine/ingestions/{ingestion_id}",
+            headers={"X-User-Id": str(other_processor_id)},
+            params={"tenant_id": str(tenant_id), "engagement_id": str(engagement_id)},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Only the assigned processor can perform this action."}
+
+
 def test_ingestion_api_processes_received_csv_and_returns_persisted_ledgers() -> None:
     session = _session()
     tenant_id, user_id, engagement_id = _seed_engagement(session)

@@ -27,7 +27,7 @@ from app.application.roll_forward import (
     roll_forward_engagement,
 )
 from app.domain.schema_registry import validate_engagement_state
-from app.persistence.models import Engagement, User, UserRole
+from app.persistence.models import User
 from app.persistence.session import get_session
 
 router = APIRouter(prefix="/engine", tags=["engagement-state"])
@@ -120,28 +120,6 @@ def get_engagement_state(
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-
-
-def _require_assigned_workflow_actor(
-    session: Session,
-    *,
-    tenant_id: UUID,
-    engagement_id: UUID,
-    current_user: User,
-    assignment_field: str,
-    assignment_label: str,
-) -> None:
-    if current_user.role == UserRole.FIRM_ADMIN:
-        return
-    engagement = session.get(Engagement, engagement_id)
-    if engagement is None or engagement.tenant_id != tenant_id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Engagement not found.")
-    assigned_user_id = getattr(engagement, assignment_field)
-    if assigned_user_id is not None and assigned_user_id != current_user.user_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Only the assigned {assignment_label} can perform this workflow action.",
-        )
 
 
 @router.post("/engagements/{engagement_id}/notes/{note_number}/submit-review")

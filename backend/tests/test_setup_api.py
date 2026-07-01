@@ -842,6 +842,80 @@ def test_engagement_assignment_rejects_wrong_user_role() -> None:
     }
 
 
+def test_reviewer_cannot_assign_unassigned_engagement() -> None:
+    session = _session()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        client = TestClient(app)
+        tenant = client.post("/engine/tenants", json={"firm_name": "NCE Test Firm"}).json()
+        admin = client.post(
+            "/engine/users",
+            json={
+                "tenant_id": tenant["tenant_id"],
+                "email": "admin@example.test",
+                "name": "Admin",
+                "role": "firm_admin",
+            },
+        ).json()
+        reviewer = client.post(
+            "/engine/users",
+            headers={"X-User-Id": admin["user_id"]},
+            json={
+                "tenant_id": tenant["tenant_id"],
+                "email": "reviewer@example.test",
+                "name": "Reviewer",
+                "role": "reviewer",
+            },
+        ).json()
+        processor = client.post(
+            "/engine/users",
+            headers={"X-User-Id": admin["user_id"]},
+            json={
+                "tenant_id": tenant["tenant_id"],
+                "email": "processor@example.test",
+                "name": "Processor",
+                "role": "processor",
+            },
+        ).json()
+        entity = client.post(
+            "/engine/entities",
+            headers={"X-User-Id": admin["user_id"]},
+            json={
+                "tenant_id": tenant["tenant_id"],
+                "name": "M/s Ram Traders",
+                "constitution": "PROPRIETORSHIP",
+            },
+        ).json()
+        engagement = client.post(
+            "/engine/engagements",
+            headers={"X-User-Id": admin["user_id"]},
+            json={
+                "tenant_id": tenant["tenant_id"],
+                "entity_id": entity["entity_id"],
+                "period_start": "2025-04-01",
+                "period_end": "2026-03-31",
+                "created_by": admin["user_id"],
+            },
+        ).json()
+        response = client.post(
+            f"/engine/engagements/{engagement['engagement_id']}/assign",
+            headers={"X-User-Id": reviewer["user_id"]},
+            json={
+                "tenant_id": tenant["tenant_id"],
+                "processor_id": processor["user_id"],
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Action requires one of these roles: firm_admin."}
+
+
 def test_processor_cannot_approve_engagement() -> None:
     session = _session()
 
@@ -959,6 +1033,7 @@ def test_approved_engagement_can_be_returned_to_draft_and_clears_approval_audit(
         ).json()
         engagement_row = session.get(Engagement, UUID(engagement["engagement_id"]))
         assert engagement_row is not None
+        engagement_row.assigned_reviewer_id = UUID(reviewer["user_id"])
         engagement_row.status = EngagementStatus.APPROVED
         engagement_row.approved_by = UUID(reviewer["user_id"])
         engagement_row.approved_at = datetime.now(UTC)

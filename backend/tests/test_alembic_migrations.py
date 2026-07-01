@@ -47,8 +47,12 @@ def test_alembic_upgrade_head_creates_foundation_tables(tmp_path: Path) -> None:
     }.issubset(generated_exports_columns)
 
 
-def test_supabase_rls_migration_covers_all_model_tables() -> None:
+def test_supabase_rls_migration_covers_all_public_tables() -> None:
     migration = runpy.run_path("backend/alembic/versions/20260701_0003_lock_down_public_tables.py")
 
-    assert set(migration["LOCKED_DOWN_TABLES"]) == set(Base.metadata.tables)
+    assert set(migration["APP_MODEL_TABLES"]) == set(Base.metadata.tables)
+    assert set(migration["PUBLIC_RLS_TABLES"]) == {
+        *Base.metadata.tables,
+        "alembic_version",
+    }
     assert migration["SUPABASE_PUBLIC_ROLES"] == ("anon", "authenticated")

@@ -5,7 +5,6 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.auth import get_current_user, require_same_tenant
@@ -14,7 +13,7 @@ from app.api.workflow_auth import (
     require_mutable_engagement,
     require_reviewer_action,
 )
-from app.persistence.models import Engagement, EngagementComplianceProfile, User
+from app.persistence.models import EngagementComplianceProfile, User
 from app.persistence.session import get_session
 
 router = APIRouter(prefix="/engine", tags=["compliance"])
@@ -141,17 +140,6 @@ def _response(profile: EngagementComplianceProfile) -> ComplianceProfileResponse
         msme_interest_outstanding=profile.msme_interest_outstanding,
         updated_by=profile.updated_by,
     )
-
-
-def _require_engagement(session: Session, *, tenant_id: UUID, engagement_id: UUID) -> None:
-    engagement = session.scalar(
-        select(Engagement).where(
-            Engagement.tenant_id == tenant_id,
-            Engagement.engagement_id == engagement_id,
-        )
-    )
-    if engagement is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Engagement not found.")
 
 
 def _optional_text(value: str | None) -> str | None:

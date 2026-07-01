@@ -69,6 +69,7 @@ services:
       APP_ENV: production
       ALLOW_LOCAL_HEADER_AUTH: "false"
       ENABLE_OPENAPI_DOCS: "false"
+      PUBLIC_HOST: ${PUBLIC_HOST:?PUBLIC_HOST is required}
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-nce}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-nce_fs_engine}
       OBJECT_STORAGE_BACKEND: s3
       S3_ENDPOINT_URL: http://minio:9000
@@ -89,7 +90,7 @@ services:
           "CMD",
           "python",
           "-c",
-          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)",
+          "import os, urllib.request; req=urllib.request.Request('http://127.0.0.1:8000/health', headers={'Host': os.environ['PUBLIC_HOST']}); urllib.request.urlopen(req, timeout=5)",
         ]
       interval: 30s
       timeout: 10s

@@ -59,10 +59,7 @@ def require_preparer_action(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Action requires a firm admin or processor.",
         )
-    if (
-        engagement.assigned_processor_id is not None
-        and engagement.assigned_processor_id != current_user.user_id
-    ):
+    if engagement.assigned_processor_id != current_user.user_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only the assigned processor can perform this action.",
@@ -85,10 +82,7 @@ def require_reviewer_action(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Action requires a firm admin or reviewer.",
         )
-    if (
-        engagement.assigned_reviewer_id is not None
-        and engagement.assigned_reviewer_id != current_user.user_id
-    ):
+    if engagement.assigned_reviewer_id != current_user.user_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only the assigned reviewer can perform this action.",

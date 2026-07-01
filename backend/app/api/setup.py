@@ -379,7 +379,7 @@ def assign_engagement_users(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> EngagementResponse:
     require_same_tenant(current_user, payload.tenant_id)
-    require_role(current_user, {UserRole.FIRM_ADMIN, UserRole.REVIEWER})
+    require_role(current_user, {UserRole.FIRM_ADMIN})
     engagement = _scoped_engagement(
         session,
         tenant_id=payload.tenant_id,

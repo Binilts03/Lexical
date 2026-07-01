@@ -227,6 +227,12 @@ def get_ingestion(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> RawIngestionResponse:
     require_same_tenant(current_user, tenant_id)
+    require_preparer_action(
+        session,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        current_user=current_user,
+    )
     ingestion = _scoped_ingestion(session, ingestion_id, tenant_id, engagement_id)
     return _raw_ingestion_response(ingestion, session=session)
 
