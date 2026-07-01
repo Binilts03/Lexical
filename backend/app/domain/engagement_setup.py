@@ -30,6 +30,8 @@ Constitution = Literal[
     "PROPRIETORSHIP",
     "PARTNERSHIP_REGISTERED",
     "PARTNERSHIP_UNREGISTERED",
+    "LLP",
+    "LIMITED_LIABILITY_PARTNERSHIP",
     "HUF",
     "AOP",
     "BOI",
@@ -40,6 +42,19 @@ Constitution = Literal[
     "STATUTORY_CORP",
     "OTHER",
 ]
+
+
+SPECIAL_FORMAT_SENSITIVE_CONSTITUTIONS = {
+    "SOCIETY_REGISTERED",
+    "TRUST_REGISTERED",
+    "TRUST_UNREGISTERED",
+    "STATUTORY_CORP",
+    "OTHER",
+}
+
+
+def requires_special_format_confirmation(constitution: str) -> bool:
+    return constitution in SPECIAL_FORMAT_SENSITIVE_CONSTITUTIONS
 
 
 @dataclass(frozen=True)
@@ -129,7 +144,12 @@ def validate_rounding_basis(total_income: float, basis: RoundingBasis) -> Roundi
 def terminology_for_constitution(constitution: Constitution) -> EntityTerminology:
     if constitution == "PROPRIETORSHIP":
         return EntityTerminology("Proprietor's Funds", "Proprietor's Capital", False)
-    if constitution in {"PARTNERSHIP_REGISTERED", "PARTNERSHIP_UNREGISTERED"}:
+    if constitution in {
+        "PARTNERSHIP_REGISTERED",
+        "PARTNERSHIP_UNREGISTERED",
+        "LLP",
+        "LIMITED_LIABILITY_PARTNERSHIP",
+    }:
         return EntityTerminology("Partners' Funds", "Partners' Capital", True)
     if constitution == "HUF":
         return EntityTerminology("HUF Funds", "HUF Capital", False)

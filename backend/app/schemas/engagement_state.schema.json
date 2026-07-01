@@ -4,7 +4,7 @@
   "title": "NCE Financial Statement Engagement State",
   "description": "Canonical internal state for one engagement (one entity, one financial year)",
   "type": "object",
-  "required": ["meta", "workflow", "note_review", "entity", "period", "source_data", "classification", "applicability", "notes", "validations", "statements", "export"],
+  "required": ["meta", "workflow", "note_review", "entity", "period", "source_data", "classification", "applicability", "notes", "validations", "statements", "export", "firm_templates"],
 
   "properties": {
 
@@ -111,9 +111,11 @@
         "pan": { "type": ["string", "null"], "pattern": "[A-Z]{5}[0-9]{4}[A-Z]{1}" },
         "constitution": {
           "type": "string",
-          "enum": ["PROPRIETORSHIP", "PARTNERSHIP_REGISTERED", "PARTNERSHIP_UNREGISTERED", "HUF", "AOP", "BOI", "RESIDENT_WELFARE_ASSOC", "SOCIETY_REGISTERED", "TRUST_REGISTERED", "TRUST_UNREGISTERED", "STATUTORY_CORP", "OTHER"],
+          "enum": ["PROPRIETORSHIP", "PARTNERSHIP_REGISTERED", "PARTNERSHIP_UNREGISTERED", "HUF", "AOP", "BOI", "RESIDENT_WELFARE_ASSOC", "SOCIETY_REGISTERED", "TRUST_REGISTERED", "TRUST_UNREGISTERED", "STATUTORY_CORP", "OTHER", "LLP"],
           "description": "Legal constitution of the entity"
         },
+        "special_format_required": { "type": "boolean" },
+        "nce_format_confirmed": { "type": "boolean" },
         "nature_of_business": { "type": "string", "description": "Free text description of principal activity" },
         "preparation_profile": {
           "type": "object",
@@ -285,7 +287,7 @@
                   "type": "object",
                   "required": ["file_role", "file_name", "object_key", "sha256_hex", "byte_size", "is_primary"],
                   "properties": {
-                    "file_role": { "type": "string", "enum": ["LEDGER_MASTER", "NCE_XML", "BILLS_RECEIVABLE", "BILLS_PAYABLE", "STOCK_SUMMARY", "ZOHO_JSON", "EXCEL", "CSV"] },
+                    "file_role": { "type": "string", "enum": ["TRIAL_BALANCE", "LEDGER_MASTER", "NCE_XML", "BILLS_RECEIVABLE", "BILLS_PAYABLE", "STOCK_SUMMARY", "ZOHO_JSON", "EXCEL", "CSV"] },
                     "file_name": { "type": "string" },
                     "object_key": { "type": "string" },
                     "sha256_hex": { "type": "string" },
@@ -849,7 +851,7 @@
 
     "validations": {
       "type": "object",
-      "required": ["hard_blockers", "warnings", "import_issues", "checks", "override_policy"],
+      "required": ["hard_blockers", "warnings", "review_findings", "import_issues", "checks", "override_policy"],
       "properties": {
         "hard_blockers": {
           "type": "array",
@@ -858,6 +860,10 @@
         "warnings": {
           "type": "array",
           "items": { "$ref": "#/definitions/ValidationMessage" }
+        },
+        "review_findings": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/ReviewFinding" }
         },
         "import_issues": {
           "type": "array",
@@ -950,8 +956,16 @@
 
     "export": {
       "type": "object",
-      "required": ["ready_for_draft", "ready_for_final", "final_blockers", "exports"],
+      "required": ["reporting_framework_id", "supported_formats", "ready_for_draft", "ready_for_final", "final_blockers", "exports", "version_summary"],
       "properties": {
+        "reporting_framework_id": {
+          "type": "string",
+          "enum": ["NCE_ICAI_GN", "LLP_ICAI_GN"]
+        },
+        "supported_formats": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["XLSX", "PDF"] }
+        },
         "ready_for_draft": {
           "type": "boolean",
           "description": "True when draft exports are not blocked by hard validation errors."
@@ -967,6 +981,14 @@
         "exports": {
           "type": "array",
           "items": { "$ref": "#/definitions/GeneratedExport" }
+        },
+        "version_summary": {
+          "type": "object",
+          "properties": {
+            "latest_export": { "anyOf": [{ "$ref": "#/definitions/GeneratedExport" }, { "type": "null" }] },
+            "source_package_changed_since_latest_export": { "type": "boolean" },
+            "canonical_state_changed_since_latest_export": { "type": "boolean" }
+          }
         },
         "excel_exports": {
           "type": "array",
@@ -994,6 +1016,18 @@
             }
           }
         }
+      }
+    },
+    "firm_templates": {
+      "type": "object",
+      "properties": {
+        "accounting_policies": { "type": "string" },
+        "note_wording": { "type": "string" },
+        "report_format": { "type": "string" },
+        "footer_signature_block": { "type": "string" },
+        "rounding": { "type": "string" },
+        "terminology": { "type": "string" },
+        "grouping_preferences": { "type": "string" }
       }
     }
   },
@@ -1056,6 +1090,22 @@
         "severity": { "type": "string", "enum": ["ERROR", "WARNING", "INFO", "HARD_BLOCK"] },
         "message": { "type": "string" },
         "difference": { "type": ["number", "null"] }
+      }
+    },
+
+    "ReviewFinding": {
+      "type": "object",
+      "required": ["code", "category", "severity", "message", "action", "source"],
+      "properties": {
+        "code": { "type": "string" },
+        "category": {
+          "type": "string",
+          "enum": ["DISCLOSURE_COMPLETENESS", "ERROR_PATTERN", "ANALYTICAL_REVIEW"]
+        },
+        "severity": { "type": "string", "enum": ["ERROR", "WARNING", "INFO"] },
+        "message": { "type": "string" },
+        "action": { "type": "string" },
+        "source": { "type": "string" }
       }
     },
 

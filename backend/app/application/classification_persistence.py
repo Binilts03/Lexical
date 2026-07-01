@@ -241,6 +241,7 @@ def apply_classification_override(
         ledger_id=ledger_id,
     )
 
+    _validate_icai_note_code(icai_note)
     previous_note = classification.icai_note
     previous_subclassification = classification.icai_subclassification
     classification.icai_note = icai_note
@@ -271,6 +272,12 @@ def _validate_reviewer(session: Session, *, tenant_id: UUID, reviewer_id: UUID) 
     )
     if reviewer is None:
         raise ValueError("Reviewer does not belong to tenant.")
+
+
+def _validate_icai_note_code(icai_note: str) -> None:
+    note_number = note_number_from_code(icai_note)
+    if note_number is None or not 3 <= note_number <= 30 or "_OR_" in icai_note:
+        raise ValueError(f"Unsupported ICAI note code: {icai_note}.")
 
 
 def _classification_for_ledger(

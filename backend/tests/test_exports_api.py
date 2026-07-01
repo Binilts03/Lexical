@@ -6,7 +6,6 @@ from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
-from pypdf import PdfReader
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -14,6 +13,8 @@ from sqlalchemy.pool import StaticPool
 from app.api.auth import create_access_token
 from app.api.ingestions import get_object_storage
 from app.application.engagement_state import build_engagement_state, upsert_engagement_state
+from app.application import export_generation
+from app.application.export_generation import MANDATORY_IMPORT_NOTICE, validate_export_readiness
 from app.application.ingestion import InMemoryObjectStorage
 from app.domain.schema_registry import validate_engagement_state
 from app.main import app
@@ -26,6 +27,7 @@ from app.persistence.models import (
     EngagementComplianceProfile,
     EngagementStateRecord,
     EngagementStatus,
+    ExportMode,
     GeneratedExport,
     LedgerClassification,
     NormalizedLedger,
@@ -35,6 +37,22 @@ from app.persistence.models import (
     User,
 )
 from app.persistence.session import get_session
+
+
+def _stub_pdf_converter(monkeypatch) -> list[bytes]:
+    converted_workbooks: list[bytes] = []
+
+    def fake_converter(content: bytes) -> bytes:
+        load_workbook(BytesIO(content), data_only=False)
+        converted_workbooks.append(content)
+        return b"%PDF-1.4\n% converted from generated workbook\n%%EOF"
+
+    monkeypatch.setattr(
+        export_generation,
+        "_convert_xlsx_bytes_to_pdf_bytes",
+        fake_converter,
+    )
+    return converted_workbooks
 
 
 def test_export_api_generates_downloadable_draft_xlsx_with_validation_sheets() -> None:
@@ -60,6 +78,7 @@ def test_export_api_generates_downloadable_draft_xlsx_with_validation_sheets() -
             },
         )
         payload = response.json()
+        assert response.status_code == 201, payload
         download_response = client.get(
             f"/engine/exports/{payload['export_id']}/download",
             headers={"Authorization": f"Bearer {access_token}"},
@@ -107,6 +126,7 @@ def test_export_api_generates_downloadable_draft_xlsx_with_validation_sheets() -
         "Notes to BS 11",
         "Notes to BS 12 to 18",
         "Notes to P & L 19 to 26",
+        "Compliance Exception Memo",
         "Canonical Note Detail",
         "Classification Review",
         "Validation Gates",
@@ -150,6 +170,175 @@ def test_export_api_generates_downloadable_draft_xlsx_with_validation_sheets() -
     assert workbook["Statement of P&L"]["D44"].value == "=D38+D42"
     assert workbook["Classification Review"]["A3"].value == "Capital Account"
     assert workbook["Validation Gates"]["B3"].value == "PASS"
+
+
+def test_export_api_generates_management_representation_letter_from_state() -> None:
+    session = _session()
+    tenant_id, user, engagement_id = _seed_exportable_engagement(session)
+    access_token = create_access_token(user)
+    state = session.get(EngagementStateRecord, engagement_id)
+    assert state is not None
+    notes_json = dict(state.notes_json or {})
+    schedules = dict(notes_json.get("schedules", {}))
+    schedules["note_15"] = {"inventory_breakup": {"finished_goods": 25000}}
+    schedules["note_28"] = {
+        "related_party_details": {
+            "applicable": True,
+            "parties": [{"name": "Ram Kumar", "relationship": "Proprietor"}],
+            "transactions": [{"party_name": "Ram Kumar", "amount_cy": 5000}],
+        }
+    }
+    notes_json["schedules"] = schedules
+    state.notes_json = notes_json
+    session.commit()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        client = TestClient(app)
+        response = client.get(
+            f"/engine/engagements/{engagement_id}/management-representation-letter",
+            headers={"Authorization": f"Bearer {access_token}"},
+            params={"tenant_id": str(tenant_id)},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    body = response.text
+    assert "Management Representation Letter" in body
+    assert "inventory" in body.lower()
+    assert "cash and bank balances" in body.lower()
+    assert "related party" in body.lower()
+    assert "subsequent events" in body.lower()
+    assert "fraud" in body.lower()
+    assert "going concern" in body.lower()
+    assert "litigation and claims" in body.lower()
+    assert "management signatory" in body.lower()
+    assert "\n\n\n" not in body
+    assert "independent auditor" not in body.lower()
+
+
+def test_balance_sheet_uses_split_previous_year_note_totals() -> None:
+    session = _session()
+    tenant_id, user, engagement_id = _seed_exportable_engagement(session)
+    access_token = create_access_token(user)
+    storage = InMemoryObjectStorage()
+    state = session.get(EngagementStateRecord, engagement_id)
+    assert state is not None
+    notes_json = dict(state.notes_json or {})
+    note_2 = dict(notes_json.get("note_2", {}))
+    note_2["borrowing_costs_policy"] = "Borrowing costs are recognised in accordance with AS 16."
+    notes_json["note_2"] = note_2
+    schedules = dict(notes_json.get("schedules", {}))
+    schedules["note_5"] = {
+        "borrowings": [
+            {
+                "lender_name": "State Bank Term Loan",
+                "classification": "long_term",
+                "security_status": "secured",
+                "borrowing_kind": "term_loan",
+                "lender_type": "banks",
+                "amount_cy": 0,
+                "amount_py": 70000,
+                "security_terms": "Secured by hypothecation of machinery.",
+                "repayment_terms": "Repayable in 36 monthly instalments.",
+            },
+            {
+                "lender_name": "Bank OD",
+                "classification": "short_term",
+                "security_status": "secured",
+                "borrowing_kind": "loan_repayable_on_demand",
+                "lender_type": "banks",
+                "amount_cy": 0,
+                "amount_py": 30000,
+                "security_terms": "Secured by stock.",
+                "repayment_terms": "Repayable on demand.",
+            },
+        ]
+    }
+    schedules["note_12"] = {
+        "investments": [
+            {
+                "description": "Long-term mutual fund",
+                "section": "non_current",
+                "category": "mutual_funds",
+                "quotation": "unquoted",
+                "book_value_cy": 0,
+                "book_value_py": 12000,
+            },
+            {
+                "description": "Liquid fund",
+                "section": "current",
+                "category": "mutual_funds",
+                "quotation": "quoted",
+                "book_value_cy": 0,
+                "book_value_py": 8000,
+            },
+        ]
+    }
+    schedules["note_13"] = {
+        "loans_and_advances": [
+            {
+                "description": "Long-term deposit",
+                "bucket": "long_term_unsecured",
+                "security_status": "unsecured",
+                "amount_cy": 0,
+                "amount_py": 11000,
+            },
+            {
+                "description": "Advance tax",
+                "bucket": "short_term_unsecured",
+                "security_status": "unsecured",
+                "amount_cy": 0,
+                "amount_py": 9000,
+            },
+        ]
+    }
+    notes_json["schedules"] = schedules
+    state.notes_json = notes_json
+    session.commit()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    app.dependency_overrides[get_object_storage] = lambda: storage
+    try:
+        client = TestClient(app)
+        response = client.post(
+            f"/engine/engagements/{engagement_id}/exports",
+            headers={"Authorization": f"Bearer {access_token}"},
+            data={
+                "tenant_id": str(tenant_id),
+                "export_format": "XLSX",
+                "mode": "DRAFT",
+            },
+        )
+        payload = response.json()
+        assert response.status_code == 201, payload
+        download_response = client.get(
+            f"/engine/exports/{payload['export_id']}/download",
+            headers={"Authorization": f"Bearer {access_token}"},
+            params={
+                "tenant_id": str(tenant_id),
+                "engagement_id": str(engagement_id),
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 201
+    workbook = load_workbook(BytesIO(download_response.content), data_only=False)
+    balance_sheet = workbook["Balance Sheet"]
+    assert balance_sheet["F13"].value == 70000
+    assert balance_sheet["F19"].value == 30000
+    assert balance_sheet["F33"].value == 12000
+    assert balance_sheet["F39"].value == 8000
+    assert balance_sheet["F35"].value == 11000
+    assert balance_sheet["F43"].value == 9000
 
 
 def test_export_download_returns_404_when_object_is_missing() -> None:
@@ -258,7 +447,7 @@ def test_draft_export_is_blocked_when_classified_trial_balance_does_not_tally() 
     assert storage.objects == {}
 
 
-def test_draft_export_is_blocked_when_required_note_schedules_are_missing() -> None:
+def test_draft_export_renders_when_required_note_schedules_are_pending_review() -> None:
     session = _session()
     tenant_id, user, engagement_id = _seed_exportable_engagement(session)
     ingestion = session.scalar(
@@ -351,11 +540,9 @@ def test_draft_export_is_blocked_when_required_note_schedules_are_missing() -> N
     finally:
         app.dependency_overrides.clear()
 
-    assert response.status_code == 422
-    assert "NOTE_5_SECURITY_TERMS_REQUIRED" in response.json()["detail"]
-    assert "NOTE_9_MSMED_DETAILS_REQUIRED" in response.json()["detail"]
-    assert "NOTE_11_PPE_SCHEDULE_REQUIRED" in response.json()["detail"]
-    assert storage.objects == {}
+    assert response.status_code == 201
+    assert response.json()["status"] == "GENERATED"
+    assert storage.objects
 
 
 def test_final_export_is_blocked_when_classifications_are_not_confirmed() -> None:
@@ -456,6 +643,55 @@ def test_final_export_requires_compliance_profile_with_udin_and_signatories() ->
     assert response.status_code == 422
     assert "udin" in response.json()["detail"].lower()
     assert storage.objects == {}
+
+
+def test_final_export_requires_nce_format_confirmation_for_special_format_entities() -> None:
+    tenant_id = uuid4()
+    engagement_id = uuid4()
+    ledger = NormalizedLedger(
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        ingestion_id=uuid4(),
+        ledger_name="Nil Balance Ledger",
+        closing_balance=Decimal("0.00"),
+    )
+    classifications = [
+        _classification(
+            ledger,
+            tenant_id=tenant_id,
+            engagement_id=engagement_id,
+            icai_note="NOTE_17_CASH_AND_BANK",
+            requires_review=False,
+            confirmed=True,
+        )
+    ]
+    canonical_state = {
+        "source_data": {"trial_balance_summary": {"is_tallied": True}},
+        "classification": {"unclassified_balance": 0},
+        "validations": {"hard_blockers": []},
+        "entity": {"special_format_required": True, "nce_format_confirmed": False},
+    }
+
+    validation = validate_export_readiness(
+        classifications=classifications,
+        canonical_state=canonical_state,
+        mode=ExportMode.FINAL,
+    )
+    confirmed_validation = validate_export_readiness(
+        classifications=classifications,
+        canonical_state={
+            **canonical_state,
+            "entity": {"special_format_required": True, "nce_format_confirmed": True},
+        },
+        mode=ExportMode.FINAL,
+    )
+
+    assert validation.passed is False
+    assert any("specific statutory or NPO format" in message for message in validation.messages)
+    assert not any(
+        "specific statutory or NPO format" in message
+        for message in confirmed_validation.messages
+    )
 
 
 def test_final_export_blocks_unapproved_applicable_notes() -> None:
@@ -594,7 +830,7 @@ def test_final_export_blocks_note_edited_after_note_review_approval() -> None:
     assert storage.objects == {}
 
 
-def test_final_export_marks_approved_engagement_as_exported() -> None:
+def test_final_export_marks_approved_engagement_as_exported(monkeypatch) -> None:
     session = _session()
     tenant_id, user, engagement_id = _seed_exportable_engagement(
         session,
@@ -608,6 +844,7 @@ def test_final_export_marks_approved_engagement_as_exported() -> None:
     )
     access_token = create_access_token(user)
     storage = InMemoryObjectStorage()
+    converted_workbooks = _stub_pdf_converter(monkeypatch)
 
     def override_session() -> Iterator[Session]:
         yield session
@@ -630,9 +867,10 @@ def test_final_export_marks_approved_engagement_as_exported() -> None:
     assert response.status_code == 201
     assert response.json()["mode"] == "FINAL"
     assert session.get(Engagement, engagement_id).status == EngagementStatus.EXPORTED
+    assert len(converted_workbooks) == 1
 
 
-def test_final_export_pack_allows_excel_and_pdf_after_engagement_is_exported() -> None:
+def test_final_export_pack_allows_excel_and_pdf_after_engagement_is_exported(monkeypatch) -> None:
     session = _session()
     tenant_id, user, engagement_id = _seed_exportable_engagement(
         session,
@@ -646,6 +884,7 @@ def test_final_export_pack_allows_excel_and_pdf_after_engagement_is_exported() -
     )
     access_token = create_access_token(user)
     storage = InMemoryObjectStorage()
+    converted_workbooks = _stub_pdf_converter(monkeypatch)
 
     def override_session() -> Iterator[Session]:
         yield session
@@ -686,6 +925,7 @@ def test_final_export_pack_allows_excel_and_pdf_after_engagement_is_exported() -
 
     assert excel_response.status_code == 201
     assert pdf_response.status_code == 201
+    assert len(converted_workbooks) == 1
     assert excel_download_response.status_code == 200
     workbook = load_workbook(BytesIO(excel_download_response.content), data_only=False)
     assert workbook.sheetnames == [
@@ -698,6 +938,7 @@ def test_final_export_pack_allows_excel_and_pdf_after_engagement_is_exported() -
         "Notes to BS 11",
         "Notes to BS 12 to 18",
         "Notes to P & L 19 to 26",
+        "Compliance Exception Memo",
     ]
     assert session.get(Engagement, engagement_id).status == EngagementStatus.EXPORTED
 
@@ -830,7 +1071,7 @@ def test_final_xlsx_includes_applicable_additional_disclosure_notes() -> None:
         in str(value)
         for value in note_1_to_3_values
     )
-    assert workbook.sheetnames[-1] == "Notes 27 to 30"
+    assert workbook.sheetnames[-2:] == ["Notes 27 to 30", "Compliance Exception Memo"]
     additional_notes = [
         cell.value
         for row in workbook["Notes 27 to 30"].iter_rows(values_only=False)
@@ -922,7 +1163,7 @@ def test_final_xlsx_renders_documented_disclosure_exemptions() -> None:
     assert response.status_code == 201
     assert download_response.status_code == 200
     workbook = load_workbook(BytesIO(download_response.content), data_only=False)
-    assert workbook.sheetnames[-1] == "Notes 27 to 30"
+    assert workbook.sheetnames[-2:] == ["Notes 27 to 30", "Compliance Exception Memo"]
     additional_notes = [
         cell.value
         for row in workbook["Notes 27 to 30"].iter_rows(values_only=False)
@@ -936,7 +1177,9 @@ def test_final_xlsx_renders_documented_disclosure_exemptions() -> None:
     assert "Entity has a single reportable business segment." in additional_notes
 
 
-def test_final_pdf_includes_applicable_additional_disclosure_narratives() -> None:
+def test_final_pdf_converts_workbook_with_applicable_additional_disclosure_narratives(
+    monkeypatch,
+) -> None:
     session = _session()
     tenant_id, user, engagement_id = _seed_exportable_engagement(
         session,
@@ -1011,6 +1254,7 @@ def test_final_pdf_includes_applicable_additional_disclosure_narratives() -> Non
     session.commit()
     access_token = create_access_token(user)
     storage = InMemoryObjectStorage()
+    converted_workbooks = _stub_pdf_converter(monkeypatch)
 
     def override_session() -> Iterator[Session]:
         yield session
@@ -1042,38 +1286,40 @@ def test_final_pdf_includes_applicable_additional_disclosure_narratives() -> Non
 
     assert response.status_code == 201
     assert download_response.status_code == 200
-    pdf_text = "\n".join(
-        page.extract_text() or "" for page in PdfReader(BytesIO(download_response.content)).pages
+    assert download_response.content == b"%PDF-1.4\n% converted from generated workbook\n%%EOF"
+    assert len(converted_workbooks) == 1
+    workbook = load_workbook(BytesIO(converted_workbooks[0]), data_only=False)
+    workbook_text = "\n".join(
+        str(cell.value)
+        for sheet in workbook.worksheets
+        for row in sheet.iter_rows()
+        for cell in row
+        if cell.value is not None
     )
-    assert "Note 27 - Contingent Liabilities and Commitments" in pdf_text
-    assert "Service tax appeal pending" in pdf_text
-    assert "Note 28 - Related Party Disclosures" in pdf_text
-    assert "Related party balances are disclosed separately." in pdf_text
-    assert "Sita Rao" in pdf_text
-    assert "Key management person" in pdf_text
-    assert "Remuneration paid" in pdf_text
-    assert "Note 29 - Events After the Reporting Period" in pdf_text
-    assert "Major customer contract signed after year end" in pdf_text
-    assert "No adjustment required" in pdf_text
-    assert "Note 30 - Segment Reporting" in pdf_text
-    assert "geographical" in pdf_text
-    assert "South India" in pdf_text
-    assert "Sign-off Details" in pdf_text
-    assert "UDIN" in pdf_text
-    assert "Draft Validation Gates" not in pdf_text
-    assert "Important Notice to Preparers" not in pdf_text
-    assert pdf_text.index("Balance Sheet") < pdf_text.index("Statement of Profit and Loss")
-    assert pdf_text.index("Note 1 - Brief about the entity") < pdf_text.index(
-        "Note 30 - Segment Reporting"
-    )
-    assert pdf_text.index("Note 30 - Segment Reporting") < pdf_text.index("Sign-off Details")
+    assert "Note - 27 Contingent Liabilities and Commitments" in workbook_text
+    assert "Service tax appeal pending" in workbook_text
+    assert "Note - 28 Related Party Disclosures" in workbook_text
+    assert "Related party balances are disclosed separately." in workbook_text
+    assert "Sita Rao" in workbook_text
+    assert "Key management person" in workbook_text
+    assert "Remuneration paid" in workbook_text
+    assert "Note - 29 Events After the Reporting Period" in workbook_text
+    assert "Major customer contract signed after year end" in workbook_text
+    assert "No adjustment required" in workbook_text
+    assert "Note - 30 Segment Reporting" in workbook_text
+    assert "geographical" in workbook_text
+    assert "South India" in workbook_text
+    assert "Sign-off details" in workbook_text
+    assert "UDIN" in workbook_text
+    assert "Draft Validation Gates" not in workbook.sheetnames
 
 
-def test_export_api_generates_readable_draft_pdf_with_required_notice() -> None:
+def test_export_api_generates_draft_pdf_by_converting_draft_workbook(monkeypatch) -> None:
     session = _session()
     tenant_id, user, engagement_id = _seed_exportable_engagement(session)
     access_token = create_access_token(user)
     storage = InMemoryObjectStorage()
+    converted_workbooks = _stub_pdf_converter(monkeypatch)
 
     def override_session() -> Iterator[Session]:
         yield session
@@ -1108,26 +1354,25 @@ def test_export_api_generates_readable_draft_pdf_with_required_notice() -> None:
     assert payload["file_name"].endswith(".pdf")
     assert download_response.status_code == 200
     assert download_response.headers["content-type"] == "application/pdf"
-    reader = PdfReader(BytesIO(download_response.content))
-    text = "\n".join(page.extract_text() or "" for page in reader.pages)
-    assert "NCE Financial Statement Pack" in text
-    assert "Important Notice to Preparers" in text
-    assert "Balance Sheet" in text
-    assert "Owners' funds" in text
-    assert "Statement of Profit and Loss" in text
-    assert "Draft Validation Gates" in text
-    assert "Notes Forming Part of the Financial Statements" in text
-    assert "Note 1 - Brief about the entity" in text
-    assert "Note 2 - Summary of significant accounting policies" in text
-    assert "Note 3 - Proprietor's Capital Account" in text
-    assert "Ram Kumar" in text
-    assert "Sign-off Details" in text
-    assert "Sign-off profile not captured" in text
-    assert "Page 1" in text
-    assert text.index("Notes Forming Part of the Financial Statements") < text.index(
-        "Sign-off Details"
+    assert download_response.content == b"%PDF-1.4\n% converted from generated workbook\n%%EOF"
+    assert len(converted_workbooks) == 1
+    workbook = load_workbook(BytesIO(converted_workbooks[0]), data_only=False)
+    workbook_text = "\n".join(
+        str(cell.value)
+        for sheet in workbook.worksheets
+        for row in sheet.iter_rows()
+        for cell in row
+        if cell.value is not None
     )
-    assert text.index("Sign-off Details") < text.index("Draft Validation Gates")
+    assert MANDATORY_IMPORT_NOTICE in workbook_text
+    assert "Generated by:" not in workbook_text
+    assert "Balance Sheet" in workbook.sheetnames
+    assert "Statement of P&L" in workbook.sheetnames
+    assert "PROPRIETOR'S FUNDS" in workbook_text
+    assert "Validation Gates" in workbook.sheetnames
+    assert "Note 1 to 3" in workbook.sheetnames
+    assert "Ram Kumar" in workbook_text
+    assert "Sign-off details" in workbook_text
 
 
 def test_final_export_requires_reviewer_or_firm_admin_role() -> None:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
@@ -273,6 +274,13 @@ def _prune_trial_balance_subtotals(ledgers: list[NormalizedLedger]) -> list[Norm
                     child_count >= 2
                     or result[index].ledger_name.upper() in TALLY_TRIAL_BALANCE_GROUP_NAMES
                 ):
+                    parent_group = result[index].ledger_name
+                    for child_position in range(index + 1, child_index + 1):
+                        if result[child_position].source_parent_group is None:
+                            result[child_position] = replace(
+                                result[child_position],
+                                source_parent_group=parent_group,
+                            )
                     del result[index]
                     changed = True
                     break

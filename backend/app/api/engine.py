@@ -366,6 +366,14 @@ def zoho_authorize_url(
     settings = get_settings()
     config = _zoho_oauth_config(settings)
     state = str(uuid4())
+    try:
+        authorize_url = build_authorization_url(
+            config,
+            state=state,
+            accounts_base_url=accounts_base_url or settings.zoho_accounts_base_url,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     _remember_zoho_oauth_state(
         session,
         state,
@@ -373,11 +381,7 @@ def zoho_authorize_url(
         user_id=current_user.user_id,
     )
     return ZohoAuthorizeUrlResponse(
-        authorize_url=build_authorization_url(
-            config,
-            state=state,
-            accounts_base_url=accounts_base_url or settings.zoho_accounts_base_url,
-        ),
+        authorize_url=authorize_url,
         state=state,
     )
 
@@ -607,7 +611,11 @@ def _zoho_source_payload(
 
 
 def _zoho_oauth_config(settings) -> ZohoOAuthConfig:
-    if not settings.zoho_client_id or not settings.zoho_client_secret or not settings.zoho_redirect_uri:
+    if (
+        not settings.zoho_client_id
+        or not settings.zoho_client_secret
+        or not settings.zoho_redirect_uri
+    ):
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Zoho Books connector is not configured.",
@@ -655,7 +663,10 @@ def _consume_zoho_oauth_state(
         or state_record.consumed_at is not None
         or _as_utc(state_record.expires_at) < now
     ):
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid or expired Zoho authorization state.")
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Invalid or expired Zoho authorization state.",
+        )
     state_record.consumed_at = now
 
 

@@ -18,6 +18,7 @@ from app.persistence.models import (
 )
 
 TALLY_FILE_ROLES = {
+    "TRIAL_BALANCE",
     "LEDGER_MASTER",
     "NCE_XML",
     "BILLS_RECEIVABLE",
@@ -109,18 +110,23 @@ def receive_tally_package_ingestion(
     )
     if engagement is None:
         raise ValueError("Engagement does not belong to tenant.")
-    if "LEDGER_MASTER" not in files and "NCE_XML" not in files:
-        raise ValueError("Upload ledger master XML or Tally NCE XML as the primary package file.")
+    if not ({"TRIAL_BALANCE", "NCE_XML", "LEDGER_MASTER"} & set(files)):
+        raise ValueError(
+            "Upload trial balance XML, Tally NCE XML, or ledger master XML as the "
+            "primary package file."
+        )
     unknown_roles = set(files) - TALLY_FILE_ROLES
     if unknown_roles:
         raise ValueError(
             f"Unsupported Tally package file roles: {', '.join(sorted(unknown_roles))}."
         )
 
-    primary_role = "LEDGER_MASTER" if "LEDGER_MASTER" in files else "NCE_XML"
+    primary_role = next(
+        role for role in ("TRIAL_BALANCE", "NCE_XML", "LEDGER_MASTER") if role in files
+    )
     source_channel = (
         SourceChannel.TALLY_XML
-        if primary_role == "LEDGER_MASTER"
+        if primary_role in {"TRIAL_BALANCE", "LEDGER_MASTER"}
         else SourceChannel.TALLY_NCE_XML
     )
     primary_filename, primary_content = files[primary_role]

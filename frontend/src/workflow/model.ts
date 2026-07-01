@@ -75,6 +75,7 @@ export const defaultClientForm = {
 
 export const constitutionOptions = [
   ["PROPRIETORSHIP", "Proprietorship"],
+  ["LLP", "Limited Liability Partnership"],
   ["PARTNERSHIP_REGISTERED", "Registered Partnership"],
   ["PARTNERSHIP_UNREGISTERED", "Unregistered Partnership"],
   ["HUF", "HUF"],
@@ -87,6 +88,24 @@ export const constitutionOptions = [
   ["STATUTORY_CORP", "Statutory Corporation"],
   ["OTHER", "Other NCE"],
 ] as const;
+
+export function isPdfSupported(state: EngagementState | null) {
+  const supported = state?.export.supported_formats;
+  if (supported?.length) return supported.includes("PDF");
+  return state?.entity.constitution !== "LLP";
+}
+
+export function ownersFundsLabel(state: EngagementState | null) {
+  const constitution = state?.entity.constitution;
+  if (constitution === "LLP" || constitution === "LIMITED_LIABILITY_PARTNERSHIP") return "Partners' funds";
+  if (constitution === "PARTNERSHIP_REGISTERED" || constitution === "PARTNERSHIP_UNREGISTERED") return "Partners' funds";
+  return "Owners' funds";
+}
+
+export function reportingFrameworkLabel(state: EngagementState | null) {
+  if (state?.export.reporting_framework_id === "LLP_ICAI_GN") return "ICAI LLP format";
+  return "ICAI NCE format";
+}
 
 export const defaultTeamForm = {
   reviewerEmail: "",
@@ -111,8 +130,8 @@ export const defaultCompliance: ComplianceFields = {
 export function clientConfig(
   client: ClientEngagement | null,
   firm: FirmProfile,
-  accessToken = localStorage.getItem("nce.accessToken") ?? "",
-  refreshToken = localStorage.getItem("nce.refreshToken") ?? "",
+  accessToken = "",
+  csrfToken = "",
   onTokensRefreshed?: (tokens: TokenResponse) => void,
   onAuthCleared?: () => void,
 ): WorkbenchConfig {
@@ -123,7 +142,7 @@ export function clientConfig(
     engagementId: client?.engagementId ?? "",
     onAuthCleared,
     onTokensRefreshed,
-    refreshToken,
+    csrfToken,
     tenantId: client?.tenantId || firm.tenantId,
   };
 }

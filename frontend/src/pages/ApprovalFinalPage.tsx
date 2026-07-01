@@ -2,7 +2,8 @@ import { CheckCircle2, Download, FileSpreadsheet, FileText, RotateCcw, Save } fr
 import type { Dispatch, SetStateAction } from "react";
 import type { EngagementState, ExportResponse } from "../api/types";
 import { Alert, Facts, Field, IssueList, Page } from "../components/Primitives";
-import type { ComplianceFields } from "../workflow/model";
+import { humanize } from "../workflow/format";
+import { isPdfSupported, reportingFrameworkLabel, type ComplianceFields } from "../workflow/model";
 
 export function ApprovalFinalPage({
   busy,
@@ -13,6 +14,7 @@ export function ApprovalFinalPage({
   onApprove,
   onCreateExport,
   onDownload,
+  onGenerateMrl,
   onReturn,
   onSaveCompliance,
   reviewerComments,
@@ -28,6 +30,7 @@ export function ApprovalFinalPage({
   onApprove: () => void;
   onCreateExport: (format: "XLSX" | "PDF", mode: "DRAFT" | "FINAL") => void;
   onDownload: () => void;
+  onGenerateMrl: () => void;
   onReturn: () => void;
   onSaveCompliance: () => void;
   reviewerComments: string;
@@ -35,6 +38,7 @@ export function ApprovalFinalPage({
   setReviewerComments: (value: string) => void;
   state: EngagementState | null;
 }) {
+  const pdfSupported = isPdfSupported(state);
   return (
     <Page title="Approval & Final">
       {error ? <Alert tone="error">{error}</Alert> : null}
@@ -42,7 +46,7 @@ export function ApprovalFinalPage({
         <h3>Reviewer action</h3>
         <Facts
           rows={[
-            ["Engagement status", state?.meta.status ?? "Not loaded"],
+            ["Engagement status", state?.meta.status ? humanize(state.meta.status) : "Not loaded"],
             ["Final output", state?.export.ready_for_final ? "Ready" : "Blocked"],
             ["Last generated file", lastExport?.file_name ?? "None"],
           ]}
@@ -89,9 +93,13 @@ export function ApprovalFinalPage({
             <FileSpreadsheet aria-hidden="true" size={16} />
             Generate final Excel
           </button>
-          <button disabled={busy || !canUseBackend || !state?.export.ready_for_final} onClick={() => onCreateExport("PDF", "FINAL")} type="button">
+          <button disabled={busy || !canUseBackend || !state?.export.ready_for_final || !pdfSupported} onClick={() => onCreateExport("PDF", "FINAL")} type="button" title={!pdfSupported ? `${reportingFrameworkLabel(state)} supports Excel export only.` : undefined}>
             <FileText aria-hidden="true" size={16} />
             Generate final PDF
+          </button>
+          <button disabled={busy || !canUseBackend} onClick={onGenerateMrl} type="button">
+            <FileText aria-hidden="true" size={16} />
+            Generate MRL
           </button>
           <button disabled={busy || !lastExport} onClick={onDownload} type="button">
             <Download aria-hidden="true" size={16} />

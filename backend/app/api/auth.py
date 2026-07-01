@@ -1,9 +1,10 @@
 import hashlib
+import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
+from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Response, status
 from jose import JWTError, jwt
 from passlib.context import CryptContext
 from pydantic import BaseModel
@@ -18,6 +19,9 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 password_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 ALGORITHM = "HS256"
 TokenKind = Literal["access", "refresh"]
+REFRESH_COOKIE_NAME = "nce.refresh_token"
+CSRF_COOKIE_NAME = "nce.csrf_token"
+CSRF_HEADER_NAME = "X-CSRF-Token"
 
 
 class LoginRequest(BaseModel):
@@ -26,16 +30,16 @@ class LoginRequest(BaseModel):
 
 
 class RefreshRequest(BaseModel):
-    refresh_token: str
+    pass
 
 
 class LogoutRequest(BaseModel):
-    refresh_token: str
+    pass
 
 
 class TokenResponse(BaseModel):
     access_token: str
-    refresh_token: str
+    csrf_token: str
     token_type: Literal["bearer"] = "bearer"
     expires_in: int
 
@@ -78,6 +82,7 @@ def create_refresh_token(user: User) -> str:
 @router.post("/login", response_model=TokenResponse)
 def login(
     payload: LoginRequest,
+    response: Response,
     session: Annotated[Session, Depends(get_session)],
 ) -> TokenResponse:
     user = session.scalar(select(User).where(User.email == payload.email.lower()))
@@ -85,19 +90,27 @@ def login(
         raise _invalid_credentials()
     if not verify_password(payload.password, user.password_hash):
         raise _invalid_credentials()
-    return _token_response(session, user)
+    return _token_response(session, user, response=response)
 
 
 @router.post("/refresh", response_model=TokenResponse)
 def refresh(
     payload: RefreshRequest,
+    response: Response,
     session: Annotated[Session, Depends(get_session)],
+    refresh_token: Annotated[str | None, Cookie(alias=REFRESH_COOKIE_NAME)] = None,
+    csrf_cookie: Annotated[str | None, Cookie(alias=CSRF_COOKIE_NAME)] = None,
+    csrf_header: Annotated[str | None, Header(alias=CSRF_HEADER_NAME)] = None,
 ) -> TokenResponse:
-    token_payload = _decode_token_payload(payload.refresh_token, expected_token_kind="refresh")
+    _require_csrf_token(csrf_cookie, csrf_header)
+    if refresh_token is None:
+        raise _invalid_credentials()
+    token_payload = _decode_token_payload(refresh_token, expected_token_kind="refresh")
     user_id = UUID(str(token_payload["sub"]))
     jti = str(token_payload["jti"])
     user = session.get(User, user_id)
     if user is None or not user.is_active:
+        _clear_auth_cookies(response)
         raise _invalid_credentials()
     _require_token_tenant_matches_user(token_payload, user)
     token_record = _refresh_token_record(
@@ -105,43 +118,76 @@ def refresh(
         jti=jti,
         tenant_id=user.tenant_id,
         user_id=user.user_id,
+        for_update=True,
     )
     if token_record is None:
+        _clear_auth_cookies(response)
         raise _invalid_credentials()
     now = datetime.now(UTC)
     if token_record.revoked_at is not None:
         token_record.reuse_detected_at = now
         _revoke_active_refresh_tokens(session, user_id=user.user_id)
         session.commit()
+        _clear_auth_cookies(response)
         raise _invalid_credentials()
     if _as_aware_utc(token_record.expires_at) <= now or token_record.user_id != user.user_id:
+        _clear_auth_cookies(response)
         raise _invalid_credentials()
     token_record.revoked_at = now
-    response, replacement_jti = _token_response_with_jti(session, user, commit=False)
+    token_response, replacement_jti = _token_response_with_jti(
+        session,
+        user,
+        commit=False,
+        response=response,
+    )
     token_record.replaced_by_jti_hash = _jti_hash(replacement_jti)
     session.commit()
-    return response
+    return token_response
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 def logout(
     payload: LogoutRequest,
+    response: Response,
     session: Annotated[Session, Depends(get_session)],
+    refresh_token: Annotated[str | None, Cookie(alias=REFRESH_COOKIE_NAME)] = None,
+    csrf_cookie: Annotated[str | None, Cookie(alias=CSRF_COOKIE_NAME)] = None,
+    csrf_header: Annotated[str | None, Header(alias=CSRF_HEADER_NAME)] = None,
 ) -> Response:
+    csrf_valid = (
+        csrf_cookie is not None
+        and csrf_header is not None
+        and secrets.compare_digest(csrf_cookie, csrf_header)
+    )
+    if not csrf_valid:
+        _revoke_refresh_cookie_token(session, refresh_token)
+        _clear_auth_cookies(response)
+        response.status_code = status.HTTP_204_NO_CONTENT
+        return response
+    if refresh_token is None:
+        _clear_auth_cookies(response)
+        response.status_code = status.HTTP_204_NO_CONTENT
+        return response
     try:
-        token_payload = _decode_token_payload(payload.refresh_token, expected_token_kind="refresh")
+        token_payload = _decode_token_payload(refresh_token, expected_token_kind="refresh")
         user_id = UUID(str(token_payload["sub"]))
         jti = str(token_payload["jti"])
     except HTTPException:
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
+        _clear_auth_cookies(response)
+        response.status_code = status.HTTP_204_NO_CONTENT
+        return response
 
     user = session.get(User, user_id)
     if user is None:
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
+        _clear_auth_cookies(response)
+        response.status_code = status.HTTP_204_NO_CONTENT
+        return response
     try:
         _require_token_tenant_matches_user(token_payload, user)
     except HTTPException:
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
+        _clear_auth_cookies(response)
+        response.status_code = status.HTTP_204_NO_CONTENT
+        return response
 
     token_record = _refresh_token_record(
         session,
@@ -152,7 +198,9 @@ def logout(
     if token_record is not None and token_record.revoked_at is None:
         token_record.revoked_at = datetime.now(UTC)
         session.commit()
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    _clear_auth_cookies(response)
+    response.status_code = status.HTTP_204_NO_CONTENT
+    return response
 
 
 def get_current_user(
@@ -295,6 +343,8 @@ def _decode_token_payload(token: str, *, expected_token_kind: TokenKind) -> dict
         jti = payload.get("jti")
         if not isinstance(jti, str):
             raise JWTError("Missing token identifier.")
+        if "exp" not in payload:
+            raise JWTError("Missing token expiration.")
         return payload
     except (JWTError, ValueError) as exc:
         raise HTTPException(
@@ -337,10 +387,16 @@ def _token_response(
     session: Session,
     user: User,
     *,
+    response: Response,
     commit: bool = True,
 ) -> TokenResponse:
-    response, _refresh_jti = _token_response_with_jti(session, user, commit=commit)
-    return response
+    token_response, _refresh_jti = _token_response_with_jti(
+        session,
+        user,
+        commit=commit,
+        response=response,
+    )
+    return token_response
 
 
 def _token_response_with_jti(
@@ -348,6 +404,7 @@ def _token_response_with_jti(
     user: User,
     *,
     commit: bool,
+    response: Response,
 ) -> tuple[TokenResponse, str]:
     settings = get_settings()
     refresh_token, refresh_jti, refresh_expires_at = _create_token_with_claims(
@@ -365,12 +422,59 @@ def _token_response_with_jti(
     )
     if commit:
         session.commit()
-    response = TokenResponse(
-        access_token=create_access_token(user),
+    csrf_token = secrets.token_urlsafe(32)
+    _set_auth_cookies(
+        response,
         refresh_token=refresh_token,
+        csrf_token=csrf_token,
+        refresh_max_age=settings.refresh_token_expire_days * 24 * 60 * 60,
+    )
+    token_response = TokenResponse(
+        access_token=create_access_token(user),
+        csrf_token=csrf_token,
         expires_in=settings.access_token_expire_minutes * 60,
     )
-    return response, refresh_jti
+    return token_response, refresh_jti
+
+
+def _set_auth_cookies(
+    response: Response,
+    *,
+    refresh_token: str,
+    csrf_token: str,
+    refresh_max_age: int,
+) -> None:
+    secure = not get_settings().local_or_test
+    response.set_cookie(
+        REFRESH_COOKIE_NAME,
+        refresh_token,
+        httponly=True,
+        max_age=refresh_max_age,
+        path="/auth",
+        samesite="lax",
+        secure=secure,
+    )
+    response.set_cookie(
+        CSRF_COOKIE_NAME,
+        csrf_token,
+        httponly=False,
+        max_age=refresh_max_age,
+        path="/",
+        samesite="lax",
+        secure=secure,
+    )
+
+
+def _clear_auth_cookies(response: Response) -> None:
+    response.delete_cookie(REFRESH_COOKIE_NAME, path="/auth", samesite="lax")
+    response.delete_cookie(CSRF_COOKIE_NAME, path="/", samesite="lax")
+
+
+def _require_csrf_token(csrf_cookie: str | None, csrf_header: str | None) -> None:
+    if csrf_cookie is None or csrf_header is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="CSRF token required.")
+    if not secrets.compare_digest(csrf_cookie, csrf_header):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="CSRF token mismatch.")
 
 
 def _refresh_token_record(
@@ -379,13 +483,17 @@ def _refresh_token_record(
     jti: str,
     tenant_id: UUID,
     user_id: UUID,
+    for_update: bool = False,
 ) -> RefreshTokenSession | None:
+    query = select(RefreshTokenSession).where(
+        RefreshTokenSession.jti_hash == _jti_hash(jti),
+        RefreshTokenSession.tenant_id == tenant_id,
+        RefreshTokenSession.user_id == user_id,
+    )
+    if for_update:
+        query = query.with_for_update()
     return session.scalar(
-        select(RefreshTokenSession).where(
-            RefreshTokenSession.jti_hash == _jti_hash(jti),
-            RefreshTokenSession.tenant_id == tenant_id,
-            RefreshTokenSession.user_id == user_id,
-        )
+        query
     )
 
 
@@ -398,6 +506,33 @@ def _revoke_active_refresh_tokens(session: Session, *, user_id: UUID) -> None:
         )
     ):
         token_record.revoked_at = now
+
+
+def _revoke_refresh_cookie_token(session: Session, refresh_token: str | None) -> None:
+    if refresh_token is None:
+        return
+    try:
+        token_payload = _decode_token_payload(refresh_token, expected_token_kind="refresh")
+        user_id = UUID(str(token_payload["sub"]))
+        jti = str(token_payload["jti"])
+    except HTTPException:
+        return
+    user = session.get(User, user_id)
+    if user is None:
+        return
+    try:
+        _require_token_tenant_matches_user(token_payload, user)
+    except HTTPException:
+        return
+    token_record = _refresh_token_record(
+        session,
+        jti=jti,
+        tenant_id=user.tenant_id,
+        user_id=user.user_id,
+    )
+    if token_record is not None and token_record.revoked_at is None:
+        token_record.revoked_at = datetime.now(UTC)
+        session.commit()
 
 
 def _jti_hash(jti: str) -> str:

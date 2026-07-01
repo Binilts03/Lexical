@@ -99,6 +99,7 @@ def test_canonical_schema_accepts_all_persisted_source_channels() -> None:
         for index, (source_channel, file_role, extension) in enumerate(
             (
                 ("TALLY_XML", "LEDGER_MASTER", "xml"),
+                ("TALLY_XML", "TRIAL_BALANCE", "xml"),
                 ("TALLY_NCE_XML", "NCE_XML", "xml"),
                 ("ZOHO_API", "ZOHO_JSON", "json"),
                 ("EXCEL", "EXCEL", "xlsx"),

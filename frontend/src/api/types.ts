@@ -44,18 +44,25 @@ export interface Blocker {
 }
 
 export interface ExportState {
+  reporting_framework_id?: "NCE_ICAI_GN" | "LLP_ICAI_GN";
+  supported_formats?: Array<"XLSX" | "PDF">;
   ready_for_draft: boolean;
   ready_for_final: boolean;
   final_blockers: Blocker[];
-  exports?: ExportResponse[];
+  exports?: GeneratedExportState[];
+  version_summary?: {
+    latest_export?: GeneratedExportState | null;
+    source_package_changed_since_latest_export?: boolean;
+    canonical_state_changed_since_latest_export?: boolean;
+  };
 }
 
 export interface ExportResponse {
   export_id: string;
   tenant_id: string;
   engagement_id: string;
-  export_format: "XLSX" | "PDF" | string;
-  mode: "DRAFT" | "FINAL" | string;
+  export_format: "XLSX" | "PDF";
+  mode: "DRAFT" | "FINAL";
   status: string;
   file_name: string;
   object_key: string;
@@ -66,8 +73,24 @@ export interface ExportResponse {
   validation_summary: string;
 }
 
+export interface GeneratedExportState {
+  export_id: string;
+  format: "XLSX" | "PDF";
+  mode: "DRAFT" | "FINAL";
+  status: string;
+  file_name: string;
+  object_key: string;
+  sha256_hex: string;
+  canonical_state_sha256: string;
+  source_package_sha256: string;
+  byte_size: number;
+  validation_summary: string;
+  generated_by: string;
+  generated_at?: string | null;
+}
+
 export interface ClassificationMapping {
-  ledger_id?: string;
+  ledger_id: string | null;
   ledger_name: string;
   icai_note: string;
   icai_subclassification?: string | null;
@@ -82,11 +105,26 @@ export interface ClassificationMapping {
   reviewed_by?: string | null;
 }
 
+export interface ClassificationOverridePayload {
+  icai_note: string;
+  icai_subclassification?: string | null;
+  reason: string;
+}
+
 export interface NoteReviewState {
   note_number: number;
   title: string;
   status: "DRAFT" | "SUBMITTED" | "APPROVED" | "CHANGES_REQUESTED";
   comment?: string | null;
+}
+
+export interface ReviewFinding {
+  code: string;
+  category: string;
+  severity: string;
+  message: string;
+  action: string;
+  source: string;
 }
 
 export interface EngagementState {
@@ -95,6 +133,7 @@ export interface EngagementState {
     entity_id: string;
     tenant_id: string;
     status: string;
+    prior_engagement_id?: string | null;
     assigned_processor_id?: string | null;
     assigned_reviewer_id?: string | null;
   };
@@ -102,8 +141,12 @@ export interface EngagementState {
     name: string;
     constitution: string;
     nature_of_business?: string;
+    nce_format_confirmed?: boolean;
     rounding_basis?: string;
+    rounding_display_label?: string;
+    special_format_required?: boolean;
     comparative_period?: { source?: string };
+    msme_determination?: Record<string, unknown>;
     preparation_profile?: {
       complete?: boolean;
       required_questions?: string[];
@@ -149,6 +192,7 @@ export interface EngagementState {
   validations: {
     hard_blockers: Blocker[];
     warnings: ImportIssue[];
+    review_findings?: ReviewFinding[];
     import_issues: ImportIssue[];
     checks: ValidationCheck[];
     override_policy: {
@@ -159,6 +203,7 @@ export interface EngagementState {
   };
   statements: Record<string, unknown>;
   export: ExportState;
+  firm_templates?: Record<string, string>;
 }
 
 export interface ZohoAuthorizeUrlResponse {
@@ -190,7 +235,7 @@ export interface TenantResponse {
 
 export interface TokenResponse {
   access_token: string;
-  refresh_token: string;
+  csrf_token: string;
   token_type: "bearer";
   expires_in: number;
 }
@@ -244,7 +289,7 @@ export interface EngagementListItemResponse extends EngagementResponse {
 export interface WorkbenchConfig {
   apiBaseUrl: string;
   accessToken: string;
-  refreshToken?: string;
+  csrfToken?: string;
   tenantId: string;
   engagementId: string;
   currentUserId: string;

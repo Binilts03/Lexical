@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.api.auth import get_current_user, require_role, require_same_tenant
 from app.api.workflow_auth import (
+    require_engagement_participant,
     require_mutable_engagement,
     require_preparer_action,
     require_reviewer_action,
@@ -108,6 +109,12 @@ def classification_review_queue(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> list[ClassificationResponse]:
     require_same_tenant(current_user, tenant_id)
+    require_engagement_participant(
+        session,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        current_user=current_user,
+    )
     return [
         _classification_response(classification)
         for classification in list_classification_review_queue(
@@ -197,8 +204,13 @@ def override_classification(
             reason=payload.reason,
         )
     except ValueError as exc:
+        status_code = (
+            status.HTTP_422_UNPROCESSABLE_ENTITY
+            if "Unsupported ICAI note code" in str(exc)
+            else status.HTTP_404_NOT_FOUND
+        )
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
+            status_code=status_code,
             detail=str(exc),
         ) from exc
     return _classification_response(classification)

@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     max_spreadsheet_rows: int = 100_000
     max_trial_balance_rows: int = 100_000
     allow_local_header_auth: bool = False
+    enable_public_signup: bool | None = None
     enable_public_import_validation: bool | None = None
     enable_openapi_docs: bool | None = None
     ingestion_job_stale_minutes: int = 30
@@ -45,6 +46,7 @@ class Settings(BaseSettings):
     zoho_client_secret: str | None = None
     zoho_redirect_uri: str | None = None
     zoho_accounts_base_url: str = "https://accounts.zoho.in"
+    allowed_hosts: list[str] = ["localhost", "127.0.0.1", "testserver"]
     cors_allowed_origins: list[str] = [
         "http://localhost:5173",
         "http://127.0.0.1:5173",
@@ -73,6 +75,10 @@ class Settings(BaseSettings):
             raise ValueError("DATABASE_URL must not use local development credentials in production.")
         if any(origin.startswith("http://localhost") or origin.startswith("http://127.0.0.1") for origin in self.cors_allowed_origins):
             raise ValueError("CORS_ALLOWED_ORIGINS must not include localhost origins in production.")
+        if "*" in self.cors_allowed_origins:
+            raise ValueError("CORS_ALLOWED_ORIGINS must not include wildcard origins in production.")
+        if "*" in self.allowed_hosts:
+            raise ValueError("ALLOWED_HOSTS must not include wildcard hosts in production.")
         if self.object_storage_backend == "s3":
             if self.s3_access_key_id in {"", "nce_minio"} or self.s3_access_key_id.startswith("replace-with-"):
                 raise ValueError("S3_ACCESS_KEY_ID must be set to a production value.")
@@ -81,8 +87,8 @@ class Settings(BaseSettings):
             if self.s3_bucket in {"", "nce-fs-engine-local"}:
                 raise ValueError("S3_BUCKET must be set to a production bucket.")
         if self.object_storage_backend == "supabase":
-            if not self.supabase_url or "localhost" in self.supabase_url:
-                raise ValueError("SUPABASE_URL must be set to a production Supabase project URL.")
+            if not self.supabase_url or "localhost" in self.supabase_url or not self.supabase_url.startswith("https://"):
+                raise ValueError("SUPABASE_URL must be set to a production HTTPS Supabase project URL.")
             if not self.supabase_service_role_key or self.supabase_service_role_key.startswith("replace-with-"):
                 raise ValueError("SUPABASE_SERVICE_ROLE_KEY must be set to a production value.")
             if not self.supabase_storage_bucket:
@@ -97,6 +103,12 @@ class Settings(BaseSettings):
     def public_import_validation_enabled(self) -> bool:
         if self.enable_public_import_validation is not None:
             return self.enable_public_import_validation
+        return self.local_or_test
+
+    @property
+    def public_signup_enabled(self) -> bool:
+        if self.enable_public_signup is not None:
+            return self.enable_public_signup
         return self.local_or_test
 
     @property
