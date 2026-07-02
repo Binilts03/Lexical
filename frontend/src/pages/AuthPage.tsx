@@ -4,6 +4,7 @@ import { Alert, Field } from "../components/Primitives";
 import { canCreateClient, constitutionOptions, defaultClientForm, defaultTeamForm, type FirmProfile } from "../workflow/model";
 
 export type AuthForm = { email: string; password: string };
+type SubmitEvent = { preventDefault: () => void };
 
 interface AuthPageProps {
   authForm: AuthForm;
@@ -40,11 +41,11 @@ export function AuthPage({
   setTeamForm,
   teamForm,
 }: AuthPageProps) {
-  const handleSignInSubmit: JSX.IntrinsicElements["form"]["onSubmit"] = (event) => {
+  const handleSignInSubmit = (event: SubmitEvent) => {
     event.preventDefault();
     if (!busy && authForm.email && authForm.password) onSignIn();
   };
-  const handleSignupSubmit: JSX.IntrinsicElements["form"]["onSubmit"] = (event) => {
+  const handleSignupSubmit = (event: SubmitEvent) => {
     event.preventDefault();
     if (!busy && canCreateClient(firm, clientForm, teamForm)) onCreateClient();
   };
