@@ -1,6 +1,6 @@
 {
   "installCommand": "npm --prefix frontend ci",
-  "buildCommand": "python -m pip install --break-system-packages -r requirements.txt && PYTHONPATH=backend alembic -c backend/alembic.ini upgrade head && npm --prefix frontend run build",
+  "buildCommand": "python -m pip install --break-system-packages -r requirements.txt && PYTHONPATH=backend python -m alembic -c backend/alembic.ini upgrade head && npm --prefix frontend run build",
   "outputDirectory": "frontend/dist",
   "functions": {
     "api/index.py": {
