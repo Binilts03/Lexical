@@ -512,6 +512,7 @@ def test_setup_api_requires_password_for_production_bootstrap(
         yield session
 
     monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("ALLOWED_HOSTS", '["fs.example.test"]')
     monkeypatch.setenv("CORS_ALLOWED_ORIGINS", '["https://fs.example.test"]')
     monkeypatch.setenv("ENABLE_PUBLIC_SIGNUP", "true")
     monkeypatch.setenv(

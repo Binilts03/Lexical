@@ -30,6 +30,7 @@ vercel link
 vercel env add APP_ENV
 vercel env add SECRET_KEY
 vercel env add DATABASE_URL
+vercel env add ALLOWED_HOSTS
 vercel env add CORS_ALLOWED_ORIGINS
 vercel env add OBJECT_STORAGE_BACKEND
 vercel env add S3_ENDPOINT_URL
@@ -45,6 +46,7 @@ Use these values:
 APP_ENV=production
 SECRET_KEY=<a long random secret>
 DATABASE_URL=<Supabase Postgres connection string>
+ALLOWED_HOSTS=["nce-fs-engine.vercel.app","nce-fs-engine-binilts03s-projects.vercel.app","nce-fs-engine-binilts03-binilts03s-projects.vercel.app"]
 CORS_ALLOWED_ORIGINS=[]
 OBJECT_STORAGE_BACKEND=s3
 S3_ENDPOINT_URL=<Supabase S3 endpoint>

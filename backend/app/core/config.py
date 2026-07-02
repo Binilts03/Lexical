@@ -77,8 +77,12 @@ class Settings(BaseSettings):
             raise ValueError("CORS_ALLOWED_ORIGINS must not include localhost origins in production.")
         if "*" in self.cors_allowed_origins:
             raise ValueError("CORS_ALLOWED_ORIGINS must not include wildcard origins in production.")
+        if not self.allowed_hosts:
+            raise ValueError("ALLOWED_HOSTS must include the production application host.")
         if "*" in self.allowed_hosts:
             raise ValueError("ALLOWED_HOSTS must not include wildcard hosts in production.")
+        if any(host in {"localhost", "127.0.0.1", "testserver"} for host in self.allowed_hosts):
+            raise ValueError("ALLOWED_HOSTS must not include local development hosts in production.")
         if self.object_storage_backend == "s3":
             if self.s3_access_key_id in {"", "nce_minio"} or self.s3_access_key_id.startswith("replace-with-"):
                 raise ValueError("S3_ACCESS_KEY_ID must be set to a production value.")
