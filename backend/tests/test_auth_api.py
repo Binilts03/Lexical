@@ -575,6 +575,21 @@ def test_bootstrap_configured_admin_creates_and_updates_firm_admin() -> None:
     assert tenants[0].firm_name == "CA Binil Thomas Scaria"
 
 
+def test_app_startup_runs_configured_admin_bootstrap(monkeypatch) -> None:
+    from app import main as main_module
+
+    calls = []
+
+    def fake_bootstrap(resolved_settings):
+        calls.append(resolved_settings)
+
+    monkeypatch.setattr(main_module, "bootstrap_configured_admin", fake_bootstrap)
+    with TestClient(app):
+        pass
+
+    assert calls == [get_settings()]
+
+
 def _session() -> Session:
     engine = create_engine(
         "sqlite+pysqlite:///:memory:",

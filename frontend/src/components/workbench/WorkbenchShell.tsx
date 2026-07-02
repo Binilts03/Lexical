@@ -171,7 +171,7 @@ export function WorkbenchShell({
             </div>
           </dl>
           <p aria-live="polite" className={showRunError ? "run-status error" : "run-status"}>
-            {backendStatus === "offline" ? "Backend is not reachable. Start the engine API on port 8000." : runStatus}
+            {backendStatus === "offline" ? "The service is temporarily unavailable. Refresh the page or try again shortly." : runStatus}
           </p>
           {showMobileNav ? (
             <nav aria-label="Mobile application sections" className="mobile-section-nav">

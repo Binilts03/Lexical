@@ -1,8 +1,6 @@
-# No-Paid Investor Demo Deployment
+# Vercel and Supabase Production Deployment
 
-This project should not use Render for the investor demo. Render requires
-payment information for this repository's backend/database path, so the
-no-paid deployment target is:
+The current production deployment target is:
 
 - Vercel: React app and FastAPI backend through Python Functions.
 - Supabase Free: Postgres database and S3-compatible Storage for generated
@@ -11,9 +9,9 @@ no-paid deployment target is:
 The GitHub repository can remain private. Deploy from the local Vercel CLI and
 do not use `--public`.
 
-## 1. Create Free Supabase Resources
+## 1. Create Supabase Resources
 
-Create one Supabase Free project. In that project:
+Create one Supabase project. In that project:
 
 1. Copy the Postgres connection string.
 2. Create a private Storage bucket, for example `nce-fs-engine`.

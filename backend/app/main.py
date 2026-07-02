@@ -1,3 +1,6 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -10,14 +13,23 @@ from app.api.engine import router as engine_router
 from app.api.exports import router as exports_router
 from app.api.ingestions import router as ingestions_router
 from app.api.setup import router as setup_router
+from app.application.bootstrap import bootstrap_configured_admin
 from app.core.config import get_settings
 from app.domain.schema_registry import canonical_schema_id
 
 settings = get_settings()
 
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    bootstrap_configured_admin(settings)
+    yield
+
+
 app = FastAPI(
     title="NCE Financial Statement Preparation Engine",
     version="0.1.0",
+    lifespan=lifespan,
     docs_url="/docs" if settings.openapi_docs_enabled else None,
     redoc_url="/redoc" if settings.openapi_docs_enabled else None,
     openapi_url="/openapi.json" if settings.openapi_docs_enabled else None,
