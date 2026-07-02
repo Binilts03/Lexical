@@ -40,6 +40,15 @@ export function AuthPage({
   setTeamForm,
   teamForm,
 }: AuthPageProps) {
+  const handleSignInSubmit: JSX.IntrinsicElements["form"]["onSubmit"] = (event) => {
+    event.preventDefault();
+    if (!busy && authForm.email && authForm.password) onSignIn();
+  };
+  const handleSignupSubmit: JSX.IntrinsicElements["form"]["onSubmit"] = (event) => {
+    event.preventDefault();
+    if (!busy && canCreateClient(firm, clientForm, teamForm)) onCreateClient();
+  };
+
   return (
     <main className="auth-page">
       <section className="auth-shell" aria-label="Account access">
@@ -52,7 +61,10 @@ export function AuthPage({
         </div>
         {mode === "login" ? (
           <div className="auth-grid single">
-            <section className="panel auth-card auth-primary-card">
+            <form
+              className="panel auth-card auth-primary-card"
+              onSubmit={handleSignInSubmit}
+            >
               <p className="eyebrow">Firm workspace</p>
               <h1>Sign in</h1>
               <p className="muted">Open your client engagements, source imports, draft reviews, and final outputs.</p>
@@ -61,10 +73,10 @@ export function AuthPage({
                 <Field label="Email" value={authForm.email} onChange={(value) => setAuthForm((current) => ({ ...current, email: value }))} />
                 <Field label="Password" type="password" value={authForm.password} onChange={(value) => setAuthForm((current) => ({ ...current, password: value }))} />
               </div>
-              <button className="primary" disabled={busy || !authForm.email || !authForm.password} onClick={onSignIn} type="button">
+              <button className="primary" disabled={busy || !authForm.email || !authForm.password} type="submit">
                 {busy ? "Signing in..." : <>Sign in <ArrowRight size={16} /></>}
               </button>
-            </section>
+            </form>
             <div className="auth-switch">
               <span>
                 <small>New firm workspace?</small>
@@ -75,7 +87,10 @@ export function AuthPage({
           </div>
         ) : (
           <div className="auth-grid setup">
-          <section className="panel auth-card auth-signup-card">
+          <form
+            className="panel auth-card auth-signup-card"
+            onSubmit={handleSignupSubmit}
+          >
             <p className="eyebrow">First engagement</p>
             <h1>Sign up</h1>
             <p className="muted">Set up the firm admin, client, FY 2025-26 engagement, and optional reviewer.</p>
@@ -108,10 +123,10 @@ export function AuthPage({
                 </>
               ) : null}
             </div>
-            <button className="primary" disabled={busy || !canCreateClient(firm, clientForm, teamForm)} onClick={onCreateClient} type="button">
+            <button className="primary" disabled={busy || !canCreateClient(firm, clientForm, teamForm)} type="submit">
               {busy ? "Creating..." : "Create engagement"}
             </button>
-          </section>
+          </form>
             <div className="auth-switch">
               <span>
                 <small>Existing firm user?</small>

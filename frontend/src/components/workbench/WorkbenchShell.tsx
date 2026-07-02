@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import { Bell, CheckSquare, ChevronDown, FileText, FolderOpen, HelpCircle, LayoutDashboard, LogOut, Menu, Settings, Users } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { CheckSquare, FileText, FolderOpen, LayoutDashboard, LogOut, Menu, Settings, Users } from "lucide-react";
 import type { ClassificationOverridePayload, GeneratedExportState } from "../../api/types";
 import { ClientRail } from "../ClientRail";
 import { SectionPage, type BackendStatus } from "../../pages/SectionPage";
@@ -72,6 +72,9 @@ export function WorkbenchShell({
   state,
   teamForm,
 }: WorkbenchShellProps) {
+  const [setupOpen, setSetupOpen] = useState(() => !(globalThis.matchMedia?.("(max-width: 780px)").matches ?? false));
+  const [navCollapsed, setNavCollapsed] = useState(false);
+  const [showMobileNav, setShowMobileNav] = useState(() => globalThis.matchMedia?.("(max-width: 780px)").matches ?? false);
   const userName = firm.adminName || firm.adminEmail || "Signed-in user";
   const userDetail = firm.adminEmail && firm.adminEmail !== userName ? firm.adminEmail : firm.firmName;
   const avatarLabel = initials(userName);
@@ -87,15 +90,27 @@ export function WorkbenchShell({
     { icon: <Settings size={17} />, label: "Settings", section: "settings" },
   ];
 
+  useEffect(() => {
+    const mediaQuery = globalThis.matchMedia?.("(max-width: 780px)");
+    if (!mediaQuery) return;
+
+    const syncMobileNav = () => setShowMobileNav(mediaQuery.matches);
+    syncMobileNav();
+    mediaQuery.addEventListener("change", syncMobileNav);
+    return () => mediaQuery.removeEventListener("change", syncMobileNav);
+  }, []);
+
   return (
-    <div className="app-shell">
+    <div className={`${setupOpen ? "app-shell" : "app-shell setup-closed"}${navCollapsed ? " nav-collapsed" : ""}`}>
       <aside className="app-nav">
         <div className="nav-brand">
           <div>
             <strong><span>NCE</span> FS Engine</strong>
             <small>Developed by CA Binil Thomas Scaria</small>
           </div>
-          <Menu aria-hidden="true" size={20} />
+          <button aria-label={navCollapsed ? "Expand navigation" : "Collapse navigation"} className="nav-menu-button" onClick={() => setNavCollapsed((current) => !current)} type="button">
+            <Menu aria-hidden="true" size={20} />
+          </button>
         </div>
         <nav className="side-menu" aria-label="Application">
           {menuItems.map((item) => (
@@ -107,19 +122,19 @@ export function WorkbenchShell({
               type="button"
             >
               {item.icon}
-              {item.label}
-              {item.badge ? <span aria-hidden="true">{item.badge}</span> : null}
+              <span className="side-link-label">{item.label}</span>
+              {item.badge ? <span aria-hidden="true" className="side-link-badge">{item.badge}</span> : null}
             </button>
           ))}
         </nav>
-        <button className="collapse-button" type="button">Collapse</button>
+        <button className="collapse-button" onClick={() => setNavCollapsed((current) => !current)} type="button">
+          {navCollapsed ? "Expand" : "Collapse"}
+        </button>
       </aside>
 
       <section className="app-main">
         <header className="context-strip">
           <div className="context-actions">
-            <HelpCircle size={19} />
-            <Bell size={19} />
             <span className="user-chip" title={userDetail || userName}>
               <span className="avatar">{avatarLabel}</span>
               <span>
@@ -128,7 +143,7 @@ export function WorkbenchShell({
               </span>
             </span>
             <button aria-label="Sign out" className="icon-button" disabled={busy} onClick={onSignOut} type="button"><LogOut size={16} /></button>
-            <button className="setup-menu" onClick={() => onNavigateSection("settings")} type="button"><Settings size={16} />Engagement Setup<ChevronDown size={16} /></button>
+            <button className="setup-menu" onClick={() => setSetupOpen(true)} type="button"><Settings size={16} />Engagement Setup</button>
           </div>
           <dl className="context-facts">
             <div>
@@ -158,6 +173,22 @@ export function WorkbenchShell({
           <p aria-live="polite" className={showRunError ? "run-status error" : "run-status"}>
             {backendStatus === "offline" ? "Backend is not reachable. Start the engine API on port 8000." : runStatus}
           </p>
+          {showMobileNav ? (
+            <nav aria-label="Mobile application sections" className="mobile-section-nav">
+              {menuItems.map((item) => (
+                <button
+                  aria-current={activeSection === item.section ? "page" : undefined}
+                  className={activeSection === item.section ? "mobile-section-link selected" : "mobile-section-link"}
+                  key={item.section}
+                  onClick={() => onNavigateSection(item.section)}
+                  type="button"
+                >
+                  {item.label}
+                  {item.badge ? <span aria-hidden="true">{item.badge}</span> : null}
+                </button>
+              ))}
+            </nav>
+          ) : null}
         </header>
 
         <div className="workbench-layout">
@@ -202,6 +233,7 @@ export function WorkbenchShell({
             clients={clients}
             error={error}
             firm={firm}
+            onClose={() => setSetupOpen(false)}
             onCreateClient={onCreateClient}
             onLoadClient={onLoadClient}
             onSelectClient={onSelectClient}

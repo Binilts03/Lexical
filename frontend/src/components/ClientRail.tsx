@@ -1,4 +1,4 @@
-import { CalendarDays, ChevronDown, UserPlus, X } from "lucide-react";
+import { CalendarDays, ChevronDown, X } from "lucide-react";
 import type { Dispatch, SetStateAction } from "react";
 import { Alert, Field } from "./Primitives";
 import type { ClientEngagement, FirmProfile } from "../workflow/model";
@@ -12,6 +12,7 @@ interface ClientRailProps {
   firm: FirmProfile;
   error: string | null;
   onCreateClient: () => void;
+  onClose: () => void;
   onLoadClient: () => void;
   onSelectClient: (engagementId: string) => void;
   setClientForm: Dispatch<SetStateAction<typeof defaultClientForm>>;
@@ -28,6 +29,7 @@ export function ClientRail({
   error,
   firm,
   onCreateClient,
+  onClose,
   onLoadClient,
   onSelectClient,
   setClientForm,
@@ -42,7 +44,7 @@ export function ClientRail({
       <section className="rail-section setup-section">
         <div className="drawer-title">
           <h2>Engagement Setup</h2>
-          <button aria-label="Close engagement setup" type="button"><X size={18} /></button>
+          <button aria-label="Close engagement setup" onClick={onClose} type="button"><X size={18} /></button>
         </div>
         {clients.length ? (
           <label className="field">
@@ -78,7 +80,6 @@ export function ClientRail({
               {constitutionOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </label>
-          <button className="add-link" type="button"><UserPlus size={14} /> Add New Client</button>
           <label className="field select-with-icon">
             <span>Financial Year / Period</span>
             <CalendarDays aria-hidden="true" size={15} />
@@ -116,7 +117,6 @@ export function ClientRail({
               <Field label="Reviewer" value={teamForm.reviewerName} onChange={(value) => setTeamForm((current) => ({ ...current, reviewerName: value }))} />
               <Field label="Reviewer email" value={teamForm.reviewerEmail} onChange={(value) => setTeamForm((current) => ({ ...current, reviewerEmail: value }))} />
               <Field label="Reviewer password" type="password" value={teamForm.reviewerPassword} onChange={(value) => setTeamForm((current) => ({ ...current, reviewerPassword: value }))} />
-              <button className="add-link" type="button"><UserPlus size={14} /> Add Reviewer</button>
             </>
           ) : null}
           <Field label="Engagement Code (Optional)" value={clientForm.engagementCode} onChange={(value) => setClientForm((current) => ({ ...current, engagementCode: value }))} />
@@ -127,9 +127,9 @@ export function ClientRail({
           </label>
         </div>
         <div className="drawer-footer">
-          <button type="button">Cancel</button>
+          <button onClick={onClose} type="button">Cancel</button>
           <button className="primary" disabled={busy || !canCreateClient(firm, clientForm, teamForm)} onClick={onCreateClient} type="button">
-            Save
+            Save engagement
           </button>
         </div>
       </section>
