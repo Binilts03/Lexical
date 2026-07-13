@@ -30,6 +30,7 @@ from app.persistence.models import (
     NormalizedLedger,
     RawIngestion,
     SourceChannel,
+    StatementBasis,
     StockSummaryRecord,
     Tenant,
     User,
@@ -338,7 +339,10 @@ def test_engagement_state_reports_framework_formats_version_and_firm_templates()
     assert payload["export"]["reporting_framework_id"] == "LLP_ICAI_GN"
     assert payload["export"]["supported_formats"] == ["XLSX", "PDF"]
     assert payload["export"]["version_summary"]["latest_export"]["file_name"] == "draft.xlsx"
-    assert payload["export"]["version_summary"]["source_package_changed_since_latest_export"] is False
+    assert (
+        payload["export"]["version_summary"]["source_package_changed_since_latest_export"]
+        is False
+    )
     assert payload["firm_templates"]["footer_signature_block"] == "For NCE Test Firm"
     validate_engagement_state(payload)
 
@@ -1693,6 +1697,7 @@ def test_roll_forward_candidates_and_preview_are_read_only() -> None:
             "engagement_id": str(prior_engagement_id),
             "period_start": "2024-04-01",
             "period_end": "2025-03-31",
+            "statement_basis": "ACTUAL",
             "status": "DRAFT",
             "is_recommended": True,
         }
@@ -1750,6 +1755,61 @@ def test_roll_forward_candidates_and_preview_are_read_only() -> None:
     ).one()
     assert current_mapping.icai_note == "UNCLASSIFIED"
     assert current_mapping.classification_source == ClassificationSource.UNCLASSIFIED
+
+
+def test_roll_forward_candidates_recommend_the_matching_statement_basis() -> None:
+    session = _session()
+    tenant_id, user, actual_prior_id, current_engagement_id = _seed_roll_forward_pair(session)
+    current = session.get(Engagement, current_engagement_id)
+    assert current is not None
+    current.statement_basis = StatementBasis.PROJECTED
+    projected_prior_id = uuid4()
+    session.add(
+        Engagement(
+            engagement_id=projected_prior_id,
+            tenant_id=tenant_id,
+            entity_id=current.entity_id,
+            period_start=date(2024, 4, 1),
+            period_end=date(2025, 3, 31),
+            statement_basis=StatementBasis.PROJECTED,
+            created_by=user.user_id,
+        )
+    )
+    session.commit()
+    access_token = create_access_token(user)
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        response = TestClient(app).get(
+            f"/engine/engagements/{current_engagement_id}/roll-forward/candidates",
+            headers={"Authorization": f"Bearer {access_token}"},
+            params={"tenant_id": str(tenant_id)},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert response.json()["candidates"] == [
+        {
+            "engagement_id": str(projected_prior_id),
+            "period_start": "2024-04-01",
+            "period_end": "2025-03-31",
+            "statement_basis": "PROJECTED",
+            "status": "DRAFT",
+            "is_recommended": True,
+        },
+        {
+            "engagement_id": str(actual_prior_id),
+            "period_start": "2024-04-01",
+            "period_end": "2025-03-31",
+            "statement_basis": "ACTUAL",
+            "status": "DRAFT",
+            "is_recommended": False,
+        },
+    ]
 
 
 def _seed_engagement(session: Session) -> tuple[UUID, User, UUID]:

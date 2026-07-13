@@ -43,14 +43,20 @@ function loadCheckout() {
     const existing = document.querySelector<HTMLScriptElement>(`script[src="${CHECKOUT_SRC}"]`);
     if (existing) {
       existing.addEventListener("load", () => resolve(), { once: true });
-      existing.addEventListener("error", () => reject(new Error("Razorpay Checkout failed to load.")), { once: true });
+      existing.addEventListener("error", () => {
+        existing.remove();
+        reject(new Error("Razorpay Checkout failed to load."));
+      }, { once: true });
       return;
     }
     const script = document.createElement("script");
     script.src = CHECKOUT_SRC;
     script.async = true;
     script.onload = () => resolve();
-    script.onerror = () => reject(new Error("Razorpay Checkout failed to load."));
+    script.onerror = () => {
+      script.remove();
+      reject(new Error("Razorpay Checkout failed to load."));
+    };
     document.head.appendChild(script);
   });
 }
