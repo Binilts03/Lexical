@@ -76,6 +76,9 @@ jobs:
         run: |
           docker compose up -d --wait postgres minio
           docker compose run --rm minio-init
+          set -a
+          source .env
+          set +a
           python -m alembic -c backend/alembic.ini upgrade head
       - name: Start application
         run: |
