@@ -576,6 +576,7 @@ def build_engagement_state(
             "entity_id": str(engagement.entity_id),
             "tenant_id": str(engagement.tenant_id),
             "status": engagement.status.value,
+            "statement_basis": engagement.statement_basis.value,
             "prior_engagement_id": (
                 str(engagement.prior_engagement_id) if engagement.prior_engagement_id else None
             ),

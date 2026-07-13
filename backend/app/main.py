@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.api.auth import router as auth_router
+from app.api.billing import router as billing_router
 from app.api.classifications import router as classifications_router
 from app.api.compliance import router as compliance_router
 from app.api.engagement_state import router as engagement_state_router
@@ -27,7 +28,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(
-    title="NCE Financial Statement Preparation Engine",
+    title="Lexical",
     version="0.1.0",
     lifespan=lifespan,
     docs_url="/docs" if settings.openapi_docs_enabled else None,
@@ -43,6 +44,7 @@ app.add_middleware(
 )
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
 app.include_router(auth_router)
+app.include_router(billing_router)
 app.include_router(engine_router)
 app.include_router(ingestions_router)
 app.include_router(setup_router)

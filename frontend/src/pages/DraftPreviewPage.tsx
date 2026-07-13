@@ -3,7 +3,7 @@ import type { EngagementState } from "../api/types";
 import { Alert, Facts, Page } from "../components/Primitives";
 import { NoteEditor } from "../components/NoteEditor";
 import { money } from "../workflow/format";
-import { isPdfSupported, ownersFundsLabel, reportingFrameworkLabel } from "../workflow/model";
+import { isPdfSupported, ownersFundsLabel, reportingFrameworkLabel, statementBasisLabel } from "../workflow/model";
 import type { VisibleNote } from "../workflow/notes";
 
 export function DraftPreviewPage({
@@ -47,6 +47,7 @@ export function DraftPreviewPage({
 }) {
   const needsNceConfirmation = Boolean(state?.entity.special_format_required && !state.entity.nce_format_confirmed);
   const pdfSupported = isPdfSupported(state);
+  const basis = statementBasisLabel(state?.meta.statement_basis);
 
   return (
     <Page title="Draft Preview">
@@ -62,9 +63,9 @@ export function DraftPreviewPage({
         </section>
       ) : null}
       <div className="statement-grid">
-        <StatementCard title="Balance Sheet" rows={statementRows(state?.statements.balance_sheet, balanceSheetLabels(ownersFundsLabel(state)))} />
-        <StatementCard title="Profit & Loss" rows={statementRows(state?.statements.profit_and_loss, profitLossLabels)} />
-        <StatementCard title="Cash Flow" rows={statementRows(state?.statements.cash_flow, cashFlowLabels)} />
+        <StatementCard title={`${basis} Balance Sheet`} rows={statementRows(state?.statements.balance_sheet, balanceSheetLabels(ownersFundsLabel(state)))} />
+        <StatementCard title={`${basis} Profit & Loss`} rows={statementRows(state?.statements.profit_and_loss, profitLossLabels)} />
+        <StatementCard title={`${basis} Cash Flow`} rows={statementRows(state?.statements.cash_flow, cashFlowLabels)} />
       </div>
       <section className="panel">
         <h3>Notes to financial statements</h3>

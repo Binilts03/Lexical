@@ -62,6 +62,30 @@ def test_setup_api_creates_tenant_user_entity_and_engagement() -> None:
                 "created_by": user_response.json()["user_id"],
             },
         )
+        provisional_response = client.post(
+            "/engine/engagements",
+            headers={"X-User-Id": user_response.json()["user_id"]},
+            json={
+                "tenant_id": tenant_response.json()["tenant_id"],
+                "entity_id": entity_response.json()["entity_id"],
+                "period_start": "2025-04-01",
+                "period_end": "2026-03-31",
+                "created_by": user_response.json()["user_id"],
+                "statement_basis": "PROVISIONAL",
+            },
+        )
+        projected_response = client.post(
+            "/engine/engagements",
+            headers={"X-User-Id": user_response.json()["user_id"]},
+            json={
+                "tenant_id": tenant_response.json()["tenant_id"],
+                "entity_id": entity_response.json()["entity_id"],
+                "period_start": "2025-04-01",
+                "period_end": "2026-03-31",
+                "created_by": user_response.json()["user_id"],
+                "statement_basis": "PROJECTED",
+            },
+        )
     finally:
         app.dependency_overrides.clear()
 
@@ -69,6 +93,8 @@ def test_setup_api_creates_tenant_user_entity_and_engagement() -> None:
     assert user_response.status_code == 201
     assert entity_response.status_code == 201
     assert engagement_response.status_code == 201
+    assert provisional_response.status_code == 201
+    assert projected_response.status_code == 201
     assert session.scalar(select(Tenant).where(Tenant.firm_name == "NCE Test Firm")) is not None
     assert session.scalar(select(User).where(User.email == "ca@example.test")) is not None
     assert (
@@ -77,6 +103,9 @@ def test_setup_api_creates_tenant_user_entity_and_engagement() -> None:
     )
     assert session.scalar(select(Engagement)) is not None
     assert engagement_response.json()["status"] == "DRAFT"
+    assert engagement_response.json()["statement_basis"] == "ACTUAL"
+    assert provisional_response.json()["statement_basis"] == "PROVISIONAL"
+    assert projected_response.json()["statement_basis"] == "PROJECTED"
 
 
 def test_firm_admin_can_be_default_processor_without_separate_processor_user() -> None:
@@ -343,9 +372,10 @@ def test_setup_list_apis_are_tenant_scoped_and_include_assignment_names() -> Non
             "engagement_id": engagement["engagement_id"],
             "tenant_id": tenant["tenant_id"],
             "entity_id": entity["entity_id"],
-            "period_start": "2025-04-01",
-            "period_end": "2026-03-31",
-            "status": "DRAFT",
+                "period_start": "2025-04-01",
+                "period_end": "2026-03-31",
+                "statement_basis": "ACTUAL",
+                "status": "DRAFT",
             "created_by": admin["user_id"],
             "assigned_processor_id": processor["user_id"],
             "assigned_reviewer_id": reviewer["user_id"],

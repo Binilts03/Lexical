@@ -9,7 +9,7 @@ DEFAULT_LOCAL_SECRET_KEY = "replace-with-a-local-development-secret"
 
 
 class Settings(BaseSettings):
-    service_name: str = "nce-fs-engine-api"
+    service_name: str = "lexical-api"
     app_env: str = "local"
     log_level: str = "info"
 
@@ -46,6 +46,12 @@ class Settings(BaseSettings):
     zoho_client_secret: str | None = None
     zoho_redirect_uri: str | None = None
     zoho_accounts_base_url: str = "https://accounts.zoho.in"
+    razorpay_key_id: str | None = None
+    razorpay_key_secret: str | None = None
+    razorpay_webhook_secret: str | None = None
+    razorpay_monthly_amount_paise: int = 0
+    razorpay_annual_amount_paise: int = 0
+    razorpay_currency: str = "INR"
     allowed_hosts: list[str] = ["localhost", "127.0.0.1", "testserver"]
     cors_allowed_origins: list[str] = [
         "http://localhost:5173",
@@ -120,6 +126,16 @@ class Settings(BaseSettings):
         if self.enable_openapi_docs is not None:
             return self.enable_openapi_docs
         return self.local_or_test
+
+    @property
+    def razorpay_enabled(self) -> bool:
+        return bool(
+            self.razorpay_key_id
+            and self.razorpay_key_secret
+            and self.razorpay_webhook_secret
+            and self.razorpay_monthly_amount_paise > 0
+            and self.razorpay_annual_amount_paise > 0
+        )
 
 
 @lru_cache

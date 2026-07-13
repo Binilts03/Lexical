@@ -277,9 +277,9 @@ describe("CA financial statement preparation workflow", () => {
     await user.click(await screen.findByRole("button", { name: "Load selected engagement" }));
     await user.click(screen.getByRole("button", { name: "Draft Preview" }));
 
-    expect(screen.getByText("Balance Sheet")).toBeInTheDocument();
-    expect(screen.getByText("Profit & Loss")).toBeInTheDocument();
-    expect(screen.getByText("Cash Flow")).toBeInTheDocument();
+    expect(screen.getByText("Actual Balance Sheet")).toBeInTheDocument();
+    expect(screen.getByText("Actual Profit & Loss")).toBeInTheDocument();
+    expect(screen.getByText("Actual Cash Flow")).toBeInTheDocument();
     expect(screen.getByText("Notes to financial statements")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save note edits" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Submit draft for approval" })).toBeInTheDocument();
@@ -429,6 +429,8 @@ describe("CA financial statement preparation workflow", () => {
     render(<App />);
 
     await user.click(await screen.findByRole("button", { name: "Settings" }));
+    expect(screen.getByRole("heading", { name: "Lexical subscription" })).toBeInTheDocument();
+    expect(screen.getByText("Razorpay billing is not configured for this deployment.")).toBeInTheDocument();
     await user.clear(screen.getByLabelText("Footer/signature block"));
     await user.type(screen.getByLabelText("Footer/signature block"), "For Updated Firm");
     await user.click(screen.getByRole("button", { name: "Save firm templates" }));
@@ -725,6 +727,14 @@ function mockStateFetch(state: EngagementState, options: { me?: Record<string, u
           ? { access_token: "access", csrf_token: "csrf", expires_in: 1800, token_type: "bearer" }
         : url.endsWith("/auth/me")
           ? currentUser
+        : url.endsWith("/billing/status")
+          ? {
+              can_purchase: currentUser.role === "firm_admin",
+              enabled: false,
+              plans: [],
+              subscription_ends_at: null,
+              subscription_status: "TRIAL",
+            }
         : url.includes("/engine/engagements?tenant_id=")
           ? [
               {
@@ -813,6 +823,7 @@ function sampleState(): EngagementState {
       assigned_reviewer_id: "reviewer-1",
       engagement_id: "engagement-1",
       entity_id: "entity-1",
+      statement_basis: "ACTUAL",
       status: "IN_REVIEW",
       tenant_id: "tenant-1",
     },

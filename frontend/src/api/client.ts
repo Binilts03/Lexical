@@ -1,5 +1,9 @@
 import type {
   EngagementState,
+  BillingOrderResponse,
+  BillingPlanCode,
+  BillingStatusResponse,
+  BillingVerificationResponse,
   EngagementListItemResponse,
   EngagementResponse,
   ClassificationMapping,
@@ -106,6 +110,30 @@ export class EngineApi {
 
   async listEntities(): Promise<EntityResponse[]> {
     return this.request<EntityResponse[]>(`/engine/entities?tenant_id=${encodeURIComponent(this.config.tenantId)}`);
+  }
+
+  async getBillingStatus(): Promise<BillingStatusResponse> {
+    return this.request<BillingStatusResponse>("/billing/status");
+  }
+
+  async createBillingOrder(plan: BillingPlanCode): Promise<BillingOrderResponse> {
+    return this.request<BillingOrderResponse>("/billing/orders", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...this.csrfHeaders() },
+      body: JSON.stringify({ plan }),
+    });
+  }
+
+  async verifyBillingPayment(payload: {
+    razorpay_order_id: string;
+    razorpay_payment_id: string;
+    razorpay_signature: string;
+  }): Promise<BillingVerificationResponse> {
+    return this.request<BillingVerificationResponse>("/billing/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...this.csrfHeaders() },
+      body: JSON.stringify(payload),
+    });
   }
 
   async createEngagement(payload: Record<string, unknown>): Promise<EngagementResponse> {

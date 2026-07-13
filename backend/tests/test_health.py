@@ -9,6 +9,6 @@ def test_health_reports_service_and_schema() -> None:
     assert response.status_code == 200
     assert response.json() == {
         "status": "ok",
-        "service": "nce-fs-engine-api",
+        "service": "lexical-api",
         "schema_id": "nce-engagement-state-v1",
     }

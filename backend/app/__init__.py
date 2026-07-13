@@ -1,1 +1,1 @@
-"""NCE Financial Statement Engine backend."""
+"""Lexical financial statement preparation backend."""

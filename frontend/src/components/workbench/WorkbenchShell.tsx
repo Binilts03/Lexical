@@ -1,10 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { CheckSquare, FileText, FolderOpen, LayoutDashboard, LogOut, Menu, Settings, Users } from "lucide-react";
-import type { ClassificationOverridePayload, GeneratedExportState } from "../../api/types";
+import type { BillingPlanCode, BillingStatusResponse, ClassificationOverridePayload, GeneratedExportState } from "../../api/types";
 import { ClientRail } from "../ClientRail";
 import { SectionPage, type BackendStatus } from "../../pages/SectionPage";
 import type { AppSection } from "../../routes";
-import { financialYearLabel, periodLabel, workflowStages, type ClientEngagement, type Stage } from "../../workflow/model";
+import { financialYearLabel, periodLabel, statementBasisLabel, workflowStages, type ClientEngagement, type Stage } from "../../workflow/model";
 import type { manualFieldIssues } from "../../workflow/notes";
 
 interface WorkbenchShellProps {
@@ -12,6 +12,7 @@ interface WorkbenchShellProps {
   activeSection: AppSection;
   activeStage: Stage;
   backendStatus: BackendStatus;
+  billing: BillingStatusResponse | null;
   busy: boolean;
   clientForm: Parameters<typeof ClientRail>[0]["clientForm"];
   clients: ClientEngagement[];
@@ -27,6 +28,7 @@ interface WorkbenchShellProps {
   onNavigateStage: (stage: Stage) => void;
   onOverrideClassification: (ledgerId: string, payload: ClassificationOverridePayload) => Promise<void>;
   onSaveFirmTemplates: (templates: Record<string, string>) => Promise<void>;
+  onStartPayment: (plan: BillingPlanCode) => Promise<void>;
   onSelectClient: (engagementId: string) => void;
   onSignOut: () => void;
   reviewPointCount: number;
@@ -45,6 +47,7 @@ export function WorkbenchShell({
   activeSection,
   activeStage,
   backendStatus,
+  billing,
   busy,
   clientForm,
   clients,
@@ -60,6 +63,7 @@ export function WorkbenchShell({
   onNavigateStage,
   onOverrideClassification,
   onSaveFirmTemplates,
+  onStartPayment,
   onSelectClient,
   onSignOut,
   reviewPointCount,
@@ -105,7 +109,7 @@ export function WorkbenchShell({
       <aside className="app-nav">
         <div className="nav-brand">
           <div>
-            <strong><span>NCE</span> FS Engine</strong>
+            <strong><span>Lex</span>ical</strong>
             <small>Developed by CA Binil Thomas Scaria</small>
           </div>
           <button aria-label={navCollapsed ? "Expand navigation" : "Collapse navigation"} className="nav-menu-button" onClick={() => setNavCollapsed((current) => !current)} type="button">
@@ -162,6 +166,10 @@ export function WorkbenchShell({
               </dd>
             </div>
             <div>
+              <dt>Basis</dt>
+              <dd>{statementBasisLabel(activeClient?.statementBasis)}</dd>
+            </div>
+            <div>
               <dt>Processor</dt>
               <dd>{activeClient?.processorName || "Unassigned"}</dd>
             </div>
@@ -211,6 +219,8 @@ export function WorkbenchShell({
                 activeClient={activeClient}
                 activeSection={activeSection}
                 backendStatus={backendStatus}
+                billing={billing}
+                busy={busy}
                 clients={clients}
                 exports={exports}
                 manualIssues={manualIssues}
@@ -219,6 +229,7 @@ export function WorkbenchShell({
                 onOpenWorkflow={onNavigateStage}
                 onOverrideClassification={onOverrideClassification}
                 onSaveFirmTemplates={onSaveFirmTemplates}
+                onStartPayment={onStartPayment}
                 onSelectClient={onSelectClient}
                 reviewPointCount={reviewPointCount}
                 state={state}

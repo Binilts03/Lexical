@@ -1,6 +1,6 @@
-# NCE Financial Statement Preparation Engine
+# Lexical
 
-Cloud SaaS foundation for preparing ICAI Guidance Note-compliant financial statements for non-corporate entities. The source handoff artifacts are copied into `docs/handoff/` and the canonical engagement JSON schema is also available to the backend at `backend/app/schemas/engagement_state.schema.json`.
+Cloud SaaS for preparing ICAI Guidance Note-compliant actual, provisional, and projected financial statements for non-corporate entities. Each engagement records its statement basis separately from draft/final workflow status, and generated Excel/PDF outputs carry the basis label and the normal validation gates. The source handoff artifacts are copied into `docs/handoff/` and the canonical engagement JSON schema is also available to the backend at `backend/app/schemas/engagement_state.schema.json`.
 
 ## Stack
 
@@ -18,7 +18,7 @@ Cloud SaaS foundation for preparing ICAI Guidance Note-compliant financial state
 - Python 3.11 or newer
 - Docker Desktop for full local infrastructure
 
-This machine currently has Python 3.12 available. Docker is not installed or not on `PATH`, so container verification requires installing Docker Desktop first.
+This machine currently has Python 3.12 and Docker Desktop available.
 
 ## Quick Start
 
@@ -62,7 +62,7 @@ docker compose -f docker-compose.prod.yml --env-file .env.production up --build 
 Production compose behavior:
 
 - Serves the React app from Nginx on `HTTP_PORT`, default `80`.
-- Proxies `/auth`, `/engine`, and `/health` from Nginx to the internal FastAPI backend.
+- Proxies `/auth`, `/engine`, `/billing`, and `/health` from Nginx to the internal FastAPI backend.
 - Runs Postgres and MinIO on the private Docker network without public host ports.
 - Runs `alembic upgrade head` before starting the backend and worker.
 - Sets `APP_ENV=production`, disables local header auth, and disables OpenAPI docs.
@@ -73,6 +73,7 @@ Required before public traffic:
 - Point DNS and TLS termination at the cloud host. If TLS is terminated by a reverse proxy,
   forward traffic to the `frontend` service.
 - Set `ZOHO_REDIRECT_URI` to the public HTTPS origin before enabling Zoho import.
+- To enable payments, set all `RAZORPAY_*` credentials and plan amounts, then configure a Razorpay webhook for `order.paid` and `payment.captured` at `https://your-domain.example/billing/webhooks/razorpay`. Use a distinct webhook secret and enter the same value as `RAZORPAY_WEBHOOK_SECRET`.
 
 ## Product Boundaries
 

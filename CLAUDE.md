@@ -1,35 +1,29 @@
-# Project Instructions
+# Lexical Operating Context
 
-## Tech Stack
+Lexical is a multi-tenant SaaS application for chartered accountants preparing ICAI Guidance Note-compliant actual, provisional, and projected financial statements for non-corporate entities.
 
-- Backend: Python 3.11+, FastAPI, SQLAlchemy, Celery, Redis, PostgreSQL, S3-compatible storage.
-- Frontend: React 18, TypeScript, Vite, Tailwind CSS.
-- File processing: lxml for Tally XML, openpyxl for Excel, WeasyPrint for PDF.
+## Stack and commands
 
-## Build And Run
+- Backend: Python 3.11+, FastAPI, SQLAlchemy, PostgreSQL, S3-compatible storage.
+- Frontend: React 18, TypeScript, Vite.
+- Outputs: openpyxl for Excel and ReportLab for PDF.
+- Local stack: `scripts/dev-local.sh up`; first run: `scripts/dev-local.sh migrate`.
+- Regression checks: `scripts/verify.sh`.
+- Browser gate, against a running stack: `python e2e/run.py`.
 
-- Backend install: `.\.venv\Scripts\python -m pip install -e ".\backend[dev]"`
-- Backend tests: `.\.venv\Scripts\python -m pytest .\backend`
-- Backend dev server: `.\.venv\Scripts\python -m uvicorn app.main:app --reload --app-dir backend`
-- Frontend install: `npm install`
-- Frontend dev server: `npm run dev --workspace frontend`
-- Frontend tests: `npm run test --workspace frontend`
-- Frontend build: `npm run build --workspace frontend`
-- Full local stack: `docker compose up --build`
+Read `AGENTS.md` first for golden rules and the repository map. Product requirements live in `docs/handoff/`; architecture lives in `docs/ARCHITECTURE.md`.
 
-## Product Rules
+## Knowledge base (full model: `ARCHITECTURE.md`)
 
-- Treat `docs/handoff/` as the source of product requirements.
-- Every persisted business row must be tenant-scoped by `tenant_id`.
-- Client entities and engagements are distinct. Roll-forward only happens within the same entity.
-- Do not create accounting entries, suggest journal entries, compute tax, maintain payroll, or access Tally directly.
-- Do not discard imported ledger balances. Unknown balances must stay unclassified for user review.
-- Tally NCE XML sign convention: positive means credit, negative means debit.
-- Preserve fixed ICAI note numbering. Hide non-applicable notes without renumbering.
+Artifacts are global, foldered by kind: `signals/` holds feedback, ideas, friction, and observations; `docs/` holds durable analyses, decisions, and learnings. A `domain:` frontmatter field links an artifact to one or more loops. Artifacts are never duplicated under a domain.
 
-## Code Style
+Domains under `domains/*/` are recurring agent loops. Each domain README owns the loop charter, current focus, inline backlog, and append-only Timeline. Each artifact folder's README is its schema.
 
-- Keep domain logic separate from API routes.
-- Prefer small modules with explicit dataclasses or Pydantic models for financial transformations.
-- Use structured parsers for XML, Excel, CSV, and JSON instead of ad hoc string parsing.
-- Add tests before production behavior changes.
+Reuse before creating:
+
+- Start with only `signal` and `doc`; add a kind only after it earns a distinct status machine, queryable fields, and body shape.
+- Add work to an existing domain unless it is a separable workstream with its own cadence.
+- Append one short entry to `LOG.md` when a major work bulk ships.
+
+Kinds now: signal and doc.
+Domains now: `lexical-product`.

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { EngineApi } from "./api/client";
-import type { ClassificationOverridePayload, EngagementState, ExportResponse, TallyPackageFiles, WorkbenchConfig } from "./api/types";
+import type { BillingPlanCode, BillingStatusResponse, ClassificationOverridePayload, EngagementState, ExportResponse, TallyPackageFiles, WorkbenchConfig } from "./api/types";
 import { WorkbenchShell } from "./components/workbench/WorkbenchShell";
 import { ApprovalFinalPage } from "./pages/ApprovalFinalPage";
 import { AuthPage, type AuthForm } from "./pages/AuthPage";
@@ -22,6 +22,7 @@ import {
 } from "./workflow/model";
 import { manualFieldIssues, manualFields, noteUpdatePayload, visibleNotes } from "./workflow/notes";
 import { loadFirm, persistFirm } from "./workflow/storage";
+import { openRazorpayCheckout } from "./workflow/razorpay";
 
 type Feedback = { message: string; scope: "client" | Stage };
 type PendingReimport = "xml" | "zoho" | null;
@@ -32,6 +33,7 @@ export function App() {
   const activeSection = route.section;
   const activeStage = route.stage;
   const [backendStatus, setBackendStatus] = useState<BackendStatus>("checking");
+  const [billing, setBilling] = useState<BillingStatusResponse | null>(null);
   const [accessToken, setAccessToken] = useState("");
   const [csrfToken, setCsrfToken] = useState(() => csrfTokenFromCookie());
   const [sessionChecked, setSessionChecked] = useState(false);
@@ -72,6 +74,7 @@ export function App() {
     setSelectedEngagementId("");
     setState(null);
     setLastExport(null);
+    setBilling(null);
     setManualInputs({});
     setReviewerComments("");
     setNoteReviewComment("");
@@ -165,7 +168,11 @@ export function App() {
     };
     persistFirm(nextFirm);
     setFirm(nextFirm);
-    await refreshEngagements(new EngineApi(clientConfig(null, nextFirm, token, csrf, onTokensRefreshed, clearSession)), user.tenant_id, user.user_id);
+    const scopedApi = new EngineApi(clientConfig(null, nextFirm, token, csrf, onTokensRefreshed, clearSession));
+    await Promise.all([
+      refreshEngagements(scopedApi, user.tenant_id, user.user_id),
+      scopedApi.getBillingStatus().then(setBilling),
+    ]);
   }
 
   async function run(scope: Feedback["scope"], label: string, action: () => Promise<void>) {
@@ -237,6 +244,7 @@ export function App() {
         entity_id: entity.entity_id,
         period_end: clientForm.periodEnd,
         period_start: clientForm.periodStart,
+        statement_basis: clientForm.statementBasis,
       });
       const engagementApi = new EngineApi({
         accessToken: nextAccessToken,
@@ -265,12 +273,14 @@ export function App() {
         processorName: currentUser.name,
         reviewerId: reviewer?.user_id,
         reviewerName: reviewer?.name ?? "",
+        statementBasis: engagement.statement_basis,
         tenantId,
         userId: adminId,
       };
       const nextClients = [nextClient, ...clients.filter((client) => client.engagementId !== nextClient.engagementId)];
       persistFirm(nextFirm);
       setFirm(nextFirm);
+      setBilling(await engagementApi.getBillingStatus());
       setClients(nextClients);
       setSelectedEngagementId(nextClient.engagementId);
       localStorage.setItem("nce.selectedEngagementId", nextClient.engagementId);
@@ -334,6 +344,7 @@ export function App() {
       processorName: engagement.assigned_processor_name ?? "",
       reviewerId: engagement.assigned_reviewer_id ?? undefined,
       reviewerName: engagement.assigned_reviewer_name ?? "",
+      statementBasis: engagement.statement_basis,
       status: engagement.status,
       tenantId,
       userId,
@@ -491,6 +502,15 @@ export function App() {
     });
   }
 
+  async function startPayment(plan: BillingPlanCode) {
+    await run("client", "Razorpay checkout", async () => {
+      const order = await api.createBillingOrder(plan);
+      const result = await openRazorpayCheckout(order);
+      await api.verifyBillingPayment(result);
+      setBilling(await api.getBillingStatus());
+    });
+  }
+
   function chooseNote(key: string) {
     setSelectedNoteKey(key);
     setManualInputs(stringMap(manualFields(state?.notes[key])));
@@ -546,6 +566,7 @@ export function App() {
         activeSection={activeSection}
         activeStage={activeStage}
         backendStatus={backendStatus}
+        billing={billing}
         busy={busy}
         clientForm={clientForm}
         clients={clients}
@@ -561,6 +582,7 @@ export function App() {
         onNavigateStage={navigateStage}
         onOverrideClassification={overrideClassification}
         onSaveFirmTemplates={saveFirmTemplates}
+        onStartPayment={startPayment}
         onSelectClient={selectClient}
         onSignOut={() => void signOut()}
         reviewPointCount={reviewPointCount}
