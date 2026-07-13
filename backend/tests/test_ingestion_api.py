@@ -62,8 +62,7 @@ def test_ingestion_api_receives_upload_and_returns_lineage_metadata() -> None:
     assert payload["file_name"] == "trial-balance.xlsx"
     assert payload["byte_size"] == 14
     assert (
-        payload["sha256_hex"]
-        == "92860184f82a31ed8824ef2f06029d344c6e806f6d8922bbbbd6feca4a01551e"
+        payload["sha256_hex"] == "92860184f82a31ed8824ef2f06029d344c6e806f6d8922bbbbd6feca4a01551e"
     )
     assert payload["object_key"] in storage.objects
 

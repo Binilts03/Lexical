@@ -88,7 +88,6 @@ def test_engagement_state_computes_note_schedules_and_blocks_missing_manual_sche
         ],
     }
 
-
     assert (
         payload["notes"]["note_11"]["title"]
         == "Property, Plant and Equipment and Intangible Assets"
@@ -112,26 +111,18 @@ def test_engagement_state_computes_note_schedules_and_blocks_missing_manual_sche
         == 1800.0
     )
     assert (
-        payload["notes"]["note_16"]["ageing"]["sections"]["over_six_months"]["doubtful"]
-        == 1500.0
+        payload["notes"]["note_16"]["ageing"]["sections"]["over_six_months"]["doubtful"] == 1500.0
     )
     assert payload["notes"]["note_16"]["source_bill_count"] == 2
     assert payload["notes"]["note_10"]["categories"]["gst_payable"] == 3000.0
     assert (
-        payload["notes"]["note_10"]["categories"][
-            "current_maturities_of_long_term_debt"
-        ]
-        == 4000.0
+        payload["notes"]["note_10"]["categories"]["current_maturities_of_long_term_debt"] == 4000.0
     )
     assert (
-        payload["notes"]["note_13"]["buckets"]["short_term_unsecured"]["advance_tax_tds"]
-        == 2500.0
+        payload["notes"]["note_13"]["buckets"]["short_term_unsecured"]["advance_tax_tds"] == 2500.0
     )
     assert (
-        payload["notes"]["note_13"]["buckets"]["short_term_unsecured"][
-            "gst_input_credit"
-        ]
-        == 1500.0
+        payload["notes"]["note_13"]["buckets"]["short_term_unsecured"]["gst_input_credit"] == 1500.0
     )
     assert payload["notes"]["note_14"]["categories"]["security_deposits"] == 2000.0
     assert payload["notes"]["note_12"]["section_totals"]["non_current"]["unquoted"] == 8000.0
@@ -139,21 +130,14 @@ def test_engagement_state_computes_note_schedules_and_blocks_missing_manual_sche
     assert payload["notes"]["note_12"]["aggregate_disclosures"]["unquoted_amount_cy"] == 8000.0
     assert payload["notes"]["note_12"]["investments"][0]["category"] == "mutual_funds"
     assert (
-        payload["notes"]["note_17"]["cash_and_cash_equivalents"]["categories"][
-            "current_accounts"
-        ]
+        payload["notes"]["note_17"]["cash_and_cash_equivalents"]["categories"]["current_accounts"]
         == 227000.0
     )
-    assert (
-        payload["notes"]["note_18"]["categories"]["interest_accrued_but_not_due"]
-        == 1000.0
-    )
+    assert payload["notes"]["note_18"]["categories"]["interest_accrued_but_not_due"] == 1000.0
     assert payload["notes"]["note_19"]["net_total_cy"] == 368900.0
     assert payload["notes"]["note_20"]["categories"]["interest_income"] == 500.0
     assert (
-        payload["notes"]["note_21"]["purchases_of_stock_in_trade"]["categories"][
-            "stock_in_trade"
-        ]
+        payload["notes"]["note_21"]["purchases_of_stock_in_trade"]["categories"]["stock_in_trade"]
         == 10000.0
     )
     assert payload["notes"]["note_22"]["change_in_inventory_cy"] == -200.0
@@ -321,8 +305,7 @@ def test_manual_note_schedules_clear_related_note_blockers() -> None:
     assert "NOTE_11_PPE_RECONCILIATION_FAILED" not in blocker_codes
     assert response.json()["notes"]["note_9"]["msmed_details"]["no_amounts_due"] is True
     assert (
-        response.json()["notes"]["note_11"]["tangible_assets"]["total"]["net_block_cy"]
-        == 100000.0
+        response.json()["notes"]["note_11"]["tangible_assets"]["total"]["net_block_cy"] == 100000.0
     )
 
 
@@ -616,9 +599,7 @@ def test_note_2_contextual_accounting_policies_are_required_when_notes_exist() -
                     "note_28": {
                         "related_party_details": {
                             "applicable": True,
-                            "parties": [
-                                {"name": "Ram Kumar", "relationship": "Proprietor"}
-                            ],
+                            "parties": [{"name": "Ram Kumar", "relationship": "Proprietor"}],
                             "transactions": [
                                 {
                                     "party_name": "Ram Kumar",
@@ -627,7 +608,7 @@ def test_note_2_contextual_accounting_policies_are_required_when_notes_exist() -
                                 }
                             ],
                         }
-                    }
+                    },
                 },
             },
         )
@@ -953,18 +934,10 @@ def test_disclosure_notes_require_structured_rows_when_marked_applicable() -> No
                 "is_msme": False,
                 "as18_as28_exempt": False,
                 "schedules": {
-                    "note_27": {
-                        "contingent_liabilities_details": {"applicable": True}
-                    },
-                    "note_28": {
-                        "related_party_details": {"applicable": True}
-                    },
-                    "note_29": {
-                        "events_after_reporting_period": {"applicable": True}
-                    },
-                    "note_30": {
-                        "segment_information": {"applicable": True}
-                    },
+                    "note_27": {"contingent_liabilities_details": {"applicable": True}},
+                    "note_28": {"related_party_details": {"applicable": True}},
+                    "note_29": {"events_after_reporting_period": {"applicable": True}},
+                    "note_30": {"segment_information": {"applicable": True}},
                 },
             },
         )
@@ -1009,9 +982,7 @@ def test_disclosure_note_rows_require_descriptive_fields() -> None:
                     "note_27": {
                         "contingent_liabilities_details": {
                             "applicable": True,
-                            "claims_not_acknowledged": [
-                                {"description": "", "amount_cy": 25000}
-                            ],
+                            "claims_not_acknowledged": [{"description": "", "amount_cy": 25000}],
                         }
                     },
                     "note_28": {
@@ -1098,9 +1069,7 @@ def test_completed_disclosure_note_payloads_clear_related_blockers() -> None:
                     "note_28": {
                         "related_party_details": {
                             "applicable": True,
-                            "parties": [
-                                {"name": "Ram Kumar", "relationship": "Proprietor"}
-                            ],
+                            "parties": [{"name": "Ram Kumar", "relationship": "Proprietor"}],
                             "transactions": [
                                 {
                                     "party_name": "Ram Kumar",
@@ -1154,16 +1123,16 @@ def test_completed_disclosure_note_payloads_clear_related_blockers() -> None:
     assert "NOTE_29_EVENTS_REQUIRED" not in blocker_codes
     assert "NOTE_30_SEGMENT_INFORMATION_REQUIRED" not in blocker_codes
     assert (
-        payload["notes"]["note_27"]["contingent_liabilities_details"][
-            "claims_not_acknowledged"
-        ][0]["amount_cy"]
+        payload["notes"]["note_27"]["contingent_liabilities_details"]["claims_not_acknowledged"][0][
+            "amount_cy"
+        ]
         == 25000.0
     )
     assert payload["notes"]["note_28"]["related_party_details"]["parties"][0]["name"] == "Ram Kumar"
     assert (
-        payload["notes"]["note_29"]["events_after_reporting_period"][
-            "non_adjusting_events"
-        ][0]["description"]
+        payload["notes"]["note_29"]["events_after_reporting_period"]["non_adjusting_events"][0][
+            "description"
+        ]
         == "New branch opened after year end"
     )
     assert payload["notes"]["note_30"]["segment_information"]["segments"][0]["name"] == "Trading"
@@ -1670,7 +1639,7 @@ def test_note_11_ppe_schedule_must_reconcile_to_classified_fixed_assets() -> Non
                             "opening_cy": 2000,
                             "additions_cy": 700,
                             "capitalized_cy": 300,
-                        }
+                        },
                     }
                 },
             },

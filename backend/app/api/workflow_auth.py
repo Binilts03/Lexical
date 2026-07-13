@@ -114,7 +114,6 @@ def require_engagement_participant(
 def engagement_participant_filter(user: User):
     if user.role == UserRole.FIRM_ADMIN:
         return True
-    return (
-        (Engagement.assigned_processor_id == user.user_id)
-        | (Engagement.assigned_reviewer_id == user.user_id)
+    return (Engagement.assigned_processor_id == user.user_id) | (
+        Engagement.assigned_reviewer_id == user.user_id
     )

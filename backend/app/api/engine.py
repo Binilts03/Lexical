@@ -246,7 +246,7 @@ def validate_trial_balance(payload: TrialBalanceValidateRequest) -> TrialBalance
     _require_public_import_validation_enabled()
     if len(payload.rows) > get_settings().max_trial_balance_rows:
         raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
             detail=(
                 "Trial balance row count exceeds the configured "
                 f"{get_settings().max_trial_balance_rows} row limit."
@@ -664,7 +664,7 @@ def _consume_zoho_oauth_state(
         or _as_utc(state_record.expires_at) < now
     ):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Invalid or expired Zoho authorization state.",
         )
     state_record.consumed_at = now

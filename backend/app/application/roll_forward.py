@@ -966,8 +966,7 @@ def _roll_forward_classifications(
         current.confirmed = False
         current.requires_review = True
         current.reason = (
-            "Rolled forward from prior-year confirmed mapping; "
-            "current-year review required."
+            "Rolled forward from prior-year confirmed mapping; current-year review required."
         )
 
 

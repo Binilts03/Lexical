@@ -107,8 +107,7 @@ def test_tally_xml_parser_infers_parent_groups_from_trial_balance_subtotals() ->
     )
 
     assert [
-        (row.ledger_name, row.source_parent_group, row.closing_balance)
-        for row in result.ledgers
+        (row.ledger_name, row.source_parent_group, row.closing_balance) for row in result.ledgers
     ] == [
         ("Computer", "Fixed Assets", -100.0),
         ("Furniture", "Fixed Assets", -200.0),

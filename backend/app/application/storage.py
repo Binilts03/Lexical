@@ -155,7 +155,9 @@ def build_object_storage(
         )
     if resolved_settings.object_storage_backend == "supabase":
         if not resolved_settings.supabase_url or not resolved_settings.supabase_service_role_key:
-            raise ValueError("Supabase storage requires SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.")
+            raise ValueError(
+                "Supabase storage requires SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY."
+            )
         return SupabaseObjectStorage(
             bucket=resolved_settings.supabase_storage_bucket,
             opener=supabase_opener,

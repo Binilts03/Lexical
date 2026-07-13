@@ -252,10 +252,7 @@ def test_operation_profile_hides_inapplicable_goods_and_inventory_rows() -> None
 
 
 def _minimal_notes() -> dict:
-    notes = {
-        f"note_{number}": {"total_cy": 0}
-        for number in range(3, 27)
-    }
+    notes = {f"note_{number}": {"total_cy": 0} for number in range(3, 27)}
     notes["note_3"] = {
         "note_3a": {"total_closing_cy": 0},
         "note_3b": {"total_closing_cy": 0},

@@ -180,12 +180,16 @@ def create_user(
             )
         if payload.role != UserRole.FIRM_ADMIN:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="The first public signup user must be a firm admin.",
             )
-        if payload.password is None and get_settings().app_env not in {"local", "development", "test"}:
+        if payload.password is None and get_settings().app_env not in {
+            "local",
+            "development",
+            "test",
+        }:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Password is required for production user bootstrap.",
             )
     user = User(
@@ -314,14 +318,14 @@ def create_engagement(
         )
     if payload.period_start < MIN_SUPPORTED_PERIOD_START:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Financial statement preparation is supported from FY 2024-25 onward.",
         )
     try:
         validate_reporting_period(payload.period_start, payload.period_end)
     except DomainValidationError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from exc
     entity = session.scalar(
@@ -332,7 +336,7 @@ def create_engagement(
     )
     if entity is None:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Entity does not belong to tenant.",
         )
     user = session.scalar(
@@ -343,7 +347,7 @@ def create_engagement(
     )
     if user is None:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="User does not belong to tenant.",
         )
     engagement = Engagement(
@@ -392,7 +396,7 @@ def assign_engagement_users(
     )
     if payload.processor_id is None and payload.reviewer_id is None:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="At least one processor or reviewer must be assigned.",
         )
     if payload.processor_id is not None:
@@ -459,7 +463,7 @@ def submit_engagement_for_review(
     ]
     if blocker_codes:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=(
                 "Draft cannot be submitted until validation blockers are resolved"
                 f": {', '.join(blocker_codes[:10])}."
@@ -645,7 +649,7 @@ def _require_user_role(
     if user is None:
         role_names = ", ".join(sorted(role.value for role in allowed_roles))
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Assigned user must have an active allowed role: {role_names}.",
         )
     return user

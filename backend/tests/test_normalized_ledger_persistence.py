@@ -117,9 +117,7 @@ def test_persist_normalized_ledgers_records_rows_for_existing_raw_ingestion() ->
         result=result,
     )
 
-    rows = session.scalars(
-        select(NormalizedLedger).order_by(NormalizedLedger.ledger_name)
-    ).all()
+    rows = session.scalars(select(NormalizedLedger).order_by(NormalizedLedger.ledger_name)).all()
     assert len(persisted) == 2
     assert [row.ledger_name for row in rows] == ["Capital Account", "Cash"]
     assert all(row.tenant_id == tenant_id for row in rows)
@@ -423,9 +421,7 @@ def test_refreshed_import_clears_stale_classifications_and_note_review() -> None
 
     session.refresh(state)
     assert session.scalar(select(LedgerClassification)) is None
-    assert [row.ledger_name for row in session.scalars(select(NormalizedLedger)).all()] == [
-        "Bank"
-    ]
+    assert [row.ledger_name for row in session.scalars(select(NormalizedLedger)).all()] == ["Bank"]
     assert state.notes_json["review"]["note_17"]["status"] == "DRAFT"
     assert state.notes_json["review"]["note_17"].get("approved_by") is None
     assert session.get(Engagement, engagement_id).status == EngagementStatus.DRAFT

@@ -531,12 +531,10 @@ def _apply_opening_balances(
         return ledgers
 
     opening_by_id = {
-        str(account.get("account_id")): _signed_opening_balance(account)
-        for account in accounts
+        str(account.get("account_id")): _signed_opening_balance(account) for account in accounts
     }
     return [
-        replace(ledger, opening_balance=opening_by_id.get(ledger.import_id))
-        for ledger in ledgers
+        replace(ledger, opening_balance=opening_by_id.get(ledger.import_id)) for ledger in ledgers
     ]
 
 

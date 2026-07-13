@@ -492,9 +492,7 @@ def _refresh_token_record(
     )
     if for_update:
         query = query.with_for_update()
-    return session.scalar(
-        query
-    )
+    return session.scalar(query)
 
 
 def _revoke_active_refresh_tokens(session: Session, *, user_id: UUID) -> None:

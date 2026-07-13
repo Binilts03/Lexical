@@ -49,8 +49,7 @@ def persist_connected_zoho_import(
         "utf-8"
     )
     object_key = (
-        f"tenants/{tenant_id}/engagements/{engagement_id}/"
-        f"ingestions/{ingestion_id}/zoho/{filename}"
+        f"tenants/{tenant_id}/engagements/{engagement_id}/ingestions/{ingestion_id}/zoho/{filename}"
     )
     storage.put_bytes(object_key, payload_bytes)
     ingestion = RawIngestion(

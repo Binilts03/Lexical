@@ -69,37 +69,70 @@ class Settings(BaseSettings):
         dotenv_settings: PydanticBaseSettingsSource,
         file_secret_settings: PydanticBaseSettingsSource,
     ) -> tuple[PydanticBaseSettingsSource, ...]:
-        return init_settings, Utf8SigEnvSettingsSource(settings_cls), dotenv_settings, file_secret_settings
+        return (
+            init_settings,
+            Utf8SigEnvSettingsSource(settings_cls),
+            dotenv_settings,
+            file_secret_settings,
+        )
 
     @model_validator(mode="after")
     def require_production_safe_settings(self) -> "Settings":
         if self.app_env in {"local", "development", "test"}:
             return self
-        if not self.secret_key or self.secret_key == DEFAULT_LOCAL_SECRET_KEY or self.secret_key.startswith("replace-with-"):
+        if (
+            not self.secret_key
+            or self.secret_key == DEFAULT_LOCAL_SECRET_KEY
+            or self.secret_key.startswith("replace-with-")
+        ):
             raise ValueError("SECRET_KEY must be set to a deployment-specific value.")
         if "nce_dev_password" in self.database_url or "@localhost:" in self.database_url:
-            raise ValueError("DATABASE_URL must not use local development credentials in production.")
-        if any(origin.startswith("http://localhost") or origin.startswith("http://127.0.0.1") for origin in self.cors_allowed_origins):
-            raise ValueError("CORS_ALLOWED_ORIGINS must not include localhost origins in production.")
+            raise ValueError(
+                "DATABASE_URL must not use local development credentials in production."
+            )
+        if any(
+            origin.startswith("http://localhost") or origin.startswith("http://127.0.0.1")
+            for origin in self.cors_allowed_origins
+        ):
+            raise ValueError(
+                "CORS_ALLOWED_ORIGINS must not include localhost origins in production."
+            )
         if "*" in self.cors_allowed_origins:
-            raise ValueError("CORS_ALLOWED_ORIGINS must not include wildcard origins in production.")
+            raise ValueError(
+                "CORS_ALLOWED_ORIGINS must not include wildcard origins in production."
+            )
         if not self.allowed_hosts:
             raise ValueError("ALLOWED_HOSTS must include the production application host.")
         if "*" in self.allowed_hosts:
             raise ValueError("ALLOWED_HOSTS must not include wildcard hosts in production.")
         if any(host in {"localhost", "127.0.0.1", "testserver"} for host in self.allowed_hosts):
-            raise ValueError("ALLOWED_HOSTS must not include local development hosts in production.")
+            raise ValueError(
+                "ALLOWED_HOSTS must not include local development hosts in production."
+            )
         if self.object_storage_backend == "s3":
-            if self.s3_access_key_id in {"", "nce_minio"} or self.s3_access_key_id.startswith("replace-with-"):
+            if self.s3_access_key_id in {"", "nce_minio"} or self.s3_access_key_id.startswith(
+                "replace-with-"
+            ):
                 raise ValueError("S3_ACCESS_KEY_ID must be set to a production value.")
-            if self.s3_secret_access_key in {"", "nce_minio_password"} or self.s3_secret_access_key.startswith("replace-with-"):
+            if self.s3_secret_access_key in {
+                "",
+                "nce_minio_password",
+            } or self.s3_secret_access_key.startswith("replace-with-"):
                 raise ValueError("S3_SECRET_ACCESS_KEY must be set to a production value.")
             if self.s3_bucket in {"", "nce-fs-engine-local"}:
                 raise ValueError("S3_BUCKET must be set to a production bucket.")
         if self.object_storage_backend == "supabase":
-            if not self.supabase_url or "localhost" in self.supabase_url or not self.supabase_url.startswith("https://"):
-                raise ValueError("SUPABASE_URL must be set to a production HTTPS Supabase project URL.")
-            if not self.supabase_service_role_key or self.supabase_service_role_key.startswith("replace-with-"):
+            if (
+                not self.supabase_url
+                or "localhost" in self.supabase_url
+                or not self.supabase_url.startswith("https://")
+            ):
+                raise ValueError(
+                    "SUPABASE_URL must be set to a production HTTPS Supabase project URL."
+                )
+            if not self.supabase_service_role_key or self.supabase_service_role_key.startswith(
+                "replace-with-"
+            ):
                 raise ValueError("SUPABASE_SERVICE_ROLE_KEY must be set to a production value.")
             if not self.supabase_storage_bucket:
                 raise ValueError("SUPABASE_STORAGE_BUCKET must be set to a production bucket.")

@@ -50,9 +50,7 @@ MANDATORY_IMPORT_NOTICE = (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-OFFICIAL_ICAI_TEMPLATE_CANDIDATES = (
-    REPO_ROOT / "docs" / "handoff" / "75640asb61187a.xlsx",
-)
+OFFICIAL_ICAI_TEMPLATE_CANDIDATES = (REPO_ROOT / "docs" / "handoff" / "75640asb61187a.xlsx",)
 
 OFFICIAL_LLP_TEMPLATE_CANDIDATES = (
     REPO_ROOT / "backend" / "app" / "templates" / "llp_icai_template.xlsx",
@@ -163,9 +161,7 @@ def generate_engagement_export(
         f"{engagement.statement_basis.value}_{mode.value}."
         f"{extension}"
     )
-    object_key = (
-        f"tenants/{tenant_id}/engagements/{engagement_id}/exports/{export_id}/{file_name}"
-    )
+    object_key = f"tenants/{tenant_id}/engagements/{engagement_id}/exports/{export_id}/{file_name}"
     storage.put_bytes(object_key, content)
     export = GeneratedExport(
         export_id=export_id,
@@ -281,8 +277,7 @@ def validate_export_readiness(
     unconfirmed = [row.ledger_name for row in classifications if not row.confirmed]
     if mode == ExportMode.FINAL and unconfirmed:
         blockers.append(
-            "Final export blocked by unconfirmed classifications: "
-            f"{', '.join(unconfirmed[:5])}."
+            f"Final export blocked by unconfirmed classifications: {', '.join(unconfirmed[:5])}."
         )
     if mode == ExportMode.FINAL:
         entity_state = (canonical_state or {}).get("entity", {})
@@ -742,8 +737,7 @@ def _write_note_1_to_3_sheet(
 
     sheet["A2"] = entity.name
     sheet["A3"] = (
-        "Notes forming part of the Financial Statements for the year ended, "
-        f"{current_date}"
+        f"Notes forming part of the Financial Statements for the year ended, {current_date}"
     )
     sheet["A5"] = "Note - 1 Brief about the entity"
     _merge_row_for_note_text(sheet, 6)
@@ -889,10 +883,7 @@ def _compact_policy_text(note_2: dict) -> str:
 
 
 def _note_2_policy_rows(note_2: dict) -> list[tuple[str, str]]:
-    return [
-        (label, str(note_2.get(field) or "").strip())
-        for field, label in NOTE_2_POLICY_LABELS
-    ]
+    return [(label, str(note_2.get(field) or "").strip()) for field, label in NOTE_2_POLICY_LABELS]
 
 
 def _apply_preparation_profile_visibility(workbook, profile: dict, notes: dict) -> None:
@@ -904,25 +895,35 @@ def _apply_preparation_profile_visibility(workbook, profile: dict, notes: dict) 
     bs_notes = workbook["Notes to BS 12 to 18"]
     balance_sheet = workbook["Balance Sheet"]
 
-    if operations.get("sells_goods") is False and _note_category_amount(
-        notes["note_19"],
-        "sale_of_products",
-    ) == 0:
+    if (
+        operations.get("sells_goods") is False
+        and _note_category_amount(
+            notes["note_19"],
+            "sale_of_products",
+        )
+        == 0
+    ):
         pl_notes.row_dimensions[6].hidden = True
-    if operations.get("provides_services") is False and _note_category_amount(
-        notes["note_19"],
-        "sale_of_services",
-    ) == 0:
+    if (
+        operations.get("provides_services") is False
+        and _note_category_amount(
+            notes["note_19"],
+            "sale_of_services",
+        )
+        == 0
+    ):
         pl_notes.row_dimensions[7].hidden = True
-    if operations.get("has_inventory") is False and _amount(
-        notes["note_15"].get("inventory_breakup", {}).get("total_cy")
-    ) == 0:
+    if (
+        operations.get("has_inventory") is False
+        and _amount(notes["note_15"].get("inventory_breakup", {}).get("total_cy")) == 0
+    ):
         for row_number in range(131, 141):
             bs_notes.row_dimensions[row_number].hidden = True
         balance_sheet.row_dimensions[40].hidden = True
-    if operations.get("has_inventory") is False and _amount(
-        notes["note_22"].get("change_in_inventory_cy")
-    ) == 0:
+    if (
+        operations.get("has_inventory") is False
+        and _amount(notes["note_22"].get("change_in_inventory_cy")) == 0
+    ):
         for row_number in range(50, 64):
             pl_notes.row_dimensions[row_number].hidden = True
         statement.row_dimensions[13].hidden = True
@@ -976,7 +977,9 @@ def _apply_period_labels(workbook, engagement: Engagement) -> None:
                 cell.value = updated
 
 
-def _apply_template_text_replacements(workbook, entity: ClientEntity, engagement: Engagement) -> None:
+def _apply_template_text_replacements(
+    workbook, entity: ClientEntity, engagement: Engagement
+) -> None:
     current_date = _display_date(engagement.period_end)
     period_start = getattr(engagement, "period_start", None)
     opening_date = _display_date(period_start) if period_start is not None else current_date
@@ -1413,17 +1416,16 @@ def _write_balance_sheet_face(
             .get("closing_cy")
         ),
         33: _amount(
-            canonical_notes["note_12"].get("section_totals", {}).get("non_current", {}).get(
-                "total_cy"
-            )
+            canonical_notes["note_12"]
+            .get("section_totals", {})
+            .get("non_current", {})
+            .get("total_cy")
         ),
         34: abs(min(_amount(canonical_notes["note_6"].get("net_deferred_tax_liability_cy")), 0)),
         35: _loan_advance_amount(canonical_notes["note_13"], "long_term"),
         36: _abs_note_total(canonical_notes["note_14"], "total_cy"),
         39: _amount(
-            canonical_notes["note_12"].get("section_totals", {}).get("current", {}).get(
-                "total_cy"
-            )
+            canonical_notes["note_12"].get("section_totals", {}).get("current", {}).get("total_cy")
         ),
         40: _amount(canonical_notes["note_15"].get("inventory_breakup", {}).get("total_cy")),
         41: _amount(canonical_notes["note_16"].get("net_total_cy")),
@@ -1436,10 +1438,7 @@ def _write_balance_sheet_face(
     values[13] = _amount(canonical_notes["note_5"].get("long_term_total_cy"))
     if "owners_funds_total_cy" in statement:
         values[10] = _amount(statement.get("owners_funds_total_cy")) - values[8] - values[9]
-    values_py = {
-        row_number: Decimal("0.00")
-        for row_number in values
-    }
+    values_py = {row_number: Decimal("0.00") for row_number in values}
     values_py.update(
         {
             8: _note_rows_total(canonical_notes["note_3"], prefix="NOTE_3A"),
@@ -1479,7 +1478,33 @@ def _write_balance_sheet_face(
         sheet.cell(row=row_number, column=6, value=formula.replace("D", "F"))
     _hide_nil_amount_rows(
         sheet,
-        (8, 9, 10, 13, 14, 15, 16, 19, 20, 21, 22, 29, 30, 31, 32, 33, 34, 35, 36, 39, 40, 41, 42, 43, 44),
+        (
+            8,
+            9,
+            10,
+            13,
+            14,
+            15,
+            16,
+            19,
+            20,
+            21,
+            22,
+            29,
+            30,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            39,
+            40,
+            41,
+            42,
+            43,
+            44,
+        ),
         always_visible=(42,),
     )
 
@@ -1959,7 +1984,7 @@ def _style_table(sheet: Worksheet, *, header_row: int, total_row: int) -> None:
             cell.border = Border(bottom=thin)
             cell.alignment = Alignment(vertical="top", wrap_text=True)
             if isinstance(cell.value, int | float):
-                cell.number_format = '#,##0.00;(#,##0.00);-'
+                cell.number_format = "#,##0.00;(#,##0.00);-"
     for cell in sheet[total_row]:
         cell.font = Font(bold=True)
 
@@ -1996,10 +2021,12 @@ def _classifications(
 ) -> list[LedgerClassification]:
     return list(
         session.scalars(
-            select(LedgerClassification).where(
+            select(LedgerClassification)
+            .where(
                 LedgerClassification.tenant_id == tenant_id,
                 LedgerClassification.engagement_id == engagement_id,
-            ).order_by(LedgerClassification.ledger_name)
+            )
+            .order_by(LedgerClassification.ledger_name)
         )
     )
 

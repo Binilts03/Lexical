@@ -39,9 +39,7 @@ def _has_additional_disclosure_notes(canonical_notes: dict) -> bool:
                 canonical_notes.get("note_27", {}).get("contingent_liabilities_details")
             ),
             _is_applicable(canonical_notes.get("note_28", {}).get("related_party_details")),
-            _is_applicable(
-                canonical_notes.get("note_29", {}).get("events_after_reporting_period")
-            ),
+            _is_applicable(canonical_notes.get("note_29", {}).get("events_after_reporting_period")),
             _is_applicable(canonical_notes.get("note_30", {}).get("segment_information")),
         )
     )
@@ -575,8 +573,7 @@ def write_official_note_9_section(sheet: Worksheet, note_9: dict) -> None:
             "B24": "Total outstanding dues of micro, small and medium enterprises",
             "A25": "(b)",
             "B25": (
-                "Total outstanding dues of creditors other than micro, small and "
-                "medium enterprises"
+                "Total outstanding dues of creditors other than micro, small and medium enterprises"
             ),
             "B26": "Total Trade payables",
             "B28": (
@@ -585,8 +582,7 @@ def write_official_note_9_section(sheet: Worksheet, note_9: dict) -> None:
             ),
             "B29": "Particulars",
             "B30": (
-                "(a) Amount remaining unpaid to any supplier at the end of each "
-                "accounting year:"
+                "(a) Amount remaining unpaid to any supplier at the end of each accounting year:"
             ),
             "B31": "Principal",
             "B32": "Interest",
@@ -1041,8 +1037,7 @@ def _write_official_note_16_section(sheet: Worksheet, note_16: dict) -> None:
             "I142": "31-March-20XX",
             "J142": "31-March-20XX",
             "B143": (
-                "Outstanding for a period less than 6 months from the date they are due "
-                "for receipt"
+                "Outstanding for a period less than 6 months from the date they are due for receipt"
             ),
             "A144": "(a)",
             "B144": "Secured Considered good",
@@ -1052,8 +1047,7 @@ def _write_official_note_16_section(sheet: Worksheet, note_16: dict) -> None:
             "B146": "Doubtful",
             "B147": "Less: Provision for doubtful receivables",
             "B149": (
-                "Outstanding for a period exceeding 6 months from the date they are due "
-                "for receipt"
+                "Outstanding for a period exceeding 6 months from the date they are due for receipt"
             ),
             "A150": "(a)",
             "B150": "Secured Considered good",
@@ -1331,9 +1325,7 @@ def _write_official_note_21_section(sheet: Worksheet, note_21: dict) -> None:
     _write_consumption_rows(sheet, material_consumed.get("raw_material", {}), 24)
     _write_consumption_rows(sheet, material_consumed.get("packing_material", {}), 30)
     _write_consumption_rows(sheet, material_consumed.get("other_materials", {}), 36)
-    purchase_categories = (
-        note_21.get("purchases_of_stock_in_trade", {}).get("categories", {})
-    )
+    purchase_categories = note_21.get("purchases_of_stock_in_trade", {}).get("categories", {})
     _write_cells(
         sheet,
         {
@@ -1692,12 +1684,8 @@ def _write_capital_work_in_progress(
     _write_cells(
         sheet,
         {
-            f"{sheet.cell(row=59, column=column_cy).coordinate}": _amount(
-                row.get("opening_cy")
-            ),
-            f"{sheet.cell(row=60, column=column_cy).coordinate}": _amount(
-                row.get("additions_cy")
-            ),
+            f"{sheet.cell(row=59, column=column_cy).coordinate}": _amount(row.get("opening_cy")),
+            f"{sheet.cell(row=60, column=column_cy).coordinate}": _amount(row.get("additions_cy")),
             f"{sheet.cell(row=61, column=column_cy).coordinate}": _amount(
                 row.get("capitalized_cy")
             ),
@@ -1739,9 +1727,7 @@ def _write_provision_bucket(
     _write_cells(
         sheet,
         {
-            f"{sheet.cell(row=14, column=column).coordinate}": _amount(
-                categories.get("gratuity")
-            ),
+            f"{sheet.cell(row=14, column=column).coordinate}": _amount(categories.get("gratuity")),
             f"{sheet.cell(row=15, column=column).coordinate}": _amount(
                 categories.get("leave_encashment")
             ),
@@ -1750,9 +1736,7 @@ def _write_provision_bucket(
                 categories.get("income_tax")
             ),
             f"{sheet.cell(row=19, column=column).coordinate}": other_provisions,
-            f"{sheet.cell(row=20, column=column).coordinate}": _amount(
-                categories.get("others")
-            ),
+            f"{sheet.cell(row=20, column=column).coordinate}": _amount(categories.get("others")),
         },
     )
 
@@ -1784,10 +1768,13 @@ def _investment_note_buckets(investments: object) -> dict[str, dict[str, Decimal
             category = "others"
         book_value = _amount(investment.get("book_value_cy"))
         provision = _amount(investment.get("provision_for_diminution_cy"))
-        buckets[bucket_name][category] = buckets[bucket_name].get(
-            category,
-            Decimal("0.00"),
-        ) + book_value
+        buckets[bucket_name][category] = (
+            buckets[bucket_name].get(
+                category,
+                Decimal("0.00"),
+            )
+            + book_value
+        )
         buckets[bucket_name]["provision"] += provision
     return buckets
 

@@ -265,9 +265,7 @@ def test_process_raw_tally_xml_ingestion_is_primary_source_path() -> None:
         ("Cash", -1000),
         ("Capital", 1000),
     ]
-    assert [issue.code for issue in issues] == [
-        "TALLY_TRIAL_BALANCE_OPENING_BALANCES_REQUIRED"
-    ]
+    assert [issue.code for issue in issues] == ["TALLY_TRIAL_BALANCE_OPENING_BALANCES_REQUIRED"]
 
 
 def test_process_raw_tally_xml_package_uses_supporting_bill_and_stock_files() -> None:
@@ -468,9 +466,7 @@ def test_clean_refresh_preserves_prior_ingestion_issues() -> None:
     )
 
     issues = session.scalars(select(ImportIssueRecord)).all()
-    ledgers = session.scalars(
-        select(NormalizedLedger).order_by(NormalizedLedger.ledger_name)
-    ).all()
+    ledgers = session.scalars(select(NormalizedLedger).order_by(NormalizedLedger.ledger_name)).all()
     assert [(issue.ingestion_id, issue.code) for issue in issues] == [
         (bad_ingestion_id, "TRIAL_BALANCE_NOT_TALLY")
     ]

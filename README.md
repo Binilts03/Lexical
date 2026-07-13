@@ -39,7 +39,7 @@ flowchart LR
 | Output | openpyxl, ReportLab, lxml |
 | Payments | Razorpay Orders API and signed webhooks |
 
-The detailed module map and invariants are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The current engineering handoff is [docs/HUMAN_DEVELOPER_HANDOFF.md](docs/HUMAN_DEVELOPER_HANDOFF.md).
+New engineers should start with [docs/ONBOARDING.md](docs/ONBOARDING.md). The detailed module map and invariants are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), and the current delivery state is in [docs/HUMAN_DEVELOPER_HANDOFF.md](docs/HUMAN_DEVELOPER_HANDOFF.md).
 
 ## Repository map
 
@@ -148,6 +148,8 @@ Equivalent focused commands:
 ```powershell
 $env:PYTHONPATH = "backend"
 .\.venv\Scripts\python -m pytest backend/tests -q -p no:cacheprovider --basetemp=.tmp/pytest-agent
+.\.venv\Scripts\python -m ruff check backend
+.\.venv\Scripts\python -m ruff format --check backend
 npm --prefix frontend test
 npm --prefix frontend run build
 docker compose -f docker-compose.prod.yml --env-file .env.production.example config
@@ -220,6 +222,9 @@ Before public traffic:
 ## Documentation
 
 - [Human developer handoff](docs/HUMAN_DEVELOPER_HANDOFF.md)
+- [Developer onboarding](docs/ONBOARDING.md)
+- [Contribution and review workflow](CONTRIBUTING.md)
+- [Security policy](SECURITY.md)
 - [Documentation index](docs/index.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Master product requirements](docs/handoff/00_MASTER_PRD.md)
@@ -239,4 +244,4 @@ Source PDFs and the ICAI workbook template are intentionally retained under `doc
 - Use a feature branch and run the verification commands above before opening a PR.
 - Preserve formula integrity and visually review generated Excel/PDF changes with the repository output-generation skills.
 
-See [AGENTS.md](AGENTS.md) for the concise repository rules and [docs/HUMAN_DEVELOPER_HANDOFF.md](docs/HUMAN_DEVELOPER_HANDOFF.md) for the current delivery state and next engineering priorities.
+See [AGENTS.md](AGENTS.md) for the concise repository rules, [CONTRIBUTING.md](CONTRIBUTING.md) for the review contract, and [docs/HUMAN_DEVELOPER_HANDOFF.md](docs/HUMAN_DEVELOPER_HANDOFF.md) for the current delivery state and next engineering priorities.

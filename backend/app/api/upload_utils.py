@@ -27,7 +27,7 @@ async def read_limited_upload(
         data.extend(chunk)
         if len(data) > limit:
             raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
                 detail=f"Upload exceeds the configured {limit} byte limit.",
             )
     return bytes(data)
@@ -38,7 +38,7 @@ def validate_upload_extension(filename: str | None, allowed_extensions: set[str]
     if suffix not in allowed_extensions:
         accepted = ", ".join(sorted(allowed_extensions))
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Unsupported upload format. Accepted extensions: {accepted}.",
         )
     return suffix

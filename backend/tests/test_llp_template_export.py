@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from datetime import date
 from collections.abc import Iterator
+from datetime import date
 from io import BytesIO
 from types import SimpleNamespace
 from uuid import uuid4
@@ -152,7 +152,9 @@ def test_export_api_generates_llp_draft_xlsx_from_llp_template() -> None:
 
     assert response.status_code == 201
     workbook = load_workbook(BytesIO(download_response.content), data_only=False)
-    assert workbook["Balance Sheet"]["A1"].value == "Name of the Limited Liability Partnership ABC LLP"
+    assert (
+        workbook["Balance Sheet"]["A1"].value == "Name of the Limited Liability Partnership ABC LLP"
+    )
     assert workbook["Balance Sheet"]["B6"].value == "Partners' Funds"
     assert "Classification Review" in workbook.sheetnames
     assert workbook["Classification Review"].sheet_state == "hidden"
@@ -209,10 +211,7 @@ def test_llp_generated_workbook_package_has_no_excel_error_tokens() -> None:
 
 
 def _minimal_notes() -> dict:
-    notes = {
-        f"note_{number}": {"total_cy": 0}
-        for number in range(3, 27)
-    }
+    notes = {f"note_{number}": {"total_cy": 0} for number in range(3, 27)}
     notes["note_3"] = {
         "note_3a": {"total_closing_cy": 0},
         "note_3b": {"total_closing_cy": 0},

@@ -92,8 +92,7 @@ def generate_classifications(
         engagement_id=engagement_id,
         unclassified_balance=_decimal_string(summary.unclassified_balance),
         classifications=[
-            _classification_response(classification)
-            for classification in summary.classifications
+            _classification_response(classification) for classification in summary.classifications
         ],
     )
 
@@ -160,7 +159,7 @@ def approve_classification(
         )
     except ValueError as exc:
         status_code = (
-            status.HTTP_422_UNPROCESSABLE_ENTITY
+            status.HTTP_422_UNPROCESSABLE_CONTENT
             if "Unclassified" in str(exc)
             else status.HTTP_404_NOT_FOUND
         )
@@ -205,7 +204,7 @@ def override_classification(
         )
     except ValueError as exc:
         status_code = (
-            status.HTTP_422_UNPROCESSABLE_ENTITY
+            status.HTTP_422_UNPROCESSABLE_CONTENT
             if "Unsupported ICAI note code" in str(exc)
             else status.HTTP_404_NOT_FOUND
         )

@@ -29,7 +29,10 @@ def _disclosure_findings(notes: dict) -> list[dict]:
                     "SECURED_LOAN_SECURITY_DISCLOSURE_MISSING",
                     "DISCLOSURE_COMPLETENESS",
                     "WARNING",
-                    f"Security disclosure is missing for secured borrowing {borrowing.get('lender_name', '')}.",
+                    (
+                        "Security disclosure is missing for secured borrowing "
+                        f"{borrowing.get('lender_name', '')}."
+                    ),
                     "Capture security terms in Note 5 before finalising.",
                     "note_5",
                 )
@@ -71,7 +74,10 @@ def _classification_pattern_findings(classifications: list[object]) -> list[dict
                     "ERROR_PATTERN",
                     "WARNING",
                     f"{name} has a credit/overdrawn bank balance.",
-                    "Review classification and disclosure; if it is an overdraft, classify through borrowings.",
+                    (
+                        "Review classification and disclosure; if it is an overdraft, "
+                        "classify through borrowings."
+                    ),
                     "classification",
                 )
             )
@@ -131,7 +137,10 @@ def _capital_findings(notes: dict, statements: dict) -> list[dict]:
                 "ANALYTICAL_REVIEW",
                 "WARNING",
                 f"Partner/proprietor drawings of {drawings:.2f} exceed profit of {profit:.2f}.",
-                "Ask the preparer to explain capital erosion or confirm the capital movement schedule.",
+                (
+                    "Ask the preparer to explain capital erosion or confirm the capital "
+                    "movement schedule."
+                ),
                 "note_3",
             )
         ]

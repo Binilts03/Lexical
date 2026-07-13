@@ -188,7 +188,10 @@ def _replace_existing_current_source_state(
             engagement_id=engagement_id,
             action="SOURCE_REFRESHED",
             actor_id=actor_id,
-            comment="Source data refreshed; source-derived classifications and note approvals were invalidated.",
+            comment=(
+                "Source data refreshed; source-derived classifications and note approvals "
+                "were invalidated."
+            ),
         )
     )
 

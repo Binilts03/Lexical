@@ -22,6 +22,10 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev]"
+      - name: Run backend lint
+        run: |
+          ruff check .
+          ruff format --check .
       - name: Run backend tests
         run: pytest tests -q -p no:cacheprovider --basetemp=../.pytest-tmp
 
@@ -70,7 +74,7 @@ jobs:
         run: |
           cp .env.example .env
           python -m pip install -e "./backend[dev]"
-          python -m playwright install --with-deps chromium
+          python -m playwright install chromium
           npm --prefix frontend ci
       - name: Start infrastructure and migrate
         run: |

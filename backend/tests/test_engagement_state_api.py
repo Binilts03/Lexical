@@ -340,8 +340,7 @@ def test_engagement_state_reports_framework_formats_version_and_firm_templates()
     assert payload["export"]["supported_formats"] == ["XLSX", "PDF"]
     assert payload["export"]["version_summary"]["latest_export"]["file_name"] == "draft.xlsx"
     assert (
-        payload["export"]["version_summary"]["source_package_changed_since_latest_export"]
-        is False
+        payload["export"]["version_summary"]["source_package_changed_since_latest_export"] is False
     )
     assert payload["firm_templates"]["footer_signature_block"] == "For NCE Test Firm"
     validate_engagement_state(payload)
@@ -450,10 +449,15 @@ def test_current_year_profit_is_included_in_owners_funds_for_balance_sheet() -> 
 def test_engagement_state_api_populates_manual_comparative_balances() -> None:
     session = _session()
     tenant_id, user, engagement_id = _seed_engagement(session)
-    capital_ledger_id = session.query(NormalizedLedger).filter_by(
-        engagement_id=engagement_id,
-        ledger_name="Capital Account",
-    ).one().ledger_id
+    capital_ledger_id = (
+        session.query(NormalizedLedger)
+        .filter_by(
+            engagement_id=engagement_id,
+            ledger_name="Capital Account",
+        )
+        .one()
+        .ledger_id
+    )
     access_token = create_access_token(user)
 
     def override_session() -> Iterator[Session]:
@@ -474,7 +478,7 @@ def test_engagement_state_api_populates_manual_comparative_balances() -> None:
                     "by_ledger_name": {
                         "Capital Account": 90000,
                         "Cash-in-Hand": -90000,
-                    }
+                    },
                 },
             },
         )
@@ -906,8 +910,7 @@ def test_reviewer_validation_override_removes_effective_hard_blocker_with_audit(
             },
         )
         override_response = TestClient(app).post(
-            f"/engine/engagements/{engagement_id}/validations/"
-            "BALANCE_SHEET_NOT_BALANCED/override",
+            f"/engine/engagements/{engagement_id}/validations/BALANCE_SHEET_NOT_BALANCED/override",
             headers={"Authorization": f"Bearer {access_token}"},
             json={
                 "tenant_id": str(tenant_id),
@@ -1336,15 +1339,11 @@ def test_note_section_review_handoff_is_persisted_under_note_review_sections() -
     assert section["comment"] == "Cash and bank section prepared."
     assert approve_response.status_code == 200
     assert (
-        approve_response.json()["note_review"]["note_17"]["sections"]["cash_and_bank"][
-            "status"
-        ]
+        approve_response.json()["note_review"]["note_17"]["sections"]["cash_and_bank"]["status"]
         == "APPROVED"
     )
     assert return_response.status_code == 200
-    returned_section = return_response.json()["note_review"]["note_17"]["sections"][
-        "cash_and_bank"
-    ]
+    returned_section = return_response.json()["note_review"]["note_17"]["sections"]["cash_and_bank"]
     assert returned_section["status"] == "CHANGES_REQUESTED"
     assert returned_section["comment"] == "Add vehicle block support."
     workflow_actions = {event["action"] for event in return_response.json()["workflow"]}
@@ -1597,17 +1596,24 @@ def test_roll_forward_copies_prior_year_state_and_marks_mappings_for_review() ->
     assert payload["notes"]["note_5"]["borrowings"][0]["repayment_terms"] == (
         "Repayable over 36 monthly instalments."
     )
-    assert payload["notes"]["note_11"]["tangible_assets"]["plant_and_equipment"][
-        "gross_block_opening_cy"
-    ] == 150000.0
-    assert payload["notes"]["note_11"]["tangible_assets"]["plant_and_equipment"][
-        "depn_opening_cy"
-    ] == 50000.0
+    assert (
+        payload["notes"]["note_11"]["tangible_assets"]["plant_and_equipment"][
+            "gross_block_opening_cy"
+        ]
+        == 150000.0
+    )
+    assert (
+        payload["notes"]["note_11"]["tangible_assets"]["plant_and_equipment"]["depn_opening_cy"]
+        == 50000.0
+    )
     assert payload["notes"]["note_12"]["investments"][0]["book_value_py"] == 75000.0
     assert payload["notes"]["note_12"]["investments"][0]["units_py"] == 750.0
-    assert payload["notes"]["note_15"]["inventory_breakup"]["categories"]["finished_goods"][
-        "previous_year"
-    ] == 42000.0
+    assert (
+        payload["notes"]["note_15"]["inventory_breakup"]["categories"]["finished_goods"][
+            "previous_year"
+        ]
+        == 42000.0
+    )
     assert payload["notes"]["note_23"]["details"][0] == {
         "source": "manual",
         "description": "Staff bonus accrual",
@@ -1616,9 +1622,9 @@ def test_roll_forward_copies_prior_year_state_and_marks_mappings_for_review() ->
         "amount_cy": 0.0,
         "amount_py": 8800.0,
     }
-    assert payload["notes"]["note_27"]["contingent_liabilities_details"][
-        "claims_not_acknowledged"
-    ][0] == {
+    assert payload["notes"]["note_27"]["contingent_liabilities_details"]["claims_not_acknowledged"][
+        0
+    ] == {
         "description": "Excise appeal",
         "amount_cy": 0.0,
         "amount_py": 125000.0,
@@ -1630,18 +1636,16 @@ def test_roll_forward_copies_prior_year_state_and_marks_mappings_for_review() ->
     assert related_party_transaction["amount_cy"] == 0.0
     assert related_party_transaction["amount_py"] == 25000.0
     assert payload["notes"]["note_29"]["events_after_reporting_period"]["applicable"] is False
-    assert (
-        payload["notes"]["note_30"]["segment_information"]["segments"][0]["revenue_cy"]
-        == 0.0
-    )
+    assert payload["notes"]["note_30"]["segment_information"]["segments"][0]["revenue_cy"] == 0.0
     rolled_state = session.get(EngagementStateRecord, current_engagement_id)
     assert rolled_state is not None
     rolled_note_29 = rolled_state.notes_json["schedules"]["note_29"][
         "events_after_reporting_period"
     ]
-    assert rolled_note_29["prior_year_events"]["non_adjusting_events"][0][
-        "description"
-    ] == "New branch opened after year end"
+    assert (
+        rolled_note_29["prior_year_events"]["non_adjusting_events"][0]["description"]
+        == "New branch opened after year end"
+    )
     rolled_segment = rolled_state.notes_json["schedules"]["note_30"]["segment_information"][
         "segments"
     ][0]
@@ -1708,12 +1712,18 @@ def test_roll_forward_candidates_and_preview_are_read_only() -> None:
     assert preview["will_set_comparative_source"] == "PRIOR_ENGAGEMENT"
     assert preview["prior_engagement_source"]["engagement_id"] == str(prior_engagement_id)
     assert preview["prior_engagement_source"]["source_packages"][0]["sha256_hex"] == "3" * 64
-    assert preview["prior_engagement_source"]["schedule_evidence"][
-        "note_16_trade_receivables"
-    ]["source_bill_count"] == 1
-    assert preview["prior_engagement_source"]["schedule_evidence"]["note_15_inventories"][
-        "closing_value_total"
-    ] == 42000.0
+    assert (
+        preview["prior_engagement_source"]["schedule_evidence"]["note_16_trade_receivables"][
+            "source_bill_count"
+        ]
+        == 1
+    )
+    assert (
+        preview["prior_engagement_source"]["schedule_evidence"]["note_15_inventories"][
+            "closing_value_total"
+        ]
+        == 42000.0
+    )
     assert preview["setup_changes"]["rounding_basis"] == {
         "from": "FULL_RUPEES",
         "to": "THOUSANDS",
@@ -1750,9 +1760,9 @@ def test_roll_forward_candidates_and_preview_are_read_only() -> None:
     assert current.prior_engagement_id is None
     state = session.get(EngagementStateRecord, current_engagement_id)
     assert state is None
-    current_mapping = session.query(LedgerClassification).filter_by(
-        engagement_id=current_engagement_id
-    ).one()
+    current_mapping = (
+        session.query(LedgerClassification).filter_by(engagement_id=current_engagement_id).one()
+    )
     assert current_mapping.icai_note == "UNCLASSIFIED"
     assert current_mapping.classification_source == ClassificationSource.UNCLASSIFIED
 
@@ -2090,9 +2100,7 @@ def _seed_roll_forward_pair(session: Session) -> tuple[UUID, User, UUID, UUID]:
                                     "security_status": "secured",
                                     "amount_cy": 300000,
                                     "security_terms": "Hypothecation of plant.",
-                                    "repayment_terms": (
-                                        "Repayable over 36 monthly instalments."
-                                    ),
+                                    "repayment_terms": ("Repayable over 36 monthly instalments."),
                                 }
                             ]
                         },
@@ -2176,9 +2184,7 @@ def _seed_roll_forward_pair(session: Session) -> tuple[UUID, User, UUID, UUID]:
                         "note_28": {
                             "related_party_details": {
                                 "applicable": True,
-                                "parties": [
-                                    {"name": "Ram Kumar", "relationship": "Proprietor"}
-                                ],
+                                "parties": [{"name": "Ram Kumar", "relationship": "Proprietor"}],
                                 "transactions": [
                                     {
                                         "party_name": "Ram Kumar",

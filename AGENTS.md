@@ -25,6 +25,8 @@ Use them when the task matches their `SKILL.md` frontmatter:
 - `xlsx`: Excel workbook inspection, generation, formulas, recalculation, and validation.
 - `pdf`: PDF inspection, rendering, form/layout validation, and generated PDF review.
 - `docx`: Word/document creation, editing, comments, and tracked-change workflows.
+- `dev-local`: start, inspect, restart, or stop the Lexical local stack.
+- `pr`: verify a completed change through the running app and regression gates before shipping.
 
 When a relevant skill is needed, read that skill's `SKILL.md` before acting. Resolve any referenced files relative to that skill directory.
 
@@ -53,6 +55,8 @@ Use the smallest checks that prove the change:
 cd frontend && npm test
 cd frontend && npm run build
 PYTHONPATH=backend pytest backend/tests -q -p no:cacheprovider --basetemp=.tmp/pytest-agent
+ruff check backend
+ruff format --check backend
 ```
 
 If Docker is available, also validate:
