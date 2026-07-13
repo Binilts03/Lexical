@@ -11,6 +11,7 @@ __pycache__/
 *.egg-info/
 *.log
 *.png
+*.db
 
 node_modules/
 dist/

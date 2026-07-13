@@ -1,113 +1,242 @@
 # Lexical
 
-Cloud SaaS for preparing ICAI Guidance Note-compliant actual, provisional, and projected financial statements for non-corporate entities. Each engagement records its statement basis separately from draft/final workflow status, and generated Excel/PDF outputs carry the basis label and the normal validation gates. The source handoff artifacts are copied into `docs/handoff/` and the canonical engagement JSON schema is also available to the backend at `backend/app/schemas/engagement_state.schema.json`.
+Lexical is a multi-tenant financial-statement preparation platform for chartered accountants managing non-corporate entity engagements. It accepts finalized accounting data, supports **actual**, **provisional**, and **projected** statement bases, and produces validation-gated Excel and PDF financial statements aligned with the ICAI Guidance Note workflow.
 
-## Stack
+The backend is authoritative for firms, users, clients, engagements, imports, classifications, note readiness, reviewer actions, approvals, billing entitlements, and exports. The frontend is a workbench over that state; tenant and engagement identifiers are never accountant-entered workflow fields.
 
-| Layer | Technology |
+## What is implemented
+
+- Firm signup, bearer-token login, refresh, logout, and tenant-scoped users.
+- Client entities and annual engagements with separate statement basis and workflow status.
+- Trial-balance ingestion from Tally XML, Tally NCE XML, Excel, CSV, and Zoho Books packages.
+- Durable raw-ingestion records, a PostgreSQL-backed processing queue, and a polling worker.
+- Ledger classification, manual overrides, compliance profiles, note schedules, validation blockers, reviewer comments, approval, return, and roll-forward flows.
+- Draft/final XLSX and PDF generation with statement-basis labels and output-readiness gates.
+- Razorpay checkout orders, signature verification, webhook verification, and tenant entitlement activation.
+- Docker Compose development and production topology, migrations, CI, and a real browser E2E gate.
+
+Lexical prepares statements from supplied accounting data. It is not an ERP: it does not create vouchers, post journals, calculate tax, run payroll, or modify the source accounting system.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  Browser["React workbench"] --> API["FastAPI API"]
+  API --> DB["PostgreSQL 16"]
+  API --> Storage["S3-compatible storage"]
+  Worker["Ingestion worker"] --> DB
+  Worker --> Storage
+  API --> Razorpay["Razorpay Orders API"]
+```
+
+| Area | Technology |
 | --- | --- |
-| Frontend | React 18, Vite, Nginx production container |
-| Backend | Python 3.11+, FastAPI |
-| Data | PostgreSQL 16, SQLAlchemy, JSONB-ready engagement state |
-| Jobs | PostgreSQL-backed ingestion job table with deployable polling worker |
-| Storage | S3-compatible storage, MinIO for local development |
-| Files | openpyxl, lxml, ReportLab |
+| Frontend | React 18, TypeScript, Vite, Nginx in production |
+| Backend | Python 3.11+, FastAPI, SQLAlchemy, Alembic |
+| Data | PostgreSQL 16 |
+| Jobs | PostgreSQL-backed ingestion queue and polling worker |
+| Files | S3-compatible storage; MinIO locally |
+| Output | openpyxl, ReportLab, lxml |
+| Payments | Razorpay Orders API and signed webhooks |
 
-## Local Prerequisites
+The detailed module map and invariants are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The current engineering handoff is [docs/HUMAN_DEVELOPER_HANDOFF.md](docs/HUMAN_DEVELOPER_HANDOFF.md).
+
+## Repository map
+
+```text
+backend/                 FastAPI application, migrations, worker, and tests
+frontend/                React workbench and frontend tests
+e2e/                     Playwright browser acceptance gate
+scripts/                 Local stack and verification entry points
+docs/                    Architecture, contracts, handoff, and source references
+docs/handoff/            Canonical PRD, schemas, ICAI references, and templates
+.agents/skills/          Repository-scoped development and output-review skills
+domains/lexical-product/ Ongoing product-stewardship loop
+```
+
+## Prerequisites
 
 - Python 3.11 or newer
-- Docker Desktop for full local infrastructure
+- Node.js 22 and npm
+- Docker Desktop with Docker Compose
+- Bash and tmux for the one-command local launcher; Windows users can use WSL or the manual commands below
 
-This machine currently has Python 3.12 and Docker Desktop available.
+## First-time setup
 
-## Quick Start
+If `.env` already exists, review and retain it; do not overwrite working credentials. Otherwise create it from the example.
+
+PowerShell:
 
 ```powershell
 Copy-Item .env.example .env
 python -m venv .venv
 .\.venv\Scripts\python -m pip install --upgrade pip
 .\.venv\Scripts\python -m pip install -e ".\backend[dev]"
+npm --prefix frontend ci
+docker compose up -d --wait postgres minio
+docker compose run --rm minio-init
+.\.venv\Scripts\python -m alembic -c backend/alembic.ini upgrade head
 ```
 
-Run checks:
+Bash/WSL/Linux/macOS:
 
-```powershell
-.\.venv\Scripts\python -m pytest .\backend
+```bash
+test -f .env || cp .env.example .env
+python -m venv .venv
+.venv/bin/python -m pip install --upgrade pip
+.venv/bin/python -m pip install -e './backend[dev]'
+npm --prefix frontend ci
+docker compose up -d --wait postgres minio
+docker compose run --rm minio-init
+.venv/bin/python -m alembic -c backend/alembic.ini upgrade head
+.venv/bin/python -m playwright install chromium
 ```
 
-Run the app without Docker:
+Review `.env` before starting. The example contains local-only credentials and disables Razorpay checkout until test credentials and amounts are supplied.
+
+For WSL, install Python, Node, and tmux inside WSL and enable Docker Desktop integration for that distribution. Create the virtual environment inside WSL; do not reuse a Windows-created `.venv`.
+
+## Run locally
+
+The harness launcher starts PostgreSQL, MinIO, the API, ingestion worker, and frontend in one tmux session:
+
+```bash
+scripts/dev-local.sh up
+scripts/dev-local.sh status
+scripts/dev-local.sh logs api
+scripts/dev-local.sh down --all
+```
+
+On PowerShell, start infrastructure once, then keep each application command running in its own terminal from the repository root.
 
 ```powershell
+# Terminal 1: infrastructure and API
+docker compose up -d --wait postgres minio
 .\.venv\Scripts\python -m uvicorn app.main:app --reload --app-dir backend
 ```
 
-Full infrastructure once Docker is available:
-
 ```powershell
-docker compose up --build
+# Terminal 2: ingestion worker
+$env:PYTHONPATH = "backend"
+.\.venv\Scripts\python -m app.workers.ingestion
 ```
 
-## Production Container Deployment
+```powershell
+# Terminal 3: frontend
+npm --prefix frontend run dev
+```
 
-The production path is container-first so the app does not depend on local PowerShell,
-Node, Python, or PATH state. Use this on a cloud VM or container host with Docker
-Compose installed.
+| Service | Local address |
+| --- | --- |
+| Web app | <http://127.0.0.1:5173> |
+| API health | <http://127.0.0.1:8000/health> |
+| PostgreSQL | `localhost:5432` |
+| MinIO API | <http://127.0.0.1:9000> |
+| MinIO console | <http://127.0.0.1:9001> |
+
+## Verification
+
+Run the complete regression sweep from the repository root:
+
+```bash
+PYTHON_BIN=.venv/bin/python scripts/verify.sh
+.venv/bin/python e2e/run.py
+```
+
+Equivalent focused commands:
+
+```powershell
+$env:PYTHONPATH = "backend"
+.\.venv\Scripts\python -m pytest backend/tests -q -p no:cacheprovider --basetemp=.tmp/pytest-agent
+npm --prefix frontend test
+npm --prefix frontend run build
+docker compose -f docker-compose.prod.yml --env-file .env.production.example config
+.\.venv\Scripts\python e2e/run.py
+```
+
+The E2E gate expects the frontend on port `5173` and API on port `8000`. It creates a real provisional engagement, verifies persisted backend state, and saves trace/video evidence under the ignored `e2e/artifacts/` directory.
+
+Provision Chromium once before the first local E2E run:
+
+```powershell
+.\.venv\Scripts\python -m playwright install chromium
+```
+
+A healthy stack returns JSON with `"status":"ok"` from `/health`, loads the web app on port `5173`, and shows all five service ports as up in `scripts/dev-local.sh status`. Use `scripts/dev-local.sh logs api|worker|web` for harness-managed processes; use `docker compose logs postgres minio` for infrastructure. Stop manual processes with `Ctrl+C`, then run `docker compose stop postgres minio` to preserve local volumes.
+
+## Statement bases and exports
+
+`ACTUAL`, `PROVISIONAL`, and `PROJECTED` are engagement-level values independent of draft/final workflow status:
+
+- **Actual** uses finalized balances for the completed reporting period.
+- **Provisional** uses balances still subject to finalization or year-end adjustment.
+- **Projected** uses forecast balances and preparer-supplied assumptions; it is not a statement of achieved results.
+
+Draft output is a reviewable work product and may still change. Final output is released only after the required validation and approval state is complete. A final provisional or projected statement remains provisional or projected; final does not convert its basis to actual.
+
+The selected basis is persisted in PostgreSQL, returned by the API, shown in the workbench, included in filenames and face-statement headings, and accompanied by the appropriate cautionary notice.
+
+Exports remain blocked until required workflow validations pass. Do not weaken these gates or generate a final output from browser-only state.
+
+## Razorpay configuration
+
+Razorpay is disabled when plan amounts are zero or credentials are absent. For development and verification, use Razorpay **test mode only**:
+
+```dotenv
+RAZORPAY_KEY_ID=rzp_test_...
+RAZORPAY_KEY_SECRET=...
+RAZORPAY_WEBHOOK_SECRET=...
+RAZORPAY_MONTHLY_AMOUNT_PAISE=...
+RAZORPAY_ANNUAL_AMOUNT_PAISE=...
+RAZORPAY_CURRENCY=INR
+```
+
+Configure the webhook endpoint as:
+
+```text
+https://your-domain.example/billing/webhooks/razorpay
+```
+
+The backend verifies checkout fields returned by the browser, accepts `order.paid` and `payment.captured`, verifies the raw-body webhook HMAC, reconciles the Razorpay order, and then activates the tenant entitlement. Never expose the key secret or webhook secret to the frontend. The current integration uses Razorpay orders plus Lexical-managed monthly/annual expiry; it does not yet use Razorpay's recurring Subscriptions API.
+
+## Production deployment
 
 ```powershell
 Copy-Item .env.production.example .env.production
-# Edit .env.production and replace every secret placeholder.
+# Replace every placeholder and review allowed hosts/CORS.
 docker compose -f docker-compose.prod.yml --env-file .env.production up --build -d
 ```
 
-Production compose behavior:
+Production Compose runs migrations before the API and worker, keeps PostgreSQL and MinIO off public host ports, serves the frontend through Nginx, and proxies `/auth`, `/engine`, `/billing`, and `/health` to FastAPI.
 
-- Serves the React app from Nginx on `HTTP_PORT`, default `80`.
-- Proxies `/auth`, `/engine`, `/billing`, and `/health` from Nginx to the internal FastAPI backend.
-- Runs Postgres and MinIO on the private Docker network without public host ports.
-- Runs `alembic upgrade head` before starting the backend and worker.
-- Sets `APP_ENV=production`, disables local header auth, and disables OpenAPI docs.
+Before public traffic:
 
-Required before public traffic:
+1. Replace every example secret and database/storage credential.
+2. Configure HTTPS, DNS, `ALLOWED_HOSTS`, and `CORS_ALLOWED_ORIGINS`.
+3. Configure object-storage durability and backups.
+4. Set the public Zoho redirect URI if Zoho import is enabled.
+5. Complete Razorpay test-mode checkout and webhook verification before switching credentials.
 
-- Replace `SECRET_KEY`, `POSTGRES_PASSWORD`, `S3_ACCESS_KEY_ID`, and `S3_SECRET_ACCESS_KEY`.
-- Point DNS and TLS termination at the cloud host. If TLS is terminated by a reverse proxy,
-  forward traffic to the `frontend` service.
-- Set `ZOHO_REDIRECT_URI` to the public HTTPS origin before enabling Zoho import.
-- To enable payments, set all `RAZORPAY_*` credentials and plan amounts, then configure a Razorpay webhook for `order.paid` and `payment.captured` at `https://your-domain.example/billing/webhooks/razorpay`. Use a distinct webhook secret and enter the same value as `RAZORPAY_WEBHOOK_SECRET`.
+## Documentation
 
-## Product Boundaries
+- [Human developer handoff](docs/HUMAN_DEVELOPER_HANDOFF.md)
+- [Documentation index](docs/index.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Master product requirements](docs/handoff/00_MASTER_PRD.md)
+- [Canonical engagement schema](docs/handoff/02_CANONICAL_JSON_SCHEMA.json)
+- [Import specification](docs/handoff/03_DATA_IMPORT_SPECIFICATION.md)
+- [Note applicability matrix](docs/handoff/04_NOTE_APPLICABILITY_MATRIX.md)
+- [Production deployment notes](docs/deployment-vercel-supabase.md)
 
-The engine prepares financial statements from already-finalized accounting data. It must not create vouchers, post journal entries, compute taxes, perform payroll, access Tally directly, or act as an ERP.
+Source PDFs and the ICAI workbook template are intentionally retained under `docs/handoff/`; generated text dumps, test traces, screenshots, caches, and local secrets are intentionally excluded.
 
-Core flows from the handoff:
+## Contribution rules
 
-1. Create a tenant-scoped CA firm account, client entity, and annual engagement.
-2. Profile the entity, period, first-year/comparative status, rounding basis, and MSME AS applicability.
-3. Import trial balance data from ordinary Tally XML first, with optional Tally NCE XML, Excel, CSV, or manual-entry validation paths.
-4. Classify every ledger to ICAI note lines, with user confirmation for ambiguous or split balances.
-5. Capture non-derivable note data, validations, signatory details, and reviewer overrides.
-6. Generate draft or final Excel/PDF outputs after validation gates pass.
+- Keep tenant-scoped backend state authoritative.
+- Never ask accountants to enter technical IDs.
+- Validate all uploads, external callbacks, and cross-tenant access at the trust boundary.
+- Add the smallest runnable check for non-trivial logic.
+- Use a feature branch and run the verification commands above before opening a PR.
+- Preserve formula integrity and visually review generated Excel/PDF changes with the repository output-generation skills.
 
-## Handoff Documents
-
-- `docs/handoff/00_MASTER_PRD.md`
-- `docs/handoff/02_CANONICAL_JSON_SCHEMA.json`
-- `docs/handoff/03_DATA_IMPORT_SPECIFICATION.md`
-- `docs/handoff/04_NOTE_APPLICABILITY_MATRIX.md`
-- `docs/handoff/75640asb61187a.xlsx`
-- `docs/handoff/75516asb61093-a.pdf`
-- `docs/handoff/86963asb-aps1419-faq-gn-of-fs-of-nces.pdf`
-
-## Frontend Status
-
-The frontend is now a backend-backed CA engagement workbench. It must remain connected
-to canonical backend state; do not reintroduce browser-only client or engagement data.
-
-## Agent Skills
-
-Repo-local agent skills live in `.agents/skills/` so Codex can discover them in local and web/cloud sessions. Downloaded skills from the Anthropic skills repository are retained there with source metadata in `.agents/skills/README.md`.
-
-- Use `frontend-design` only when rebuilding a fresh frontend against a stable backend contract.
-- Use `webapp-testing` for browser verification after the new frontend exists.
-- Use `xlsx`, `docx`, and `pdf` for generated workbook, document, and PDF workflows.
-- Use `nce-fs-output-generation` for ICAI NCE-specific Excel/PDF/document export rules, handoff-document alignment, and export validation gates.
+See [AGENTS.md](AGENTS.md) for the concise repository rules and [docs/HUMAN_DEVELOPER_HANDOFF.md](docs/HUMAN_DEVELOPER_HANDOFF.md) for the current delivery state and next engineering priorities.
