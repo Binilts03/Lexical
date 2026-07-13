@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import uuid4
 
@@ -161,7 +161,10 @@ def verify_billing_payment(
         )
     )
     if order is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Billing order not found.")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Billing order not found.",
+        )
     if not verify_checkout_signature(
         order_id=order.razorpay_order_id,
         payment_id=payload.razorpay_payment_id,
@@ -172,6 +175,15 @@ def verify_billing_payment(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Payment signature verification failed.",
         )
+    tenant = session.get(Tenant, current_user.tenant_id)
+    if tenant is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Firm not found.")
+    if order.status == BillingOrderStatus.PAID:
+        return BillingVerificationResponse(
+            status=order.status,
+            subscription_status=_effective_subscription_status(tenant),
+            subscription_ends_at=tenant.subscription_ends_at,
+        )
     order.razorpay_payment_id = payload.razorpay_payment_id
     order.status = BillingOrderStatus.VERIFIED
     try:
@@ -181,15 +193,12 @@ def verify_billing_payment(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Unable to confirm the Razorpay order.",
         ) from exc
-    tenant = session.get(Tenant, current_user.tenant_id)
-    if tenant is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Firm not found.")
     if _remote_order_is_paid(remote, order):
         activate_subscription(tenant, order)
     session.commit()
     return BillingVerificationResponse(
         status=order.status,
-        subscription_status=tenant.subscription_status,
+        subscription_status=_effective_subscription_status(tenant),
         subscription_ends_at=tenant.subscription_ends_at,
     )
 
@@ -210,14 +219,20 @@ async def razorpay_webhook(
         signature=x_razorpay_signature,
         webhook_secret=settings.razorpay_webhook_secret,
     ):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid webhook signature.")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid webhook signature.",
+        )
     event_id = (x_razorpay_event_id or hashlib.sha256(body).hexdigest())[:128]
     if session.get(RazorpayWebhookEvent, event_id) is not None:
         return
     try:
         payload = json.loads(body)
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid webhook body.") from exc
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid webhook body.",
+        ) from exc
     event_type = str(payload.get("event", ""))[:64]
     session.add(RazorpayWebhookEvent(event_id=event_id, event_type=event_type))
     if event_type in {"order.paid", "payment.captured"}:
@@ -241,7 +256,7 @@ def _billing_status_response(
     return BillingStatusResponse(
         enabled=settings.razorpay_enabled,
         can_purchase=user.role == UserRole.FIRM_ADMIN,
-        subscription_status=tenant.subscription_status,
+        subscription_status=_effective_subscription_status(tenant),
         subscription_ends_at=tenant.subscription_ends_at,
         plans=[
             BillingPlanResponse(
@@ -266,6 +281,19 @@ def _require_billing_enabled(settings: Settings) -> None:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Razorpay billing is not configured.",
         )
+
+
+def _effective_subscription_status(tenant: Tenant) -> str:
+    ends_at = tenant.subscription_ends_at
+    if ends_at is not None and ends_at.tzinfo is None:
+        ends_at = ends_at.replace(tzinfo=UTC)
+    if (
+        tenant.subscription_status == "ACTIVE"
+        and ends_at is not None
+        and ends_at <= datetime.now(UTC)
+    ):
+        return "EXPIRED"
+    return tenant.subscription_status
 
 
 def _plan_amount(plan: BillingPlan, settings: Settings) -> int:

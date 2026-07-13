@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import json
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -82,6 +83,66 @@ def test_firm_admin_can_create_and_verify_a_razorpay_order() -> None:
         assert verify_response.json()["subscription_status"] == "ACTIVE"
         assert verify_response.json()["subscription_ends_at"] is not None
         assert session.scalar(select(BillingOrder)).status == BillingOrderStatus.PAID
+    finally:
+        _reset_app()
+
+
+def test_replaying_a_paid_checkout_verification_does_not_extend_subscription() -> None:
+    session, client, _gateway, admin = _billing_client()
+    try:
+        client.post(
+            "/billing/orders",
+            headers={"X-User-Id": str(admin.user_id)},
+            json={"plan": "MONTHLY"},
+        )
+        signature = hmac.new(
+            b"key_secret_test",
+            b"order_test_123|pay_test_123",
+            hashlib.sha256,
+        ).hexdigest()
+        payload = {
+            "razorpay_order_id": "order_test_123",
+            "razorpay_payment_id": "pay_test_123",
+            "razorpay_signature": signature,
+        }
+
+        first = client.post(
+            "/billing/verify",
+            headers={"X-User-Id": str(admin.user_id)},
+            json=payload,
+        )
+        first_end = first.json()["subscription_ends_at"]
+        replay = client.post(
+            "/billing/verify",
+            headers={"X-User-Id": str(admin.user_id)},
+            json=payload,
+        )
+
+        assert first.status_code == 200
+        assert replay.status_code == 200
+        assert replay.json()["status"] == "PAID"
+        assert replay.json()["subscription_ends_at"] == first_end
+        session.expire_all()
+        assert session.scalar(select(BillingOrder)).status == BillingOrderStatus.PAID
+    finally:
+        _reset_app()
+
+
+def test_billing_status_reports_an_expired_active_subscription() -> None:
+    session, client, _gateway, admin = _billing_client()
+    tenant = session.get(Tenant, admin.tenant_id)
+    assert tenant is not None
+    tenant.subscription_status = "ACTIVE"
+    tenant.subscription_ends_at = datetime.now(UTC) - timedelta(seconds=1)
+    session.commit()
+    try:
+        response = client.get(
+            "/billing/status",
+            headers={"X-User-Id": str(admin.user_id)},
+        )
+
+        assert response.status_code == 200
+        assert response.json()["subscription_status"] == "EXPIRED"
     finally:
         _reset_app()
 
