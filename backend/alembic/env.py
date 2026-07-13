@@ -1,16 +1,18 @@
-import os
 from logging.config import fileConfig
 
 from sqlalchemy import engine_from_config, pool
 
 from alembic import context
+from app.core.config import get_settings
 from app.persistence.models import Base
 from app.persistence.session import _sqlalchemy_database_url
 
 config = context.config
-database_url = os.getenv("DATABASE_URL")
-if database_url:
-    config.set_main_option("sqlalchemy.url", _sqlalchemy_database_url(database_url))
+if not config.get_main_option("sqlalchemy.url"):
+    config.set_main_option(
+        "sqlalchemy.url",
+        _sqlalchemy_database_url(get_settings().database_url),
+    )
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)

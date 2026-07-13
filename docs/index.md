@@ -2,6 +2,7 @@
 
 | Topic | Start here |
 | --- | --- |
+| Current engineering delivery state | [HUMAN_DEVELOPER_HANDOFF.md](HUMAN_DEVELOPER_HANDOFF.md) |
 | System architecture and module boundaries | [ARCHITECTURE.md](ARCHITECTURE.md) |
 | Product requirements and output rules | [handoff/00_MASTER_PRD.md](handoff/00_MASTER_PRD.md) |
 | Data import contract | [handoff/03_DATA_IMPORT_SPECIFICATION.md](handoff/03_DATA_IMPORT_SPECIFICATION.md) |
