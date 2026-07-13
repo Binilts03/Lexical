@@ -2,7 +2,7 @@ import { CalendarDays, ChevronDown, X } from "lucide-react";
 import type { Dispatch, SetStateAction } from "react";
 import { Alert, Field } from "./Primitives";
 import type { ClientEngagement, FirmProfile } from "../workflow/model";
-import { canCreateClient, constitutionOptions, defaultClientForm, defaultTeamForm, financialYearLabel, periodLabel } from "../workflow/model";
+import { canCreateClient, constitutionOptions, defaultClientForm, defaultTeamForm, financialYearLabel, periodLabel, statementBasisLabel, statementBasisOptions } from "../workflow/model";
 
 interface ClientRailProps {
   activeClient: ClientEngagement | null;
@@ -52,7 +52,7 @@ export function ClientRail({
             <select value={activeClient?.engagementId ?? ""} onChange={(event: { target: { value: string } }) => onSelectClient(event.target.value)}>
               {clients.map((client) => (
                 <option key={client.engagementId} value={client.engagementId}>
-                  {client.clientName} ({financialYearLabel(client.periodStart, client.periodEnd)})
+                  {client.clientName} ({financialYearLabel(client.periodStart, client.periodEnd)} · {statementBasisLabel(client.statementBasis)})
                 </option>
               ))}
             </select>
@@ -80,6 +80,13 @@ export function ClientRail({
               {constitutionOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </label>
+          <label className="field">
+            <span>Statement basis</span>
+            <select value={clientForm.statementBasis} onChange={(event: { target: { value: typeof clientForm.statementBasis } }) => setClientForm((current) => ({ ...current, statementBasis: event.target.value }))}>
+              {statementBasisOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+            <small>{clientForm.statementBasis === "PROJECTED" ? "Uses user-supplied projected balances and assumptions." : clientForm.statementBasis === "PROVISIONAL" ? "Subject to finalisation and year-end adjustments." : "Prepared from actual reporting-period balances."}</small>
+          </label>
           <label className="field select-with-icon">
             <span>Financial Year / Period</span>
             <CalendarDays aria-hidden="true" size={15} />
@@ -96,6 +103,7 @@ export function ClientRail({
                 }));
               }}
             >
+              <option value="2026-04-01|2027-03-31">01 Apr 2026 - 31 Mar 2027 (FY 2026-27)</option>
               <option value="2025-04-01|2026-03-31">01 Apr 2025 - 31 Mar 2026 (FY 2025-26)</option>
               <option value="2024-04-01|2025-03-31">01 Apr 2024 - 31 Mar 2025 (FY 2024-25)</option>
             </select>

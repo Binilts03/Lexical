@@ -1,4 +1,4 @@
-import type { EngagementState, WorkbenchConfig } from "../api/types";
+import type { EngagementState, StatementBasis, WorkbenchConfig } from "../api/types";
 import type { TokenResponse } from "../api/types";
 
 export type Stage = "Data Ingestion" | "User Data" | "Draft Preview" | "Approval & Final";
@@ -14,6 +14,7 @@ export interface ClientEngagement {
   processorName: string;
   reviewerId?: string;
   reviewerName: string;
+  statementBasis: StatementBasis;
   status?: string;
   tenantId: string;
   userId: string;
@@ -70,8 +71,25 @@ export const defaultClientForm = {
   periodEnd: "2026-03-31",
   periodLabel: "FY 2025-26",
   periodStart: "2025-04-01",
+  statementBasis: "ACTUAL" as StatementBasis,
   workingDirectory: "",
 };
+
+export const statementBasisOptions: Array<[StatementBasis, string]> = [
+  ["ACTUAL", "Actual"],
+  ["PROVISIONAL", "Provisional"],
+  ["PROJECTED", "Projected"],
+];
+
+export function statementBasisLabel(basis?: StatementBasis) {
+  return statementBasisOptions.find(([value]) => value === basis)?.[1] ?? "Actual";
+}
+
+export function statementBasisImportNotice(basis?: StatementBasis) {
+  if (basis === "PROJECTED") return "Import verified projected balances and document the assumptions used. Actual results may differ materially.";
+  if (basis === "PROVISIONAL") return "Import reconciled provisional balances. The output remains subject to finalisation and year-end adjustments.";
+  return "Import only finalised, verified, and reconciled balances with all year-end adjustments posted.";
+}
 
 export const constitutionOptions = [
   ["PROPRIETORSHIP", "Proprietorship"],

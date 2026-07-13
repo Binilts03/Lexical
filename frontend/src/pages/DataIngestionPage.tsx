@@ -2,7 +2,7 @@ import { AlertCircle, CheckCircle2, Link2, TriangleAlert, UploadCloud } from "lu
 import type { EngagementState, TallyPackageFiles } from "../api/types";
 import { Alert, Field, FileField, IssueList, Page } from "../components/Primitives";
 import { money } from "../workflow/format";
-import { sourceProcessed } from "../workflow/model";
+import { sourceProcessed, statementBasisImportNotice } from "../workflow/model";
 
 export function DataIngestionPage({
   busy,
@@ -37,6 +37,7 @@ export function DataIngestionPage({
   return (
     <Page title="Data Ingestion">
       {error ? <Alert tone="error">{error}</Alert> : null}
+      <Alert tone="warning"><strong>Important notice to preparers:</strong> {statementBasisImportNotice(state?.meta.statement_basis)}</Alert>
       <div className="ingestion-grid">
         <section className="panel source-card">
           <UploadCloud aria-hidden="true" className="source-icon" size={34} />

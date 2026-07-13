@@ -1457,7 +1457,7 @@ textarea:focus {
 }
 
 .context-facts {
-  grid-template-columns: 0.75fr 1.35fr 1.85fr 0.9fr 0.9fr;
+  grid-template-columns: 0.7fr 1.2fr 1.7fr 0.75fr 0.85fr 0.85fr;
   min-height: 68px;
 }
 

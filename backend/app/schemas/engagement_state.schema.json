@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "nce-engagement-state-v1",
-  "title": "NCE Financial Statement Engagement State",
+  "title": "Lexical Financial Statement Engagement State",
   "description": "Canonical internal state for one engagement (one entity, one financial year)",
   "type": "object",
   "required": ["meta", "workflow", "note_review", "entity", "period", "source_data", "classification", "applicability", "notes", "validations", "statements", "export", "firm_templates"],
@@ -11,7 +11,7 @@
     "meta": {
       "type": "object",
       "description": "Engagement metadata and status",
-      "required": ["engagement_id", "entity_id", "tenant_id", "status", "created_at", "updated_at"],
+      "required": ["engagement_id", "entity_id", "tenant_id", "status", "statement_basis", "created_at", "updated_at"],
       "properties": {
         "engagement_id": { "type": "string", "description": "UUID of this engagement" },
         "entity_id": { "type": "string", "description": "UUID of the client entity" },
@@ -20,6 +20,11 @@
           "type": "string",
           "enum": ["DRAFT", "IN_REVIEW", "APPROVED", "EXPORTED"],
           "description": "Current workflow status"
+        },
+        "statement_basis": {
+          "type": "string",
+          "enum": ["ACTUAL", "PROVISIONAL", "PROJECTED"],
+          "description": "Financial statement basis, independent of draft/final workflow status"
         },
         "prior_engagement_id": { "type": ["string", "null"], "description": "UUID of prior year engagement for roll-forward" },
         "created_at": { "type": "string", "format": "date-time" },

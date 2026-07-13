@@ -33,6 +33,7 @@ from app.persistence.models import (
     NormalizedLedger,
     RawIngestion,
     SourceChannel,
+    StatementBasis,
     Tenant,
     User,
 )
@@ -58,6 +59,10 @@ def _stub_pdf_converter(monkeypatch) -> list[bytes]:
 def test_export_api_generates_downloadable_draft_xlsx_with_validation_sheets() -> None:
     session = _session()
     tenant_id, user, engagement_id = _seed_exportable_engagement(session)
+    engagement = session.get(Engagement, engagement_id)
+    assert engagement is not None
+    engagement.statement_basis = StatementBasis.PROJECTED
+    session.commit()
     access_token = create_access_token(user)
     storage = InMemoryObjectStorage()
 
@@ -93,6 +98,7 @@ def test_export_api_generates_downloadable_draft_xlsx_with_validation_sheets() -
     assert response.status_code == 201
     assert payload["status"] == "GENERATED"
     assert payload["export_format"] == "XLSX"
+    assert "_PROJECTED_DRAFT.xlsx" in payload["file_name"]
     assert payload["object_key"] in storage.objects
     assert len(payload["sha256_hex"]) == 64
     assert len(payload["canonical_state_sha256"]) == 64
@@ -136,9 +142,14 @@ def test_export_api_generates_downloadable_draft_xlsx_with_validation_sheets() -
     assert workbook["Validation Gates"].sheet_state == "hidden"
     assert (
         workbook["Note"]["A1"].value
-        == "Illustrative Financial Statements for Non-Corporate Entity"
+        == "Projected Financial Statements for Non-Corporate Entity"
     )
     assert "Important Notice to Preparers" in str(workbook["Note"]["B11"].value)
+    assert "actual results may differ materially" in str(workbook["Note"]["B12"].value)
+    assert workbook["Balance Sheet"]["A2"].value.startswith("Projected Balance Sheet")
+    assert workbook["Statement of P&L"]["A2"].value.startswith(
+        "Projected Statement of Profit and Loss"
+    )
     assert workbook["Note 1 to 3"]["A5"].value == "Note - 1 Brief about the entity"
     assert workbook["Note 1 to 3"]["A7"].value == "Note - 2 Significant Accounting Policies"
     note_1_to_3_values = [

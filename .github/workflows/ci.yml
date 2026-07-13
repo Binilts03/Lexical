@@ -52,3 +52,50 @@ jobs:
         run: |
           cp .env.production.example .env.production
           docker compose -f docker-compose.prod.yml --env-file .env.production.example config
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install application and browser
+        run: |
+          cp .env.example .env
+          python -m pip install -e "./backend[dev]"
+          python -m playwright install --with-deps chromium
+          npm --prefix frontend ci
+      - name: Start infrastructure and migrate
+        run: |
+          docker compose up -d --wait postgres minio
+          docker compose run --rm minio-init
+          set -a
+          source .env
+          set +a
+          python -m alembic -c backend/alembic.ini upgrade head
+      - name: Start application
+        run: |
+          python -m uvicorn app.main:app --app-dir backend > /tmp/lexical-api.log 2>&1 &
+          npm --prefix frontend run dev -- --host 127.0.0.1 > /tmp/lexical-web.log 2>&1 &
+          curl --retry 30 --retry-connrefused --retry-delay 1 http://127.0.0.1:8000/health
+          curl --retry 30 --retry-connrefused --retry-delay 1 http://127.0.0.1:5173
+      - name: Run browser gate
+        run: python e2e/run.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-evidence
+          path: e2e/artifacts/
+      - name: Show logs on failure
+        if: failure()
+        run: cat /tmp/lexical-api.log /tmp/lexical-web.log
+      - name: Stop infrastructure
+        if: always()
+        run: docker compose down -v

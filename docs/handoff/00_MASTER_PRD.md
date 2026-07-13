@@ -1,5 +1,5 @@
 # Master Product Requirements Document
-## NCE Financial Statement Preparation Engine
+## Lexical
 ### Version 1.0 — Developer Handoff
 
 ---
@@ -221,6 +221,10 @@ The following notice MUST appear prominently in the UI during the import step, a
 ---
 
 ## 8. Financial Year and Period Rules
+
+Each engagement must select one financial statement basis: `ACTUAL`, `PROVISIONAL`, or `PROJECTED`. This basis is independent of the `DRAFT`/`FINAL` review and export mode. Provisional outputs must state that balances remain subject to finalisation and year-end adjustments. Projected outputs must state that they use user-supplied assumptions and projected balances and that actual results may differ. Lexical must not invent assumptions or silently convert actual balances into projections.
+
+For `ACTUAL` engagements, the preprocessing finalisation requirement applies in full. For `PROVISIONAL` and `PROJECTED` engagements, source balances must still be complete, verified, and reconciled for their selected basis, while the output must retain the applicable limitation notice.
 
 ### 8.1 Standard Periods
 - **Default financial year:** 1 April to 31 March (Indian standard)

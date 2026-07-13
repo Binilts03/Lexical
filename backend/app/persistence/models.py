@@ -39,6 +39,12 @@ class EngagementStatus(StrEnum):
     EXPORTED = "EXPORTED"
 
 
+class StatementBasis(StrEnum):
+    ACTUAL = "ACTUAL"
+    PROVISIONAL = "PROVISIONAL"
+    PROJECTED = "PROJECTED"
+
+
 class SourceChannel(StrEnum):
     TALLY_XML = "TALLY_XML"
     TALLY_NCE_XML = "TALLY_NCE_XML"
@@ -92,12 +98,25 @@ class ExportStatus(StrEnum):
     BLOCKED = "BLOCKED"
 
 
+class BillingPlan(StrEnum):
+    MONTHLY = "MONTHLY"
+    ANNUAL = "ANNUAL"
+
+
+class BillingOrderStatus(StrEnum):
+    CREATED = "CREATED"
+    VERIFIED = "VERIFIED"
+    PAID = "PAID"
+    FAILED = "FAILED"
+
+
 class Tenant(Base):
     __tablename__ = "tenants"
 
     tenant_id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     firm_name: Mapped[str] = mapped_column(String(255), nullable=False)
     subscription_status: Mapped[str] = mapped_column(String(32), nullable=False, default="TRIAL")
+    subscription_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -154,7 +173,8 @@ class Engagement(Base):
             "entity_id",
             "period_start",
             "period_end",
-            name="uq_engagements_tenant_entity_period",
+            "statement_basis",
+            name="uq_engagements_tenant_entity_period_basis",
         ),
     )
 
@@ -163,6 +183,11 @@ class Engagement(Base):
     entity_id: Mapped[UUID] = mapped_column(ForeignKey("client_entities.entity_id"), nullable=False)
     period_start: Mapped[date] = mapped_column(Date, nullable=False)
     period_end: Mapped[date] = mapped_column(Date, nullable=False)
+    statement_basis: Mapped[StatementBasis] = mapped_column(
+        Enum(StatementBasis, values_callable=lambda bases: [basis.value for basis in bases]),
+        nullable=False,
+        default=StatementBasis.ACTUAL,
+    )
     status: Mapped[EngagementStatus] = mapped_column(
         Enum(EngagementStatus),
         nullable=False,
@@ -194,6 +219,44 @@ class EngagementWorkflowEvent(Base):
     reviewer_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.user_id"))
     comment: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class BillingOrder(Base):
+    __tablename__ = "billing_orders"
+
+    billing_order_id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.tenant_id"), nullable=False)
+    created_by: Mapped[UUID] = mapped_column(ForeignKey("users.user_id"), nullable=False)
+    plan: Mapped[BillingPlan] = mapped_column(
+        Enum(BillingPlan, values_callable=lambda plans: [plan.value for plan in plans]),
+        nullable=False,
+    )
+    amount: Mapped[int] = mapped_column(Integer, nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False, default="INR")
+    receipt: Mapped[str] = mapped_column(String(40), nullable=False, unique=True)
+    razorpay_order_id: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    razorpay_payment_id: Mapped[str | None] = mapped_column(String(64), unique=True)
+    status: Mapped[BillingOrderStatus] = mapped_column(
+        Enum(
+            BillingOrderStatus,
+            values_callable=lambda statuses: [status.value for status in statuses],
+        ),
+        nullable=False,
+        default=BillingOrderStatus.CREATED,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class RazorpayWebhookEvent(Base):
+    __tablename__ = "razorpay_webhook_events"
+
+    event_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+    )
 
 
 class EngagementStateRecord(Base):

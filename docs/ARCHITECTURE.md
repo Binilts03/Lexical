@@ -40,7 +40,7 @@ flowchart LR
 
 ## Frontend Status
 
-The previous React/Vite frontend has been removed. The next frontend must be rebuilt from the backend contract after the backend is complete enough to support the real preparation workflow: setup, source package ingestion, classification review, note schedules, validation center, review/approval, and export release.
+The React/Vite frontend is a backend-backed workbench for setup, source ingestion, classification review, note schedules, validation, review/approval, billing, and export release. Browser state may cache session and selection details, but backend engagement state remains authoritative.
 
 ## Agent Guidance Layer
 
@@ -49,4 +49,5 @@ Repo-local and installed Codex skills guide development and export review. They 
 ## Development Gates
 
 - Backend tests: `.\.venv\Scripts\python -m pytest .\backend`
-- Full local services: `docker compose up --build` once Docker is installed
+- Full local services: `scripts/dev-local.sh up`
+- Browser gate against the running stack: `python e2e/run.py`

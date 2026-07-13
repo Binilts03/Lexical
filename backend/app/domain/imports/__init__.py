@@ -1,2 +1,1 @@
-"""Import channel domain logic for the NCE FS engine."""
-
+"""Import channel domain logic for Lexical."""

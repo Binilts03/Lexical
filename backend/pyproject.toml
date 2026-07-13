@@ -3,9 +3,9 @@ requires = ["setuptools==80.10.1", "wheel==0.45.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "nce-fs-engine-backend"
+name = "lexical-backend"
 version = "0.1.0"
-description = "FastAPI backend for the NCE Financial Statement Preparation Engine"
+description = "FastAPI backend for Lexical financial statement preparation"
 requires-python = ">=3.11"
 dependencies = [
   "alembic==1.13.1",
@@ -30,6 +30,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
   "mypy==1.18.2",
+  "playwright==1.61.0",
   "pypdf==6.1.3",
   "pytest==8.4.2",
   "pytest-asyncio==1.2.0",

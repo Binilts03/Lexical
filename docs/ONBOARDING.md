@@ -1,4 +1,4 @@
-# Onboarding Guide: NCE FS Engine
+# Onboarding Guide: Lexical
 
 ## Overview
 

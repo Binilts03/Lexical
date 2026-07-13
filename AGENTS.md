@@ -1,4 +1,18 @@
-# NCE FS Engine Agent Instructions
+# Lexical Agent Instructions
+
+Lexical is a multi-tenant financial-statement preparation SaaS for chartered accountants.
+
+## Project Map
+
+```text
+backend/          FastAPI, domain/application logic, persistence, migrations, tests
+frontend/         React/Vite workbench and component tests
+e2e/              Running-stack Playwright journeys
+docs/             Architecture, product requirements, deployment, and handoff sources
+scripts/          Local developer and verification commands
+domains/          Recurring agent-loop state
+.agents/skills/   Repository-specific operating skills
+```
 
 ## Repo-Scoped Skills
 
@@ -19,6 +33,17 @@ When a relevant skill is needed, read that skill's `SKILL.md` before acting. Res
 This is a financial statement preparation engine for chartered accountants managing multiple clients. Keep backend state authoritative for tenants, clients/entities, users, engagement assignment, ingestion state, note readiness, validation blockers, reviewer comments, approvals, and exports.
 
 Do not expose tenant IDs, engagement IDs, or other technical IDs as accountant workflow inputs.
+
+## Where to Look
+
+| Need | Source of truth |
+| --- | --- |
+| Architecture and module boundaries | `docs/ARCHITECTURE.md` |
+| Product and ICAI output requirements | `docs/handoff/` |
+| Canonical engagement state | `backend/app/schemas/engagement_state.schema.json` |
+| Local stack and browser gate | `.agents/skills/dev-local/SKILL.md`, `e2e/README.md` |
+| Knowledge artifacts and active loops | `ARCHITECTURE.md`, `domains/` |
+| Documentation index | `docs/index.md` |
 
 ## Verification
 

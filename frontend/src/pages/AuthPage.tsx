@@ -1,7 +1,7 @@
 import type { Dispatch, SetStateAction } from "react";
 import { ArrowRight, Scale } from "lucide-react";
 import { Alert, Field } from "../components/Primitives";
-import { canCreateClient, constitutionOptions, defaultClientForm, defaultTeamForm, type FirmProfile } from "../workflow/model";
+import { canCreateClient, constitutionOptions, defaultClientForm, defaultTeamForm, statementBasisOptions, type FirmProfile } from "../workflow/model";
 
 export type AuthForm = { email: string; password: string };
 type SubmitEvent = { preventDefault: () => void };
@@ -56,7 +56,7 @@ export function AuthPage({
         <div className="auth-brand">
           <span className="brand-mark" aria-hidden="true"><Scale size={19} /></span>
           <span>
-            <strong><span>NCE</span> FS Engine</strong>
+            <strong><span>Lex</span>ical</strong>
             <small>Developed by CA Binil Thomas Scaria</small>
           </span>
         </div>
@@ -94,7 +94,7 @@ export function AuthPage({
           >
             <p className="eyebrow">First engagement</p>
             <h1>Sign up</h1>
-            <p className="muted">Set up the firm admin, client, FY 2025-26 engagement, and optional reviewer.</p>
+            <p className="muted">Set up the firm admin, client, reporting period, statement basis, and optional reviewer.</p>
             {error ? <Alert tone="error">{error}</Alert> : null}
             <div className="field-grid">
               <Field label="Firm" value={firm.firmName} onChange={(value) => setFirm((current) => ({ ...current, firmName: value }))} />
@@ -106,6 +106,26 @@ export function AuthPage({
                 <span>Constitution</span>
                 <select value={clientForm.constitution} onChange={(event: { target: { value: string } }) => setClientForm((current) => ({ ...current, constitution: event.target.value }))}>
                   {constitutionOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              </label>
+              <label className="field">
+                <span>Statement basis</span>
+                <select value={clientForm.statementBasis} onChange={(event: { target: { value: typeof clientForm.statementBasis } }) => setClientForm((current) => ({ ...current, statementBasis: event.target.value }))}>
+                  {statementBasisOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              </label>
+              <label className="field">
+                <span>Financial year / period</span>
+                <select
+                  value={`${clientForm.periodStart}|${clientForm.periodEnd}`}
+                  onChange={(event: { target: { value: string } }) => {
+                    const [periodStart, periodEnd] = event.target.value.split("|");
+                    setClientForm((current) => ({ ...current, periodEnd, periodStart }));
+                  }}
+                >
+                  <option value="2026-04-01|2027-03-31">FY 2026-27</option>
+                  <option value="2025-04-01|2026-03-31">FY 2025-26</option>
+                  <option value="2024-04-01|2025-03-31">FY 2024-25</option>
                 </select>
               </label>
               <label className="check-row">

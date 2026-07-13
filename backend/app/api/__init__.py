@@ -1,1 +1,1 @@
-"""API routers for the NCE FS Engine backend."""
+"""API routers for Lexical."""

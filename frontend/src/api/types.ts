@@ -1,4 +1,5 @@
 export type UserRole = "firm_admin" | "processor" | "reviewer" | string;
+export type StatementBasis = "ACTUAL" | "PROVISIONAL" | "PROJECTED";
 
 export interface TrialBalanceSummary {
   debit_total_cy: number;
@@ -73,6 +74,36 @@ export interface ExportResponse {
   validation_summary: string;
 }
 
+export type BillingPlanCode = "MONTHLY" | "ANNUAL";
+
+export interface BillingStatusResponse {
+  enabled: boolean;
+  can_purchase: boolean;
+  subscription_status: string;
+  subscription_ends_at?: string | null;
+  plans: Array<{
+    code: BillingPlanCode;
+    amount: number;
+    currency: string;
+    label: string;
+  }>;
+}
+
+export interface BillingOrderResponse {
+  razorpay_order_id: string;
+  key_id: string;
+  amount: number;
+  currency: string;
+  name: string;
+  description: string;
+}
+
+export interface BillingVerificationResponse {
+  status: "CREATED" | "VERIFIED" | "PAID" | "FAILED";
+  subscription_status: string;
+  subscription_ends_at?: string | null;
+}
+
 export interface GeneratedExportState {
   export_id: string;
   format: "XLSX" | "PDF";
@@ -133,6 +164,7 @@ export interface EngagementState {
     entity_id: string;
     tenant_id: string;
     status: string;
+    statement_basis: StatementBasis;
     prior_engagement_id?: string | null;
     assigned_processor_id?: string | null;
     assigned_reviewer_id?: string | null;
@@ -271,6 +303,7 @@ export interface EngagementResponse {
   entity_id: string;
   period_start: string;
   period_end: string;
+  statement_basis: StatementBasis;
   status: string;
   created_by: string;
   assigned_processor_id?: string | null;

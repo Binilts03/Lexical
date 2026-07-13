@@ -28,6 +28,7 @@ from app.persistence.models import (
     Engagement,
     EngagementStatus,
     EngagementWorkflowEvent,
+    StatementBasis,
     Tenant,
     User,
     UserRole,
@@ -84,6 +85,7 @@ class EngagementCreateRequest(BaseModel):
     period_start: date
     period_end: date
     created_by: UUID
+    statement_basis: StatementBasis = StatementBasis.ACTUAL
 
 
 class EngagementResponse(BaseModel):
@@ -92,6 +94,7 @@ class EngagementResponse(BaseModel):
     entity_id: UUID
     period_start: date
     period_end: date
+    statement_basis: StatementBasis
     status: EngagementStatus
     created_by: UUID
     assigned_processor_id: UUID | None = None
@@ -348,6 +351,7 @@ def create_engagement(
         entity_id=payload.entity_id,
         period_start=payload.period_start,
         period_end=payload.period_end,
+        statement_basis=payload.statement_basis,
         created_by=payload.created_by,
     )
     session.add(engagement)
@@ -359,6 +363,7 @@ def create_engagement(
         entity_id=engagement.entity_id,
         period_start=engagement.period_start,
         period_end=engagement.period_end,
+        statement_basis=engagement.statement_basis,
         status=engagement.status,
         created_by=engagement.created_by,
         assigned_processor_id=engagement.assigned_processor_id,
@@ -689,6 +694,7 @@ def _engagement_response(engagement: Engagement) -> EngagementResponse:
         entity_id=engagement.entity_id,
         period_start=engagement.period_start,
         period_end=engagement.period_end,
+        statement_basis=engagement.statement_basis,
         status=engagement.status,
         created_by=engagement.created_by,
         assigned_processor_id=engagement.assigned_processor_id,

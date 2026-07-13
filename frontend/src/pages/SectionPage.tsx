@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { ClassificationMapping, ClassificationOverridePayload, EngagementState, GeneratedExportState, ReviewFinding } from "../api/types";
+import type { BillingPlanCode, BillingStatusResponse, ClassificationMapping, ClassificationOverridePayload, EngagementState, GeneratedExportState, ReviewFinding } from "../api/types";
 import type { ClientEngagement, Stage } from "../workflow/model";
 import { periodLabel } from "../workflow/model";
 import type { manualFieldIssues } from "../workflow/notes";
@@ -13,6 +13,8 @@ interface SectionPageProps {
   activeClient: ClientEngagement | null;
   activeSection: AppSection;
   backendStatus: BackendStatus;
+  billing: BillingStatusResponse | null;
+  busy: boolean;
   clients: ClientEngagement[];
   exports: GeneratedExportState[];
   manualIssues: ReturnType<typeof manualFieldIssues>;
@@ -21,6 +23,7 @@ interface SectionPageProps {
   onOpenWorkflow: (stage: Stage) => void;
   onOverrideClassification: (ledgerId: string, payload: ClassificationOverridePayload) => Promise<void>;
   onSaveFirmTemplates: (templates: Record<string, string>) => Promise<void>;
+  onStartPayment: (plan: BillingPlanCode) => Promise<void>;
   onSelectClient: (engagementId: string) => void;
   reviewPointCount: number;
   state: EngagementState | null;
@@ -30,6 +33,8 @@ export function SectionPage({
   activeClient,
   activeSection,
   backendStatus,
+  billing,
+  busy,
   clients,
   exports,
   manualIssues,
@@ -38,6 +43,7 @@ export function SectionPage({
   onOpenWorkflow,
   onOverrideClassification,
   onSaveFirmTemplates,
+  onStartPayment,
   onSelectClient,
   reviewPointCount,
   state,
@@ -189,6 +195,22 @@ export function SectionPage({
           <div><dt>Backend</dt><dd>{backendStatusLabel[backendStatus]}</dd></div>
           <div><dt>Selected client</dt><dd>{activeClient?.clientName ?? "None selected"}</dd></div>
         </dl>
+      </div>
+      <div className="panel">
+        <h3>Lexical subscription</h3>
+        <dl className="detail-list">
+          <div><dt>Status</dt><dd>{billing ? humanize(billing.subscription_status) : "Loading"}</dd></div>
+          <div><dt>Access through</dt><dd>{billing?.subscription_ends_at ? new Date(billing.subscription_ends_at).toLocaleDateString("en-IN") : "Trial period"}</dd></div>
+        </dl>
+        {!billing?.enabled ? <p className="muted">Razorpay billing is not configured for this deployment.</p> : null}
+        <div className="action-row">
+          {billing?.plans.map((plan) => (
+            <button disabled={busy || !billing.can_purchase} key={plan.code} onClick={() => void onStartPayment(plan.code)} type="button">
+              Pay {formatCurrency(plan.amount, plan.currency)} · {plan.label}
+            </button>
+          ))}
+        </div>
+        {billing?.enabled && !billing.can_purchase ? <p className="muted">Only the firm administrator can purchase or renew the subscription.</p> : null}
       </div>
       <div className="panel">
         <h3>Firm Templates</h3>
@@ -371,6 +393,10 @@ function formatAmount(value: string | number) {
   const amount = Number(value);
   if (!Number.isFinite(amount)) return String(value);
   return amount.toLocaleString("en-IN", { maximumFractionDigits: 2, minimumFractionDigits: 2 });
+}
+
+function formatCurrency(amount: number, currency: string) {
+  return new Intl.NumberFormat("en-IN", { style: "currency", currency }).format(amount / 100);
 }
 
 function statusLabel(value: string | null | undefined, fallback = "No state loaded") {
