@@ -160,7 +160,11 @@ def _rows_to_ledgers(
                 ledger_name=ledger_name,
                 source_parent_group=_optional_text(normalised.get("source_parent_group")),
                 source_account_type=_optional_text(normalised.get("source_account_type")),
-                opening_balance=parse_amount(normalised.get("opening_balance")),
+                opening_balance=_optional_import_amount(
+                    normalised.get("opening_balance"),
+                    ledger_name=ledger_name,
+                    column="opening balance",
+                ),
                 closing_balance=closing_balance,
                 source_channel=SourceChannel.EXCEL_CSV,
             )
@@ -178,6 +182,15 @@ def require_non_empty_raw_rows(rows: list[dict[str, object]]) -> None:
 
 
 def _closing_from_debit_credit(row: dict[str, object], ledger_name: str) -> float:
+    for column in ("debit", "credit"):
+        value = row.get(column)
+        if not _is_blank_amount(value) and (
+            isinstance(value, bool) or parse_amount(value) is None
+        ):
+            hard_block(
+                "INVALID_AMOUNT",
+                f"Ledger {ledger_name} has a non-numeric {column} amount.",
+            )
     debit = amount_or_zero(row.get("debit"))
     credit = amount_or_zero(row.get("credit"))
     if debit < 0 or credit < 0:
@@ -237,7 +250,30 @@ def _is_blank_row(values: Sequence[object] | Any) -> bool:
     return all(value is None or str(value).strip() == "" for value in values)
 
 
+def _is_blank_amount(value: object | None) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _optional_import_amount(
+    value: object | None,
+    *,
+    ledger_name: str,
+    column: str,
+) -> float | None:
+    if _is_blank_amount(value):
+        return None
+    amount = None if isinstance(value, bool) else parse_amount(value)
+    if amount is None:
+        hard_block(
+            "INVALID_AMOUNT",
+            f"Ledger {ledger_name} has a non-numeric {column} amount.",
+        )
+    return amount
+
+
 def _decode_text(file_bytes: bytes) -> str:
+    if file_bytes.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return file_bytes.decode("utf-16")
     for encoding in ("utf-8-sig", "utf-8", "cp1252"):
         try:
             return file_bytes.decode(encoding)

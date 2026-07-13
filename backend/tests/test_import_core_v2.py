@@ -485,6 +485,35 @@ def test_excel_csv_import_validates_debit_credit_columns_and_signed_convention()
     assert signed.ledgers[0].closing_balance == -1000
 
 
+def test_excel_csv_import_rejects_non_numeric_debit_credit_instead_of_treating_it_as_zero() -> None:
+    with pytest.raises(ImportHardBlock) as exc_info:
+        parse_excel_csv_import(
+            "trial-balance.csv",
+            b"Ledger Name,Debit,Credit\nCash,not available,\nCapital,,0\n",
+        )
+
+    assert exc_info.value.issue.code == "INVALID_AMOUNT"
+    assert "Cash" in exc_info.value.issue.message
+
+    with pytest.raises(ImportHardBlock) as opening_exc:
+        parse_excel_csv_import(
+            "trial-balance.csv",
+            b"Ledger Name,Debit,Credit,Opening Balance\nCash,1000,,unknown\nCapital,,1000,1000\n",
+        )
+    assert opening_exc.value.issue.code == "INVALID_AMOUNT"
+
+
+def test_excel_csv_import_accepts_utf16_text_exported_by_excel() -> None:
+    content = "Ledger Name\tDebit\tCredit\nCash\t1000\t\nCapital\t\t1000\n"
+
+    result = parse_excel_csv_import("trial-balance.tsv", content.encode("utf-16"))
+
+    assert [(row.ledger_name, row.closing_balance) for row in result.ledgers] == [
+        ("Cash", -1000),
+        ("Capital", 1000),
+    ]
+
+
 def test_excel_xlsx_upload_is_accepted() -> None:
     workbook = Workbook()
     sheet = workbook.active
