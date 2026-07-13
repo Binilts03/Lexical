@@ -6,6 +6,7 @@ The system is a multi-tenant SaaS app for CA firms preparing financial statement
 
 ```mermaid
 flowchart LR
+  UI["React workbench"] --> API
   API --> DB["PostgreSQL 16"]
   API --> S3["S3-compatible storage"]
   WORKER["Ingestion polling worker"] --> DB
@@ -46,8 +47,15 @@ The React/Vite frontend is a backend-backed workbench for setup, source ingestio
 
 Repo-local and installed Codex skills guide development and export review. They are intentionally non-runtime assets. For generated deliverables, use the `xlsx` skill to keep formulas live and error-free, `docx`/`doc-coauthoring` for reviewable Word-style deliverables, and `anthropic-pdf`/PDF guidance for print-safe PDF generation. Product logic still belongs in backend modules; skills inform implementation and verification standards, not runtime dependencies.
 
-## Development Gates
+## Development gates
 
-- Backend tests: `.\.venv\Scripts\python -m pytest .\backend`
+- Backend tests: `.\.venv\Scripts\python -m pytest backend/tests -q -p no:cacheprovider --basetemp=.tmp/pytest-agent`
+- Backend lint: `.\.venv\Scripts\python -m ruff check backend`
+- Backend format: `.\.venv\Scripts\python -m ruff format --check backend`
+- Frontend tests: `npm --prefix frontend test`
+- Frontend build: `npm --prefix frontend run build`
+- Production topology: `docker compose -f docker-compose.prod.yml --env-file .env.production.example config`
 - Full local services: `scripts/dev-local.sh up`
-- Browser gate against the running stack: `python e2e/run.py`
+- Browser gate against the running stack: `.\.venv\Scripts\python e2e/run.py`
+
+See [`docs/ONBOARDING.md`](ONBOARDING.md) for the request lifecycle, common change map, and first-day setup. See [`CONTRIBUTING.md`](../CONTRIBUTING.md) for the PR contract.

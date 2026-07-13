@@ -2,7 +2,7 @@
 
 **Prepared:** 13 July 2026
 
-**Feature baseline:** `main` merge commit `77ab3434807fc6c13ea0bf5d523b6cb49bdc61d5`; identify this handoff's revision with `git log -1 -- docs/HUMAN_DEVELOPER_HANDOFF.md`
+**Code baseline before this handoff refresh:** `main` merge commit `e87b214aab62d0729b66ae2dd5067aa1ac19898b`; identify the exact handoff revision with `git log -1 -- docs/HUMAN_DEVELOPER_HANDOFF.md`
 
 **Audience:** engineers taking ownership of product development, deployment, and support
 
@@ -10,9 +10,11 @@
 
 Lexical is a working multi-tenant CA workbench for preparing ICAI Guidance Note-aligned financial statements for non-corporate entities. The backend owns workflow state; the React frontend consumes it. The current product supports actual, provisional, and projected engagements, source-data ingestion, classification and note workflows, validation-gated XLSX/PDF exports, and Razorpay order-based subscription activation.
 
-The merged feature was independently exercised through a browser signup and provisional-engagement journey. GitHub CI passed backend tests, frontend tests/build, production Compose validation, and E2E on both [pull request #4](https://github.com/Binilts03/nce-fs-engine/pull/4) and the resulting [`main` workflow](https://github.com/Binilts03/nce-fs-engine/actions/runs/29246296258).
+The product was independently exercised through browser signup, provisional-engagement creation, two Razorpay checkout-load retries, payment-verification replay, expired-entitlement reporting, and statement-basis-aware roll-forward selection. GitHub CI passed backend tests, frontend tests/build, production Compose validation, and E2E after the billing and roll-forward corrections in [pull request #6](https://github.com/Binilts03/nce-fs-engine/pull/6) and the resulting [`main` workflow](https://github.com/Binilts03/nce-fs-engine/actions/runs/29249722753).
 
 This is a credible engineering baseline, not a declaration that the product is ready for unsupervised public launch. Production secrets, infrastructure operations, live payment certification, financial-output acceptance, and support procedures still require human ownership.
+
+Some infrastructure identifiers still contain the historical `nce_fs_engine` or `nce-fs-engine` name, including default database and object-storage names. They are compatibility identifiers, not the customer-facing product name. Do not rename them casually: a production rename requires a database, storage, environment, deployment, and backup migration plan.
 
 ## Delivered product capabilities
 
@@ -61,6 +63,8 @@ Draft/final is an independent release dimension. Draft means reviewable and chan
 - Backend verification of checkout fields returned by the browser.
 - Raw webhook HMAC verification for `order.paid` and `payment.captured`.
 - Server-side Razorpay order reconciliation before entitlement activation.
+- Replay-safe paid-order verification; duplicate verification does not extend access again.
+- Effective `EXPIRED` status when an active entitlement has passed its end time.
 - Lexical-managed entitlement expiry: 30 days for monthly and 365 days for annual orders.
 
 The current billing design is an **Orders API integration**, not Razorpay recurring subscriptions. There is no automated renewal, cancellation, refund, invoice, proration, or dunning workflow yet.
@@ -102,6 +106,8 @@ PYTHON_BIN=.venv/bin/python scripts/verify.sh
 .venv/bin/python e2e/run.py
 ```
 
+The two-minute codebase orientation and common-change map are in [ONBOARDING.md](ONBOARDING.md). Branch, migration, evidence, and PR expectations are in [CONTRIBUTING.md](../CONTRIBUTING.md).
+
 The launcher expects Bash/tmux, a populated `.env`, installed Python/frontend dependencies, and a running Docker engine. On Windows, use WSL or start the API, worker, and frontend with the PowerShell commands in the README.
 
 Do not overwrite an existing `.env` during onboarding. WSL users should enable Docker Desktop integration and create their Python virtual environment inside WSL instead of reusing `.venv` from Windows.
@@ -112,6 +118,8 @@ Before handing a change to review, run:
 
 ```bash
 PYTHONPATH=backend .venv/bin/python -m pytest backend/tests -q -p no:cacheprovider --basetemp=.tmp/pytest-agent
+.venv/bin/python -m ruff check backend
+.venv/bin/python -m ruff format --check backend
 npm --prefix frontend test
 npm --prefix frontend run build
 docker compose -f docker-compose.prod.yml --env-file .env.production.example config
@@ -155,6 +163,7 @@ Required production ownership includes:
 - The ingestion worker is a polling worker. Add operational metrics and dead-letter/retry policy before high-volume use.
 - Zoho connected import needs production OAuth credential management and token-refresh operations.
 - Payment refunds, cancellations, invoices, proration, automated renewals, and dunning are not implemented.
+- The backend tests emit one upstream FastAPI/Starlette TestClient deprecation warning about the future `httpx2` test client. Application-owned deprecated HTTP status aliases have been removed; plan the upstream test-client migration when the supported dependency path is stable.
 - Keep the canonical `.github/workflows/ci.yml`; do not recreate documentation copies of executable CI configuration.
 
 ## High-value files for new engineers
@@ -175,17 +184,19 @@ Required production ownership includes:
 | Browser acceptance gate | `e2e/run.py` |
 | CI | `.github/workflows/ci.yml` |
 
-## Cleanup performed with this handoff
+## Repository readiness work
 
-- Replaced the stale Codex-web handoff with this human-developer document.
-- Removed unreferenced generated root markdown dumps derived from the retained source documents.
-- Removed the stale duplicate CI example; `.github/workflows/ci.yml` is canonical.
-- Removed ignored local screenshots, logs, caches, E2E evidence, generated databases, and the unused root `node_modules` tree where filesystem permissions allowed.
-- Preserved `.env`, `.venv`, `frontend/node_modules`, canonical handoff PDFs/XLSX, the agent harness, and the Lexical product loop.
+- Reconciled README, onboarding, architecture, handoff, E2E, and contribution instructions with the current React/FastAPI product.
+- Added a pull-request template that requires regression, migration, security, rollback, and evidence reporting.
+- Made Ruff lint and formatting clean across the backend and enforced both checks in CI.
+- Hardened CSV/Excel text import so malformed numeric cells fail explicitly and UTF-16 tabular exports are accepted.
+- Removed obsolete, untracked implementation-plan drafts that described already-delivered work as incomplete.
+- Retained only canonical source PDFs/XLSX under `docs/handoff/`; generated exports, traces, logs, caches, and local secrets remain ignored.
+- Verified tracked files contain no high-confidence credential patterns; `pip check` passed and `npm audit --audit-level=high` reported zero known vulnerabilities at handoff time.
 
 ## First day checklist
 
-1. Read this document, the root README, `AGENTS.md`, and `docs/ARCHITECTURE.md`.
+1. Read this document, the root README, `docs/ONBOARDING.md`, `CONTRIBUTING.md`, `AGENTS.md`, and `docs/ARCHITECTURE.md`.
 2. Copy `.env.example`, install dependencies, migrate a fresh PostgreSQL database, and start the stack.
 3. Run the complete verification contract unchanged.
 4. Create an actual, provisional, and projected engagement and inspect one output from each.
