@@ -74,7 +74,7 @@ jobs:
         run: |
           cp .env.example .env
           python -m pip install -e "./backend[dev]"
-          python -m playwright install --with-deps chromium
+          python -m playwright install chromium
           npm --prefix frontend ci
       - name: Start infrastructure and migrate
         run: |
