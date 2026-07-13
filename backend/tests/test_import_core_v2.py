@@ -37,8 +37,7 @@ def test_tally_ledger_master_normalises_ledgers_to_signed_internal_format() -> N
 
     assert result.source_channel == SourceChannel.TALLY_XML
     ledger_balances = [
-        (row.ledger_name, row.opening_balance, row.closing_balance)
-        for row in result.ledgers
+        (row.ledger_name, row.opening_balance, row.closing_balance) for row in result.ledgers
     ]
     assert ledger_balances == [
         ("Cash", -500, -1000),

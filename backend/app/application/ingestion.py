@@ -70,8 +70,7 @@ def receive_raw_ingestion(
     ingestion_id = uuid4()
     safe_filename = Path(filename or "raw-upload.bin").name or "raw-upload.bin"
     object_key = (
-        f"tenants/{tenant_id}/engagements/{engagement_id}/"
-        f"ingestions/{ingestion_id}/{safe_filename}"
+        f"tenants/{tenant_id}/engagements/{engagement_id}/ingestions/{ingestion_id}/{safe_filename}"
     )
     storage.put_bytes(object_key, content)
 
@@ -169,8 +168,7 @@ def _raw_ingestion_row(
     ingestion_id = uuid4()
     safe_filename = Path(filename or "raw-upload.bin").name or "raw-upload.bin"
     object_key = (
-        f"tenants/{tenant_id}/engagements/{engagement_id}/"
-        f"ingestions/{ingestion_id}/{safe_filename}"
+        f"tenants/{tenant_id}/engagements/{engagement_id}/ingestions/{ingestion_id}/{safe_filename}"
     )
     return RawIngestion(
         ingestion_id=ingestion_id,

@@ -1,10 +1,10 @@
 import runpy
 from pathlib import Path
 
+from alembic.config import Config
 from sqlalchemy import create_engine, inspect
 
 from alembic import command
-from alembic.config import Config
 from app.persistence.models import Base
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -43,8 +43,7 @@ def test_alembic_upgrade_head_creates_foundation_tables(tmp_path: Path) -> None:
         "razorpay_webhook_events",
     }.issubset(tables)
     generated_exports_columns = {
-        column["name"]
-        for column in inspect(engine).get_columns("generated_exports")
+        column["name"] for column in inspect(engine).get_columns("generated_exports")
     }
     assert {
         "sha256_hex",

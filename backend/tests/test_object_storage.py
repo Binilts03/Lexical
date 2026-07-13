@@ -59,7 +59,10 @@ def test_supabase_object_storage_writes_and_reads_bytes() -> None:
 
     assert content == b"storage bytes"
     assert opener.calls[0]["method"] == "POST"
-    assert opener.calls[0]["url"] == "https://project.supabase.co/storage/v1/object/nce-fs-engine/raw/file.csv"
+    assert (
+        opener.calls[0]["url"]
+        == "https://project.supabase.co/storage/v1/object/nce-fs-engine/raw/file.csv"
+    )
     assert opener.calls[0]["headers"]["Authorization"] == "Bearer service-role-key"
 
 

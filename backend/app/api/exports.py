@@ -14,11 +14,11 @@ from app.api.workflow_auth import (
     require_preparer_action,
     require_reviewer_action,
 )
+from app.application.engagement_state import build_engagement_state
 from app.application.export_generation import (
     CanonicalStateValidationError,
     generate_engagement_export,
 )
-from app.application.engagement_state import build_engagement_state
 from app.application.ingestion import ObjectStorage
 from app.application.management_representation import build_management_representation_letter
 from app.application.storage import ObjectNotFoundError, ObjectStorageError
@@ -125,7 +125,7 @@ def create_export(
         )
     except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from exc
     except CanonicalStateValidationError as exc:

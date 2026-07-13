@@ -184,9 +184,7 @@ def require_non_empty_raw_rows(rows: list[dict[str, object]]) -> None:
 def _closing_from_debit_credit(row: dict[str, object], ledger_name: str) -> float:
     for column in ("debit", "credit"):
         value = row.get(column)
-        if not _is_blank_amount(value) and (
-            isinstance(value, bool) or parse_amount(value) is None
-        ):
+        if not _is_blank_amount(value) and (isinstance(value, bool) or parse_amount(value) is None):
             hard_block(
                 "INVALID_AMOUNT",
                 f"Ledger {ledger_name} has a non-numeric {column} amount.",

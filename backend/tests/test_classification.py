@@ -74,8 +74,7 @@ def test_keyword_fallback_maps_common_ledger_names_when_group_data_is_missing() 
     summary = classify_trial_balance(rows)
 
     actual_mappings = [
-        (row.icai_note, row.classification_source, row.confirmed)
-        for row in summary.mappings
+        (row.icai_note, row.classification_source, row.confirmed) for row in summary.mappings
     ]
     assert actual_mappings == [
         ("NOTE_23_EMPLOYEE_BENEFITS", "KEYWORD", False),
@@ -114,9 +113,7 @@ def test_specific_tally_group_name_beats_generic_report_parent_group() -> None:
 
 
 def test_unknown_ledger_without_tally_group_context_stays_unclassified_for_user() -> None:
-    result = classify_ledger(
-        LedgerRow("CONSTRUCTION EXPENSES", None, None, -2525641.52)
-    )
+    result = classify_ledger(LedgerRow("CONSTRUCTION EXPENSES", None, None, -2525641.52))
 
     assert result.icai_note == "UNCLASSIFIED"
     assert result.classification_source == "UNCLASSIFIED"
@@ -157,9 +154,7 @@ def test_official_tally_trial_balance_report_rows_classify_by_report_group_name(
 
 
 def test_secured_loans_require_user_review_for_terms_and_current_maturity() -> None:
-    result = classify_ledger(
-        LedgerRow("Bank Term Loan", "Secured Loans", "Loans", 500000.0)
-    )
+    result = classify_ledger(LedgerRow("Bank Term Loan", "Secured Loans", "Loans", 500000.0))
 
     assert result.icai_note == "NOTE_5_LT_BORROWINGS"
     assert result.confirmed is False

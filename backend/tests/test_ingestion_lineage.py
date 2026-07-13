@@ -77,8 +77,7 @@ def test_receive_raw_ingestion_stores_raw_artifact_metadata_and_tenant_lineage()
     assert persisted.file_name == "ledger-master.xml"
     assert persisted.byte_size == 42
     assert (
-        persisted.sha256_hex
-        == "223055fbf6dcd6f5a3cafa52e4c0e1dc264c2213b6ac0df1cdb79ced70f5855d"
+        persisted.sha256_hex == "223055fbf6dcd6f5a3cafa52e4c0e1dc264c2213b6ac0df1cdb79ced70f5855d"
     )
     assert persisted.object_key in storage.objects
     assert storage.objects[persisted.object_key] == b"<ENVELOPE><LEDGER>Cash</LEDGER></ENVELOPE>"

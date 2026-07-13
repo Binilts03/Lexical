@@ -122,9 +122,7 @@ def calculate_ageing(source_date: date | None, period_end: date) -> tuple[int, A
         return 0, AgeingBucket.LESS_THAN_OR_EQUAL_6_MONTHS
     days = max((period_end - source_date).days + 1, 0)
     bucket = (
-        AgeingBucket.LESS_THAN_OR_EQUAL_6_MONTHS
-        if days <= 183
-        else AgeingBucket.MORE_THAN_6_MONTHS
+        AgeingBucket.LESS_THAN_OR_EQUAL_6_MONTHS if days <= 183 else AgeingBucket.MORE_THAN_6_MONTHS
     )
     return days, bucket
 

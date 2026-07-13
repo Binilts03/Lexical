@@ -293,11 +293,7 @@ def test_zoho_pull_normalises_balances_and_emits_required_review_issues() -> Non
     assert result.trade_receivables[0].ageing_bucket == "LESS_THAN_OR_EQUAL_6_MONTHS"
     assert result.trade_payables[0].is_msme is True
     assert result.asset_references[0].asset_name == "Laptop"
-    assert {
-        issue.code
-        for issue in result.issues
-        if isinstance(issue, ImportIssue)
-    } >= {
+    assert {issue.code for issue in result.issues if isinstance(issue, ImportIssue)} >= {
         "ZOHO_BALANCE_DATE_AFTER_YEAR_END",
         "ZOHO_OPENING_BALANCE_MIGRATION_MISMATCH",
         "UNKNOWN_ZOHO_ACCOUNT_TYPE",

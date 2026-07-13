@@ -12,8 +12,8 @@ from sqlalchemy.pool import StaticPool
 
 from app.api.auth import create_access_token
 from app.api.ingestions import get_object_storage
-from app.application.engagement_state import build_engagement_state, upsert_engagement_state
 from app.application import export_generation
+from app.application.engagement_state import build_engagement_state, upsert_engagement_state
 from app.application.export_generation import MANDATORY_IMPORT_NOTICE, validate_export_readiness
 from app.application.ingestion import InMemoryObjectStorage
 from app.domain.schema_registry import validate_engagement_state
@@ -117,9 +117,7 @@ def test_export_api_generates_downloadable_draft_xlsx_with_validation_sheets() -
     assert export_state["validation_summary"]
     assert export_state["generated_by"] == str(user.user_id)
     assert export_state["sha256_hex"] == payload["sha256_hex"]
-    assert export_state["canonical_state_sha256"] == (
-        payload["canonical_state_sha256"]
-    )
+    assert export_state["canonical_state_sha256"] == (payload["canonical_state_sha256"])
     assert export_state["source_package_sha256"] == payload["source_package_sha256"]
     workbook = load_workbook(BytesIO(download_response.content), data_only=False)
     assert workbook.sheetnames == [
@@ -140,10 +138,7 @@ def test_export_api_generates_downloadable_draft_xlsx_with_validation_sheets() -
     assert workbook["Canonical Note Detail"].sheet_state == "hidden"
     assert workbook["Classification Review"].sheet_state == "hidden"
     assert workbook["Validation Gates"].sheet_state == "hidden"
-    assert (
-        workbook["Note"]["A1"].value
-        == "Projected Financial Statements for Non-Corporate Entity"
-    )
+    assert workbook["Note"]["A1"].value == "Projected Financial Statements for Non-Corporate Entity"
     assert "Important Notice to Preparers" in str(workbook["Note"]["B11"].value)
     assert "actual results may differ materially" in str(workbook["Note"]["B12"].value)
     assert workbook["Balance Sheet"]["A2"].value.startswith("Projected Balance Sheet")
@@ -153,22 +148,15 @@ def test_export_api_generates_downloadable_draft_xlsx_with_validation_sheets() -
     assert workbook["Note 1 to 3"]["A5"].value == "Note - 1 Brief about the entity"
     assert workbook["Note 1 to 3"]["A7"].value == "Note - 2 Significant Accounting Policies"
     note_1_to_3_values = [
-        cell.value
-        for row in workbook["Note 1 to 3"].iter_rows(values_only=False)
-        for cell in row
+        cell.value for row in workbook["Note 1 to 3"].iter_rows(values_only=False) for cell in row
     ]
     assert "Note - 3 Proprietor's Capital Account" in note_1_to_3_values
     note_1_to_3_values = [
-        cell.value
-        for row in workbook["Note 1 to 3"].iter_rows(values_only=False)
-        for cell in row
+        cell.value for row in workbook["Note 1 to 3"].iter_rows(values_only=False) for cell in row
     ]
     assert "Ram Kumar" in note_1_to_3_values
     assert workbook["Notes to BS 12 to 18"]["A5"].value == "='Balance Sheet'!C33"
-    assert (
-        workbook["Notes to BS 12 to 18"]["B5"].value
-        == "Investments - Non Current and Current"
-    )
+    assert workbook["Notes to BS 12 to 18"]["B5"].value == "Investments - Non Current and Current"
     assert workbook["Notes to P & L 19 to 26"]["A5"].value == "='Statement of P&L'!C6"
     assert workbook["Notes to P & L 19 to 26"]["B5"].value == "Revenue from operations"
     assert workbook["Balance Sheet"]["B5"].value == "OWNERS' FUNDS AND LIABILITIES"
@@ -700,8 +688,7 @@ def test_final_export_requires_nce_format_confirmation_for_special_format_entiti
     assert validation.passed is False
     assert any("specific statutory or NPO format" in message for message in validation.messages)
     assert not any(
-        "specific statutory or NPO format" in message
-        for message in confirmed_validation.messages
+        "specific statutory or NPO format" in message for message in confirmed_validation.messages
     )
 
 
@@ -984,9 +971,7 @@ def test_final_xlsx_includes_applicable_additional_disclosure_notes() -> None:
                     "claims_not_acknowledged": [
                         {"description": "Tax demand disputed", "amount_cy": 25000}
                     ],
-                    "capital_commitments": [
-                        {"description": "Machinery order", "amount_cy": 50000}
-                    ],
+                    "capital_commitments": [{"description": "Machinery order", "amount_cy": 50000}],
                 }
             },
             "note_28": {
@@ -1073,13 +1058,10 @@ def test_final_xlsx_includes_applicable_additional_disclosure_notes() -> None:
     assert "Classification Review" not in workbook.sheetnames
     assert "Validation Gates" not in workbook.sheetnames
     note_1_to_3_values = [
-        cell.value
-        for row in workbook["Note 1 to 3"].iter_rows(values_only=False)
-        for cell in row
+        cell.value for row in workbook["Note 1 to 3"].iter_rows(values_only=False) for cell in row
     ]
     assert any(
-        "Related party relationships and transactions are disclosed as required."
-        in str(value)
+        "Related party relationships and transactions are disclosed as required." in str(value)
         for value in note_1_to_3_values
     )
     assert workbook.sheetnames[-2:] == ["Notes 27 to 30", "Compliance Exception Memo"]

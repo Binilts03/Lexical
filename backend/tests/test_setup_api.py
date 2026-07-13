@@ -372,10 +372,10 @@ def test_setup_list_apis_are_tenant_scoped_and_include_assignment_names() -> Non
             "engagement_id": engagement["engagement_id"],
             "tenant_id": tenant["tenant_id"],
             "entity_id": entity["entity_id"],
-                "period_start": "2025-04-01",
-                "period_end": "2026-03-31",
-                "statement_basis": "ACTUAL",
-                "status": "DRAFT",
+            "period_start": "2025-04-01",
+            "period_end": "2026-03-31",
+            "statement_basis": "ACTUAL",
+            "status": "DRAFT",
             "created_by": admin["user_id"],
             "assigned_processor_id": processor["user_id"],
             "assigned_reviewer_id": reviewer["user_id"],
@@ -705,7 +705,10 @@ def test_draft_submission_requires_ready_canonical_state() -> None:
         app.dependency_overrides.clear()
 
     assert submit_response.status_code == 422
-    assert "Draft cannot be submitted until validation blockers are resolved" in submit_response.json()["detail"]
+    assert (
+        "Draft cannot be submitted until validation blockers are resolved"
+        in submit_response.json()["detail"]
+    )
     assert session.query(EngagementWorkflowEvent).all() == []
 
 
@@ -1185,9 +1188,7 @@ def test_non_admin_engagement_list_is_limited_to_assigned_engagements() -> None:
         app.dependency_overrides.clear()
 
     assert response.status_code == 200
-    assert [row["engagement_id"] for row in response.json()] == [
-        first_engagement["engagement_id"]
-    ]
+    assert [row["engagement_id"] for row in response.json()] == [first_engagement["engagement_id"]]
 
 
 def _session() -> Session:

@@ -15,32 +15,73 @@ def build_management_representation_letter(canonical_state: dict) -> str:
         "To",
         "The Statutory Auditor / Practitioner",
         "",
-        f"Subject: Representation in connection with the financial statements of {name} for the period ended {period_end}.",
+        (
+            "Subject: Representation in connection with the financial statements of "
+            f"{name} for the period ended {period_end}."
+        ),
         "",
-        "Management confirms, to the best of its knowledge and belief after making appropriate enquiries, that it is responsible for the preparation and fair presentation of the financial statements in accordance with the applicable financial reporting framework.",
-        "Management has provided complete books of account, trial balance, supporting schedules, records, documents, explanations, and unrestricted access to persons and information relevant to the engagement.",
-        "All transactions have been recorded in the accounting records and reflected in the financial statements. Accounting policies, estimates, and judgements used in preparing the financial statements are reasonable and consistently applied.",
-        "Management has disclosed all known actual or possible non-compliance with laws and regulations, contractual defaults, fraud or suspected fraud, and allegations of fraud that may affect the financial statements.",
-        "All known actual or possible litigation and claims have been disclosed and appropriately considered in the financial statements.",
-        "All events after the reporting date that require adjustment or disclosure have been adjusted or disclosed as subsequent events.",
-        "Management has assessed the entity's ability to continue as a going concern and has disclosed all matters that may cast significant doubt on that assessment.",
+        (
+            "Management confirms, to the best of its knowledge and belief after making "
+            "appropriate enquiries, that it is responsible for the preparation and fair "
+            "presentation of the financial statements in accordance with the applicable "
+            "financial reporting framework."
+        ),
+        (
+            "Management has provided complete books of account, trial balance, supporting "
+            "schedules, records, documents, explanations, and unrestricted access to persons "
+            "and information relevant to the engagement."
+        ),
+        (
+            "All transactions have been recorded in the accounting records and reflected in "
+            "the financial statements. Accounting policies, estimates, and judgements used in "
+            "preparing the financial statements are reasonable and consistently applied."
+        ),
+        (
+            "Management has disclosed all known actual or possible non-compliance with laws "
+            "and regulations, contractual defaults, fraud or suspected fraud, and allegations "
+            "of fraud that may affect the financial statements."
+        ),
+        (
+            "All known actual or possible litigation and claims have been disclosed and "
+            "appropriately considered in the financial statements."
+        ),
+        (
+            "All events after the reporting date that require adjustment or disclosure have "
+            "been adjusted or disclosed as subsequent events."
+        ),
+        (
+            "Management has assessed the entity's ability to continue as a going concern and "
+            "has disclosed all matters that may cast significant doubt on that assessment."
+        ),
     ]
     if _has_inventory(notes):
         paragraphs.append(
-            "Management confirms that inventory quantities and valuation records have been reviewed and are stated at the lower of cost and net realisable value where applicable."
+            "Management confirms that inventory quantities and valuation records have been "
+            "reviewed and are stated at the lower of cost and net realisable value where "
+            "applicable."
         )
     if _has_cash(notes):
         paragraphs.append(
-            "Management confirms that cash and bank balances are supported by books, bank statements, and cash records available to the entity."
+            "Management confirms that cash and bank balances are supported by books, bank "
+            "statements, and cash records available to the entity."
         )
     if _has_related_party(notes):
         paragraphs.append(
-            "Management confirms that related party relationships, transactions, balances, and terms have been disclosed to the preparer."
+            "Management confirms that related party relationships, transactions, balances, "
+            "and terms have been disclosed to the preparer."
         )
     paragraphs.extend(
         [
-            "Management confirms that assets are owned or controlled by the entity, liabilities and obligations known to management have been recorded or disclosed, and commitments and contingencies have been communicated for appropriate disclosure.",
-            "This draft is generated from engagement data for management confirmation and is not an audit opinion.",
+            (
+                "Management confirms that assets are owned or controlled by the entity, "
+                "liabilities and obligations known to management have been recorded or "
+                "disclosed, and commitments and contingencies have been communicated for "
+                "appropriate disclosure."
+            ),
+            (
+                "This draft is generated from engagement data for management confirmation "
+                "and is not an audit opinion."
+            ),
             "",
             f"For {name}",
             "",

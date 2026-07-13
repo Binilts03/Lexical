@@ -251,9 +251,7 @@ def _schedule_row(row: NoteScheduleInput) -> dict:
         "icai_subclassification": row.icai_subclassification,
         "current_year": float(row.closing_balance),
         "previous_year": (
-            float(row.previous_year_balance)
-            if row.previous_year_balance is not None
-            else None
+            float(row.previous_year_balance) if row.previous_year_balance is not None else None
         ),
         "confirmed": row.confirmed,
         "requires_review": row.requires_review,
@@ -342,7 +340,9 @@ def _note_5_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> dic
         errors.append(
             {
                 "code": "NOTE_5_BORROWING_SCHEDULE_REQUIRED",
-                "message": "Note 5 classified borrowings require a borrowing schedule before final export.",
+                "message": (
+                    "Note 5 classified borrowings require a borrowing schedule before final export."
+                ),
             }
         )
     for index, row in enumerate(borrowings, start=1):
@@ -379,8 +379,7 @@ def _note_5_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> dic
             {
                 "code": "NOTE_5_BORROWING_RECONCILIATION_FAILED",
                 "message": (
-                    "Note 5 borrowing schedule must reconcile to "
-                    "classified borrowing balances."
+                    "Note 5 borrowing schedule must reconcile to classified borrowing balances."
                 ),
             }
         )
@@ -460,8 +459,7 @@ def _note_6_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> dic
         errors = _signed_reconciliation_errors(
             code="NOTE_6_DEFERRED_TAX_RECONCILIATION_FAILED",
             message=(
-                "Note 6 deferred tax schedule must reconcile to classified "
-                "deferred tax balances."
+                "Note 6 deferred tax schedule must reconcile to classified deferred tax balances."
             ),
             scheduled_total=net_closing,
             classified_total=_sum_balances(rows),
@@ -480,10 +478,7 @@ def _note_6_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> dic
 def _deferred_tax_section(raw_section: Any, categories: tuple[str, ...]) -> dict:
     if not isinstance(raw_section, dict):
         raw_section = {}
-    return {
-        category: _deferred_tax_row(raw_section.get(category, {}))
-        for category in categories
-    }
+    return {category: _deferred_tax_row(raw_section.get(category, {})) for category in categories}
 
 
 def _deferred_tax_row(raw_row: Any) -> dict:
@@ -917,10 +912,7 @@ def _note_13_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> di
             errors.append(
                 {
                     "code": "NOTE_13_LOAN_ADVANCE_DESCRIPTION_REQUIRED",
-                    "message": (
-                        "Note 13 loan/advance row "
-                        f"{index} requires description."
-                    ),
+                    "message": (f"Note 13 loan/advance row {index} requires description."),
                 }
             )
         buckets[bucket][category] += amount
@@ -941,8 +933,7 @@ def _note_13_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> di
         _reconciliation_errors(
             code="NOTE_13_RECONCILIATION_FAILED",
             message=(
-                "Note 13 loans and advances must reconcile to classified loan "
-                "and advance balances."
+                "Note 13 loans and advances must reconcile to classified loan and advance balances."
             ),
             scheduled_total=scheduled_total,
             classified_total=abs(_sum_balances(rows)),
@@ -1080,8 +1071,7 @@ def _note_11_payload(
             {
                 "code": "NOTE_11_PPE_RECONCILIATION_FAILED",
                 "message": (
-                    "Note 11 PPE net block must reconcile to classified "
-                    "fixed asset balances."
+                    "Note 11 PPE net block must reconcile to classified fixed asset balances."
                 ),
             }
         )
@@ -1161,8 +1151,7 @@ def _note_12_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> di
     for index, row in enumerate(manual_investment_rows, start=1):
         raw_section = str(row.get("section", "")).strip().lower()
         if (
-            _decimal(row.get("book_value_cy"))
-            or _decimal(row.get("provision_for_diminution_cy"))
+            _decimal(row.get("book_value_cy")) or _decimal(row.get("provision_for_diminution_cy"))
         ) and not str(row.get("description", "")).strip():
             errors.append(
                 {
@@ -1189,8 +1178,7 @@ def _note_12_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> di
     )
     scheduled_total = sum(
         (
-            _decimal(row["book_value_cy"])
-            - _decimal(row["provision_for_diminution_cy"])
+            _decimal(row["book_value_cy"]) - _decimal(row["provision_for_diminution_cy"])
             for row in investments
         ),
         Decimal("0.00"),
@@ -1198,9 +1186,7 @@ def _note_12_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> di
     errors.extend(
         _reconciliation_errors(
             code="NOTE_12_INVESTMENT_RECONCILIATION_FAILED",
-            message=(
-                "Note 12 investments must reconcile to classified investment balances."
-            ),
+            message=("Note 12 investments must reconcile to classified investment balances."),
             scheduled_total=scheduled_total,
             classified_total=abs(_sum_balances(rows)),
         )
@@ -1238,9 +1224,7 @@ def _investment_row(row: dict) -> dict:
         "book_value_cy": float(_decimal(row.get("book_value_cy"))),
         "book_value_py": _optional_float(row.get("book_value_py")),
         "market_value_cy": _optional_float(row.get("market_value_cy")),
-        "provision_for_diminution_cy": float(
-            _decimal(row.get("provision_for_diminution_cy"))
-        ),
+        "provision_for_diminution_cy": float(_decimal(row.get("provision_for_diminution_cy"))),
         "partnership_firm_details": row.get("partnership_firm_details") or None,
         "source": str(row.get("source", "manual")),
     }
@@ -1291,8 +1275,7 @@ def _investment_section_totals(investments: list[dict]) -> dict:
         for quotation in INVESTMENT_QUOTATION_TYPES:
             section_total = sum(
                 (
-                    _decimal(row["book_value_cy"])
-                    - _decimal(row["provision_for_diminution_cy"])
+                    _decimal(row["book_value_cy"]) - _decimal(row["provision_for_diminution_cy"])
                     for row in investments
                     if row["section"] == section and row["quotation"] == quotation
                 ),
@@ -1319,11 +1302,7 @@ def _investment_aggregate_disclosures(
     if not isinstance(raw_disclosures, dict):
         raw_disclosures = {}
     quoted_amount = sum(
-        (
-            _decimal(row["book_value_cy"])
-            for row in investments
-            if row["quotation"] == "quoted"
-        ),
+        (_decimal(row["book_value_cy"]) for row in investments if row["quotation"] == "quoted"),
         Decimal("0.00"),
     )
     quoted_market_value = sum(
@@ -1335,11 +1314,7 @@ def _investment_aggregate_disclosures(
         Decimal("0.00"),
     )
     unquoted_amount = sum(
-        (
-            _decimal(row["book_value_cy"])
-            for row in investments
-            if row["quotation"] == "unquoted"
-        ),
+        (_decimal(row["book_value_cy"]) for row in investments if row["quotation"] == "unquoted"),
         Decimal("0.00"),
     )
     diminution = sum(
@@ -1347,9 +1322,7 @@ def _investment_aggregate_disclosures(
         Decimal("0.00"),
     )
     return {
-        "quoted_amount_cy": float(
-            _decimal(raw_disclosures.get("quoted_amount_cy", quoted_amount))
-        ),
+        "quoted_amount_cy": float(_decimal(raw_disclosures.get("quoted_amount_cy", quoted_amount))),
         "quoted_market_value_cy": float(
             _decimal(raw_disclosures.get("quoted_market_value_cy", quoted_market_value))
         ),
@@ -1391,8 +1364,7 @@ def _note_15_payload(
             {
                 "code": "NOTE_15_INVENTORY_RECONCILIATION_FAILED",
                 "message": (
-                    "Note 15 inventory breakup must reconcile to classified "
-                    "inventory balances."
+                    "Note 15 inventory breakup must reconcile to classified inventory balances."
                 ),
             }
         )
@@ -1546,10 +1518,7 @@ def _receivables_ageing_payload(
         }
         bills: list[dict] = []
     else:
-        sections = {
-            bucket: _empty_receivable_section()
-            for bucket in RECEIVABLE_BUCKETS.values()
-        }
+        sections = {bucket: _empty_receivable_section() for bucket in RECEIVABLE_BUCKETS.values()}
         bills = []
         for bill in receivable_bills:
             bucket = RECEIVABLE_BUCKETS.get(
@@ -1625,12 +1594,8 @@ def _receivable_section_payload(raw_section: Any) -> dict:
     if not isinstance(raw_section, dict):
         raw_section = {}
     return {
-        "secured_considered_good": float(
-            _decimal(raw_section.get("secured_considered_good"))
-        ),
-        "unsecured_considered_good": float(
-            _decimal(raw_section.get("unsecured_considered_good"))
-        ),
+        "secured_considered_good": float(_decimal(raw_section.get("secured_considered_good"))),
+        "unsecured_considered_good": float(_decimal(raw_section.get("unsecured_considered_good"))),
         "doubtful": float(_decimal(raw_section.get("doubtful"))),
     }
 
@@ -1661,9 +1626,7 @@ OTHER_BANK_BALANCE_CATEGORIES = (
 
 def _note_17_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> dict:
     cash_equivalents = {category: Decimal("0.00") for category in CASH_EQUIVALENT_CATEGORIES}
-    other_bank_balances = {
-        category: Decimal("0.00") for category in OTHER_BANK_BALANCE_CATEGORIES
-    }
+    other_bank_balances = {category: Decimal("0.00") for category in OTHER_BANK_BALANCE_CATEGORIES}
     details: list[dict] = []
     for row in rows:
         section, category = _cash_bank_category(row)
@@ -1694,8 +1657,7 @@ def _note_17_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> di
     errors = _reconciliation_errors(
         code="NOTE_17_RECONCILIATION_FAILED",
         message=(
-            "Note 17 cash and bank balances must reconcile to classified "
-            "cash and bank balances."
+            "Note 17 cash and bank balances must reconcile to classified cash and bank balances."
         ),
         scheduled_total=scheduled_total,
         classified_total=abs(_sum_balances(rows)),
@@ -1898,9 +1860,7 @@ def _note_21_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> di
     for category in material_categories:
         stock_purchase_categories[category] = 0.0
     stock_purchase_details = [
-        detail
-        for detail in purchase_details
-        if detail.get("category") not in material_categories
+        detail for detail in purchase_details if detail.get("category") not in material_categories
     ]
     material_total = sum(
         (_decimal(row["consumption_cy"]) for row in material_consumed.values()),
@@ -2004,8 +1964,7 @@ def _note_22_payload(
             {
                 "code": "NOTE_22_INVENTORY_CHANGE_RECONCILIATION_FAILED",
                 "message": (
-                    "Note 22 changes in inventories must reconcile to "
-                    "classified inventory change."
+                    "Note 22 changes in inventories must reconcile to classified inventory change."
                 ),
             }
         )
@@ -2026,12 +1985,10 @@ def _inventory_change_payload(
     categories = ("stock_in_trade", "work_in_progress", "finished_goods")
     if isinstance(raw_change, dict):
         opening = {
-            category: _decimal(raw_change.get(f"{category}_opening_cy"))
-            for category in categories
+            category: _decimal(raw_change.get(f"{category}_opening_cy")) for category in categories
         }
         closing = {
-            category: _decimal(raw_change.get(f"{category}_closing_cy"))
-            for category in categories
+            category: _decimal(raw_change.get(f"{category}_closing_cy")) for category in categories
         }
     else:
         opening = {category: Decimal("0.00") for category in categories}
@@ -2238,11 +2195,7 @@ def _note_26_payload(
         manual_category="miscellaneous",
     )
     threshold = max(revenue_total * Decimal("0.01"), Decimal("100000.00"))
-    threshold_items = [
-        detail
-        for detail in details
-        if _decimal(detail["amount_cy"]) > threshold
-    ]
+    threshold_items = [detail for detail in details if _decimal(detail["amount_cy"]) > threshold]
     threshold_disclosures = _note_26_threshold_disclosures_payload(
         manual_schedule.get("threshold_disclosures", []),
     )
@@ -2478,9 +2431,7 @@ def _related_party_details_payload(raw_details: Any) -> dict:
         ],
         "transactions": _related_party_transaction_rows(raw_details.get("transactions", [])),
         "outstanding_balances": _amount_rows(raw_details.get("outstanding_balances", [])),
-        "doubtful_debt_provisions": _amount_rows(
-            raw_details.get("doubtful_debt_provisions", [])
-        ),
+        "doubtful_debt_provisions": _amount_rows(raw_details.get("doubtful_debt_provisions", [])),
         "write_offs": _amount_rows(raw_details.get("write_offs", [])),
     }
 
@@ -2499,8 +2450,10 @@ def _related_party_transaction_rows(value: Any) -> list[dict]:
 
 def _related_party_detail_errors(details: dict) -> list[dict[str, str]]:
     if not details.get("applicable") or details.get("as18_exempt"):
-        if details.get("applicable") and details.get("as18_exempt") and not details.get(
-            "as18_exemption_basis"
+        if (
+            details.get("applicable")
+            and details.get("as18_exempt")
+            and not details.get("as18_exemption_basis")
         ):
             return [
                 {
@@ -2540,9 +2493,7 @@ def _related_party_detail_errors(details: dict) -> list[dict[str, str]]:
             errors.append(
                 {
                     "code": "NOTE_28_TRANSACTION_ROW_INCOMPLETE",
-                    "message": (
-                        f"Note 28 transaction row {index} requires party name and nature."
-                    ),
+                    "message": (f"Note 28 transaction row {index} requires party name and nature."),
                 }
             )
     for row_key, rows in (
@@ -2661,8 +2612,10 @@ def _segment_rows(value: Any) -> list[dict]:
 
 def _segment_information_errors(details: dict) -> list[dict[str, str]]:
     if not details.get("applicable") or details.get("as17_exempt"):
-        if details.get("applicable") and details.get("as17_exempt") and not details.get(
-            "as17_exemption_basis"
+        if (
+            details.get("applicable")
+            and details.get("as17_exempt")
+            and not details.get("as17_exemption_basis")
         ):
             return [
                 {
@@ -2700,9 +2653,7 @@ def _amount_row_description_errors(
     return [
         {
             "code": f"NOTE_{note_number}_{row_key.upper()}_ROW_INCOMPLETE",
-            "message": (
-                f"Note {note_number} {row_key} row {index} requires a description."
-            ),
+            "message": (f"Note {note_number} {row_key} row {index} requires a description."),
         }
         for index, row in enumerate(rows, start=1)
         if isinstance(row, dict) and not str(row.get("description") or "").strip()
@@ -2890,9 +2841,7 @@ def _owner_account_payload(raw_schedule: Any) -> dict:
     if not isinstance(raw_schedule, dict):
         raw_schedule = {}
     partners = [
-        _owner_row(row)
-        for row in raw_schedule.get("partners", [])
-        if isinstance(row, dict)
+        _owner_row(row) for row in raw_schedule.get("partners", []) if isinstance(row, dict)
     ]
     total_closing_cy = raw_schedule.get("total_closing_cy")
     if total_closing_cy is None:

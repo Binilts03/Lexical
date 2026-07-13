@@ -343,9 +343,7 @@ def test_official_workbook_sections_write_source_backed_note_cells() -> None:
                         "closing_inventory_cy": 200,
                     },
                 },
-                "purchases_of_stock_in_trade": {
-                    "categories": {"stock_in_trade": 4500}
-                },
+                "purchases_of_stock_in_trade": {"categories": {"stock_in_trade": 4500}},
             },
             "note_22": {
                 "inventories": {

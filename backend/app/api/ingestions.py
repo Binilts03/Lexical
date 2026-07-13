@@ -115,7 +115,7 @@ async def create_ingestion(
     require_mutable_engagement(session, tenant_id=tenant_id, engagement_id=engagement_id)
     if source_channel == SourceChannel.ZOHO_API:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Zoho API imports must use a connected Zoho workflow, not file upload.",
         )
     if current_user.user_id != imported_by:
@@ -195,7 +195,7 @@ async def create_tally_package_ingestion(
         if upload is not None:
             if len(files) >= get_settings().max_tally_package_files:
                 raise HTTPException(
-                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
                     detail="Tally package contains more files than the configured limit.",
                 )
             filename = upload.filename or f"{role.lower()}.xml"
@@ -212,7 +212,7 @@ async def create_tally_package_ingestion(
         )
     except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from exc
     return _raw_ingestion_response(ingestion, session=session)
@@ -264,7 +264,7 @@ def process_ingestion(
         )
     except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from exc
 

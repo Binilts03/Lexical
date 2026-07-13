@@ -6,6 +6,8 @@ cd "$ROOT"
 
 PYTHON_BIN="${PYTHON_BIN:-python}"
 "$PYTHON_BIN" -m pytest backend/tests -q -p no:cacheprovider --basetemp=.tmp/pytest-agent
+"$PYTHON_BIN" -m ruff check backend
+"$PYTHON_BIN" -m ruff format --check backend
 npm --prefix frontend test
 npm --prefix frontend run build
 

@@ -124,13 +124,12 @@ def test_tally_xml_package_processes_to_final_icai_xlsx_workbook() -> None:
     )
     assert canonical_state["source_data"]["stock_summary"][0]["item_name"] == "Finished Goods"
     assert canonical_state["source_data"]["trade_payables_billwise"][0]["is_msme"] is True
-    assert canonical_state["notes"]["note_9"]["trade_payables"]["other_creditors_total_cy"] == (
-        0.0
-    )
+    assert canonical_state["notes"]["note_9"]["trade_payables"]["other_creditors_total_cy"] == (0.0)
     assert canonical_state["notes"]["note_9"]["trade_payables"]["msme_total_cy"] == 2500.0
-    assert canonical_state["notes"]["note_9"]["trade_payables"]["source_bills"][0][
-        "party_name"
-    ] == "Beta Supplier"
+    assert (
+        canonical_state["notes"]["note_9"]["trade_payables"]["source_bills"][0]["party_name"]
+        == "Beta Supplier"
+    )
 
     export = generate_engagement_export(
         session,
@@ -235,27 +234,24 @@ def test_official_shape_tally_xml_package_produces_icai_xlsx_workbook() -> None:
         tenant_id=tenant_id,
         engagement_id=engagement_id,
     )
-    blocker_codes = {
-        blocker["code"] for blocker in canonical_state["validations"]["hard_blockers"]
-    }
+    blocker_codes = {blocker["code"] for blocker in canonical_state["validations"]["hard_blockers"]}
     assert blocker_codes == set()
     assert canonical_state["export"]["ready_for_final"] is True
     assert canonical_state["source_data"]["import_log"][0]["format"] == "TALLY_XML"
-    assert canonical_state["source_data"]["trade_receivables_billwise"][0][
-        "party_name"
-    ] == "Alpha Customer"
+    assert (
+        canonical_state["source_data"]["trade_receivables_billwise"][0]["party_name"]
+        == "Alpha Customer"
+    )
     assert canonical_state["source_data"]["trade_payables_billwise"][0]["is_msme"] is True
     assert canonical_state["notes"]["note_5"]["long_term_total_cy"] == 70000.0
     assert canonical_state["notes"]["note_5"]["short_term_total_cy"] == 15000.0
     assert canonical_state["notes"]["note_6"]["net_deferred_tax_liability_cy"] == 2000.0
     assert canonical_state["notes"]["note_7"]["categories"]["advances_from_customers"] == 8000.0
-    assert canonical_state["notes"]["note_11"]["tangible_assets"]["total"][
-        "net_block_cy"
-    ] == 80000.0
+    assert (
+        canonical_state["notes"]["note_11"]["tangible_assets"]["total"]["net_block_cy"] == 80000.0
+    )
     assert canonical_state["notes"]["note_22"]["change_in_inventory_cy"] == -200.0
-    assert canonical_state["notes"]["note_26"]["auditors_remuneration"][
-        "total_cy"
-    ] == 15000.0
+    assert canonical_state["notes"]["note_26"]["auditors_remuneration"]["total_cy"] == 15000.0
 
     export = generate_engagement_export(
         session,
@@ -345,15 +341,14 @@ def test_zoho_mock_package_processes_to_final_icai_xlsx_after_review() -> None:
         engagement_id=engagement_id,
     )
     assert canonical_state["source_data"]["import_log"][0]["format"] == "ZOHO_API"
-    assert canonical_state["source_data"]["import_log"][0]["source_files"][0][
-        "file_role"
-    ] == "ZOHO_JSON"
+    assert (
+        canonical_state["source_data"]["import_log"][0]["source_files"][0]["file_role"]
+        == "ZOHO_JSON"
+    )
     assert canonical_state["source_data"]["trade_payables_billwise"][0]["is_msme"] is True
     assert canonical_state["source_data"]["zoho_asset_references"][0]["asset_name"] == "Laptop"
     assert canonical_state["notes"]["note_9"]["trade_payables"]["msme_total_cy"] == 2500.0
-    assert canonical_state["notes"]["note_9"]["trade_payables"][
-        "other_creditors_total_cy"
-    ] == 0.0
+    assert canonical_state["notes"]["note_9"]["trade_payables"]["other_creditors_total_cy"] == 0.0
 
     export = generate_engagement_export(
         session,
@@ -474,9 +469,7 @@ def _complete_official_tally_fixture_state(
         is_first_year=bool(raw_state["is_first_year"]),
         is_msme=bool(raw_state["is_msme"]),
         as18_as28_exempt=bool(raw_state["as18_as28_exempt"]),
-        as22_deferred_tax_exemption_availed=bool(
-            raw_state["as22_deferred_tax_exemption_availed"]
-        ),
+        as22_deferred_tax_exemption_availed=bool(raw_state["as22_deferred_tax_exemption_availed"]),
         cash_flow_included=bool(raw_state["cash_flow_included"]),
         preparation_profile={
             "ownership": {
@@ -582,8 +575,7 @@ def _complete_minimum_final_export_state(
             ),
             "tax_policy": "Current tax is provided as per applicable income-tax law.",
             "provisions_policy": (
-                "Provisions are recognised when a present obligation can be "
-                "reliably estimated."
+                "Provisions are recognised when a present obligation can be reliably estimated."
             ),
         },
         schedules={
@@ -779,9 +771,7 @@ def _assert_final_workbook(
 
 def _assert_generated_workbook_uses_icai_template_source(content: bytes) -> None:
     with ZipFile(BytesIO(content)) as archive:
-        assert not any(
-            name.startswith("xl/externalLinks/") for name in archive.namelist()
-        )
+        assert not any(name.startswith("xl/externalLinks/") for name in archive.namelist())
     generated = load_workbook(BytesIO(content), data_only=False)
     official = _load_official_icai_template()
     for defined_name_key in list(generated.defined_names):
@@ -793,8 +783,7 @@ def _assert_generated_workbook_uses_icai_template_source(content: bytes) -> None
     assert generated.sheetnames[: len(official.sheetnames)] == official.sheetnames
     assert generated["Balance Sheet"]["D24"].value == official["Balance Sheet"]["D24"].value
     assert (
-        generated["Notes to BS 4 to 6"]["B15"].value
-        == official["Notes to BS 4 to 6"]["B15"].value
+        generated["Notes to BS 4 to 6"]["B15"].value == official["Notes to BS 4 to 6"]["B15"].value
     )
     assert (
         generated["Notes to P & L 19 to 26"]["B88"].value
@@ -819,12 +808,14 @@ def _assert_generated_workbook_uses_icai_template_source(content: bytes) -> None
         assert generated_sheet.page_setup.orientation == official_sheet.page_setup.orientation
         assert generated_sheet.page_setup.fitToHeight == official_sheet.page_setup.fitToHeight
         assert generated_sheet.page_setup.fitToWidth == official_sheet.page_setup.fitToWidth
-        assert generated_sheet.column_dimensions["A"].width == official_sheet.column_dimensions[
-            "A"
-        ].width
-        assert generated_sheet.column_dimensions["B"].width == official_sheet.column_dimensions[
-            "B"
-        ].width
+        assert (
+            generated_sheet.column_dimensions["A"].width
+            == official_sheet.column_dimensions["A"].width
+        )
+        assert (
+            generated_sheet.column_dimensions["B"].width
+            == official_sheet.column_dimensions["B"].width
+        )
         assert len(generated_sheet.merged_cells.ranges) == len(official_sheet.merged_cells.ranges)
 
 

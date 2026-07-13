@@ -322,9 +322,7 @@ def _parse_bills(
         if not party_name or amount is None:
             continue
         bill_date = (
-            _text(element, "BILLDATE")
-            or _text(element, "DATE")
-            or _ancestor_text(element, "DATE")
+            _text(element, "BILLDATE") or _text(element, "DATE") or _ancestor_text(element, "DATE")
         )
         bills.append(
             make_bill_outstanding(
@@ -421,8 +419,7 @@ def _block_failed_tally_response(root: etree._Element) -> None:
         return
     code = _descendant_text(root, "CODE")
     description = (
-        _descendant_text(root, "DESC")
-        or "TallyPrime reported that the XML request failed."
+        _descendant_text(root, "DESC") or "TallyPrime reported that the XML request failed."
     )
     suffix = f" Code: {code}." if code else ""
     hard_block(

@@ -271,7 +271,9 @@ def _billing_status_response(
                 currency=settings.razorpay_currency,
                 label="Annual",
             ),
-        ] if settings.razorpay_enabled else [],
+        ]
+        if settings.razorpay_enabled
+        else [],
     )
 
 

@@ -201,12 +201,18 @@ def test_zoho_callback_import_persists_connected_source_package(monkeypatch) -> 
         ("Capital Account", 5000),
         ("Cash", -5000),
     ]
-    assert session.scalar(select(BillOutstandingRecord).where(
-        BillOutstandingRecord.direction == "RECEIVABLE"
-    )).party_name == "Alpha Customer"
-    assert session.scalar(select(BillOutstandingRecord).where(
-        BillOutstandingRecord.direction == "PAYABLE"
-    )).is_msme is True
+    assert (
+        session.scalar(
+            select(BillOutstandingRecord).where(BillOutstandingRecord.direction == "RECEIVABLE")
+        ).party_name
+        == "Alpha Customer"
+    )
+    assert (
+        session.scalar(
+            select(BillOutstandingRecord).where(BillOutstandingRecord.direction == "PAYABLE")
+        ).is_msme
+        is True
+    )
     assert session.scalar(select(ZohoAssetReferenceRecord)).asset_name == "Laptop"
 
 

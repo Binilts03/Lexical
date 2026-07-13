@@ -89,7 +89,9 @@ def test_me_returns_current_user_and_firm_context_from_bearer_token() -> None:
             "/auth/login",
             json={"email": "ca@example.test", "password": "correct-password"},
         ).json()
-        response = client.get("/auth/me", headers={"Authorization": f"Bearer {tokens['access_token']}"})
+        response = client.get(
+            "/auth/me", headers={"Authorization": f"Bearer {tokens['access_token']}"}
+        )
     finally:
         app.dependency_overrides.clear()
 
