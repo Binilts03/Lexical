@@ -1,5 +1,5 @@
 import type { Dispatch, SetStateAction } from "react";
-import { ArrowRight, Scale } from "lucide-react";
+import { ArrowRight, Scale, Loader2 } from "lucide-react";
 import { Alert, Field } from "../components/Primitives";
 import { canCreateClient, constitutionOptions, defaultClientForm, defaultTeamForm, statementBasisOptions, type FirmProfile } from "../workflow/model";
 
@@ -75,7 +75,7 @@ export function AuthPage({
                 <Field label="Password" type="password" value={authForm.password} onChange={(value) => setAuthForm((current) => ({ ...current, password: value }))} />
               </div>
               <button className="primary" disabled={busy || !authForm.email || !authForm.password} type="submit">
-                {busy ? "Signing in..." : <>Sign in <ArrowRight size={16} /></>}
+                {busy ? <><Loader2 className="spin-anim" size={16} /> Signing in...</> : <>Sign in <ArrowRight size={16} /></>}
               </button>
             </form>
             <div className="auth-switch">
@@ -145,7 +145,7 @@ export function AuthPage({
               ) : null}
             </div>
             <button className="primary" disabled={busy || !canCreateClient(firm, clientForm, teamForm)} type="submit">
-              {busy ? "Creating..." : "Create engagement"}
+              {busy ? <><Loader2 className="spin-anim" size={16} /> Creating...</> : "Create engagement"}
             </button>
           </form>
             <div className="auth-switch">
