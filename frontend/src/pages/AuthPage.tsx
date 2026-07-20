@@ -1,4 +1,4 @@
-import type { Dispatch, SetStateAction } from "react";
+import React, { useState, type Dispatch, type SetStateAction } from "react";
 import { ArrowRight, Scale, Loader2 } from "lucide-react";
 import { Alert, Field } from "../components/Primitives";
 import { canCreateClient, constitutionOptions, defaultClientForm, defaultTeamForm, statementBasisOptions, type FirmProfile } from "../workflow/model";
@@ -41,6 +41,8 @@ export function AuthPage({
   setTeamForm,
   teamForm,
 }: AuthPageProps) {
+  const [signupStep, setSignupStep] = useState(1);
+
   const handleSignInSubmit = (event: SubmitEvent) => {
     event.preventDefault();
     if (!busy && authForm.email && authForm.password) onSignIn();
@@ -51,113 +53,157 @@ export function AuthPage({
   };
 
   return (
-    <main className="auth-page">
-      <section className="auth-shell" aria-label="Account access">
-        <div className="auth-brand">
-          <span className="brand-mark" aria-hidden="true"><Scale size={19} /></span>
-          <span>
-            <strong><span>Lex</span>ical</strong>
-            <small>Developed by CA Binil Thomas Scaria</small>
-          </span>
+    <main className="auth-premium">
+      <div className="auth-premium-hero">
+        <div className="auth-premium-brand">
+          <Scale size={28} strokeWidth={1.5} />
+          <span>Lexical</span>
         </div>
-        {mode === "login" ? (
-          <div className="auth-grid single">
-            <form
-              className="panel auth-card auth-primary-card"
-              onSubmit={handleSignInSubmit}
-            >
-              <p className="eyebrow">Firm workspace</p>
-              <h1>Sign in</h1>
-              <p className="muted">Open your client engagements, source imports, draft reviews, and final outputs.</p>
-              {error ? <Alert tone="error">{error}</Alert> : null}
-              <div className="auth-fields">
-                <Field label="Email" value={authForm.email} onChange={(value) => setAuthForm((current) => ({ ...current, email: value }))} />
-                <Field label="Password" type="password" value={authForm.password} onChange={(value) => setAuthForm((current) => ({ ...current, password: value }))} />
-              </div>
-              <button className="primary" disabled={busy || !authForm.email || !authForm.password} type="submit">
-                {busy ? <><Loader2 className="spin-anim" size={16} /> Signing in...</> : <>Sign in <ArrowRight size={16} /></>}
-              </button>
-            </form>
-            <div className="auth-switch">
-              <span>
-                <small>New firm workspace?</small>
-                <h2>Sign up</h2>
-              </span>
-              <button onClick={onOpenSignup} type="button">Sign up <ArrowRight size={16} /></button>
-            </div>
-          </div>
-        ) : (
-          <div className="auth-grid setup">
-          <form
-            className="panel auth-card auth-signup-card"
-            onSubmit={handleSignupSubmit}
-          >
-            <p className="eyebrow">First engagement</p>
-            <h1>Sign up</h1>
-            <p className="muted">Set up the firm admin, client, reporting period, statement basis, and optional reviewer.</p>
-            {error ? <Alert tone="error">{error}</Alert> : null}
-            <div className="field-grid">
-              <Field label="Firm" value={firm.firmName} onChange={(value) => setFirm((current) => ({ ...current, firmName: value }))} />
-              <Field label="Firm admin" value={firm.adminName} onChange={(value) => setFirm((current) => ({ ...current, adminName: value }))} />
-              <Field label="Admin email" value={firm.adminEmail} onChange={(value) => setFirm((current) => ({ ...current, adminEmail: value }))} />
-              <Field label="Admin password" type="password" value={firm.adminPassword} onChange={(value) => setFirm((current) => ({ ...current, adminPassword: value }))} />
-              <Field label="Client" value={clientForm.clientName} onChange={(value) => setClientForm((current) => ({ ...current, clientName: value }))} />
-              <label className="field">
-                <span>Constitution</span>
-                <select value={clientForm.constitution} onChange={(event: { target: { value: string } }) => setClientForm((current) => ({ ...current, constitution: event.target.value }))}>
-                  {constitutionOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                </select>
-              </label>
-              <label className="field">
-                <span>Statement basis</span>
-                <select value={clientForm.statementBasis} onChange={(event: { target: { value: typeof clientForm.statementBasis } }) => setClientForm((current) => ({ ...current, statementBasis: event.target.value }))}>
-                  {statementBasisOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                </select>
-              </label>
-              <label className="field">
-                <span>Financial year / period</span>
-                <select
-                  value={`${clientForm.periodStart}|${clientForm.periodEnd}`}
-                  onChange={(event: { target: { value: string } }) => {
-                    const [periodStart, periodEnd] = event.target.value.split("|");
-                    setClientForm((current) => ({ ...current, periodEnd, periodStart }));
-                  }}
-                >
-                  <option value="2026-04-01|2027-03-31">FY 2026-27</option>
-                  <option value="2025-04-01|2026-03-31">FY 2025-26</option>
-                  <option value="2024-04-01|2025-03-31">FY 2024-25</option>
-                </select>
-              </label>
-              <label className="check-row">
-                <input
-                  checked={teamForm.reviewerRequired}
-                  onChange={(event: { target: { checked: boolean } }) => setTeamForm((current) => ({ ...current, reviewerRequired: event.target.checked }))}
-                  type="checkbox"
-                />
-                Reviewer required
-              </label>
-              {teamForm.reviewerRequired ? (
-                <>
-                  <Field label="Reviewer" value={teamForm.reviewerName} onChange={(value) => setTeamForm((current) => ({ ...current, reviewerName: value }))} />
-                  <Field label="Reviewer email" value={teamForm.reviewerEmail} onChange={(value) => setTeamForm((current) => ({ ...current, reviewerEmail: value }))} />
-                  <Field label="Reviewer password" type="password" value={teamForm.reviewerPassword} onChange={(value) => setTeamForm((current) => ({ ...current, reviewerPassword: value }))} />
-                </>
-              ) : null}
-            </div>
-            <button className="primary" disabled={busy || !canCreateClient(firm, clientForm, teamForm)} type="submit">
-              {busy ? <><Loader2 className="spin-anim" size={16} /> Creating...</> : "Create engagement"}
-            </button>
-          </form>
-            <div className="auth-switch">
-              <span>
-                <small>Existing firm user?</small>
-                <h2>Existing user</h2>
-              </span>
-              <button onClick={onOpenLogin} type="button">Go to login</button>
-            </div>
-          </div>
-        )}
-      </section>
+        <div className="auth-premium-hero-content">
+          <h2>Modern financial statement preparation.</h2>
+          <p>Streamlined workflows for chartered accountants, ensuring accuracy, compliance, and speed.</p>
+        </div>
+        <div className="auth-premium-hero-footer">
+          <small>Developed by CA Binil Thomas Scaria</small>
+        </div>
+      </div>
+      
+      <div className="auth-premium-content">
+        <div className="auth-premium-form-container">
+          {mode === "login" ? (
+             <form onSubmit={handleSignInSubmit}>
+                <div className="auth-premium-header">
+                  <h1>Welcome back</h1>
+                  <p className="muted">Enter your credentials to access your firm workspace.</p>
+                </div>
+                {error ? <Alert tone="error">{error}</Alert> : null}
+                <div className="auth-premium-fields">
+                  <Field label="Email" value={authForm.email} onChange={(value) => setAuthForm((current) => ({ ...current, email: value }))} />
+                  <Field label="Password" type="password" value={authForm.password} onChange={(value) => setAuthForm((current) => ({ ...current, password: value }))} />
+                </div>
+                <button className="primary" disabled={busy || !authForm.email || !authForm.password} type="submit">
+                  {busy ? <Loader2 className="spin-anim" size={16} /> : null}
+                  {busy ? "Signing in..." : "Sign in"}
+                </button>
+                <div className="auth-premium-switch">
+                  Don't have a workspace? <button onClick={() => { setSignupStep(1); onOpenSignup(); }} type="button">Sign up</button>
+                </div>
+             </form>
+          ) : (
+             <form onSubmit={handleSignupSubmit}>
+                <div className="auth-premium-header">
+                  <h1>Create workspace</h1>
+                  <p className="muted">Set up your firm and first engagement.</p>
+                </div>
+                
+                {signupStep === 1 && (
+                  <div className="auth-premium-step">
+                    <div className="premium-step-indicator">
+                      <div className="premium-step-dot active" />
+                      <div className="premium-step-dot" />
+                      <div className="premium-step-dot" />
+                    </div>
+                    {error ? <Alert tone="error">{error}</Alert> : null}
+                    <div className="auth-premium-fields">
+                      <Field label="Firm Name" value={firm.firmName} onChange={(value) => setFirm((current) => ({ ...current, firmName: value }))} />
+                      <Field label="Firm Admin" value={firm.adminName} onChange={(value) => setFirm((current) => ({ ...current, adminName: value }))} />
+                      <Field label="Admin Email" value={firm.adminEmail} onChange={(value) => setFirm((current) => ({ ...current, adminEmail: value }))} />
+                      <Field label="Admin Password" type="password" value={firm.adminPassword} onChange={(value) => setFirm((current) => ({ ...current, adminPassword: value }))} />
+                    </div>
+                    <button type="button" className="primary" disabled={!firm.firmName || !firm.adminName || !firm.adminEmail || !firm.adminPassword} onClick={() => setSignupStep(2)}>
+                      Continue
+                    </button>
+                  </div>
+                )}
+
+                {signupStep === 2 && (
+                  <div className="auth-premium-step">
+                    <div className="premium-step-indicator">
+                      <div className="premium-step-dot active" />
+                      <div className="premium-step-dot active" />
+                      <div className="premium-step-dot" />
+                    </div>
+                    {error ? <Alert tone="error">{error}</Alert> : null}
+                    <div className="auth-premium-fields">
+                      <Field label="Client Name" value={clientForm.clientName} onChange={(value) => setClientForm((current) => ({ ...current, clientName: value }))} />
+                      <label className="field">
+                        <span>Constitution</span>
+                        <select value={clientForm.constitution} onChange={(event: { target: { value: string } }) => setClientForm((current) => ({ ...current, constitution: event.target.value }))}>
+                          {constitutionOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                        </select>
+                      </label>
+                      <label className="field">
+                        <span>Statement basis</span>
+                        <select value={clientForm.statementBasis} onChange={(event: { target: { value: typeof clientForm.statementBasis } }) => setClientForm((current) => ({ ...current, statementBasis: event.target.value }))}>
+                          {statementBasisOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                        </select>
+                      </label>
+                      <label className="field">
+                        <span>Financial year</span>
+                        <select
+                          value={`${clientForm.periodStart}|${clientForm.periodEnd}`}
+                          onChange={(event: { target: { value: string } }) => {
+                            const [periodStart, periodEnd] = event.target.value.split("|");
+                            setClientForm((current) => ({ ...current, periodEnd, periodStart }));
+                          }}
+                        >
+                          <option value="2026-04-01|2027-03-31">FY 2026-27</option>
+                          <option value="2025-04-01|2026-03-31">FY 2025-26</option>
+                          <option value="2024-04-01|2025-03-31">FY 2024-25</option>
+                        </select>
+                      </label>
+                    </div>
+                    <div className="auth-premium-actions">
+                      <button type="button" className="secondary" onClick={() => setSignupStep(1)}>Back</button>
+                      <button type="button" className="primary" disabled={!clientForm.clientName} onClick={() => setSignupStep(3)}>
+                        Continue
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {signupStep === 3 && (
+                  <div className="auth-premium-step">
+                    <div className="premium-step-indicator">
+                      <div className="premium-step-dot active" />
+                      <div className="premium-step-dot active" />
+                      <div className="premium-step-dot active" />
+                    </div>
+                    {error ? <Alert tone="error">{error}</Alert> : null}
+                    <div className="auth-premium-fields">
+                      <label className="check-row" style={{ padding: '12px 0' }}>
+                        <input
+                          checked={teamForm.reviewerRequired}
+                          onChange={(event: { target: { checked: boolean } }) => setTeamForm((current) => ({ ...current, reviewerRequired: event.target.checked }))}
+                          type="checkbox"
+                        />
+                        Require a reviewer for this engagement
+                      </label>
+                      {teamForm.reviewerRequired && (
+                        <>
+                          <Field label="Reviewer Name" value={teamForm.reviewerName} onChange={(value) => setTeamForm((current) => ({ ...current, reviewerName: value }))} />
+                          <Field label="Reviewer Email" value={teamForm.reviewerEmail} onChange={(value) => setTeamForm((current) => ({ ...current, reviewerEmail: value }))} />
+                          <Field label="Reviewer Password" type="password" value={teamForm.reviewerPassword} onChange={(value) => setTeamForm((current) => ({ ...current, reviewerPassword: value }))} />
+                        </>
+                      )}
+                    </div>
+                    <div className="auth-premium-actions">
+                      <button type="button" className="secondary" onClick={() => setSignupStep(2)}>Back</button>
+                      <button className="primary" disabled={busy || !canCreateClient(firm, clientForm, teamForm)} type="submit">
+                        {busy ? <Loader2 className="spin-anim" size={16} /> : null}
+                        {busy ? "Creating..." : "Complete Setup"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="auth-premium-switch">
+                  Already have an account? <button onClick={() => { setSignupStep(1); onOpenLogin(); }} type="button">Log in</button>
+                </div>
+             </form>
+          )}
+        </div>
+      </div>
     </main>
   );
 }
