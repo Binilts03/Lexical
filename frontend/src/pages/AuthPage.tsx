@@ -60,8 +60,8 @@ export function AuthPage({
           <span>Lexical</span>
         </div>
         <div className="auth-premium-hero-content">
-          <h2>Modern financial statement preparation.</h2>
-          <p>Streamlined workflows for chartered accountants, ensuring accuracy, compliance, and speed.</p>
+          <h2>ICAI-compliant financial statement preparation.</h2>
+          <p>Empowering accounting and finance teams with streamlined workflows for accuracy, compliance, and speed.</p>
         </div>
         <div className="auth-premium-hero-footer">
           <small>Developed by CA Binil Thomas Scaria</small>
