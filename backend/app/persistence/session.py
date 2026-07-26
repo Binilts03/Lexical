@@ -10,7 +10,16 @@ from app.core.config import get_settings
 
 @lru_cache
 def get_engine() -> Engine:
-    return create_engine(_sqlalchemy_database_url(get_settings().database_url))
+    url = _sqlalchemy_database_url(get_settings().database_url)
+    if url.startswith("postgresql"):
+        # psycopg3: disable prepared statements so the engine works behind
+        # Supabase PgBouncer in transaction pooling mode.
+        return create_engine(
+            url,
+            pool_pre_ping=True,
+            connect_args={"prepare_threshold": None},
+        )
+    return create_engine(url, pool_pre_ping=True)
 
 
 def _sqlalchemy_database_url(database_url: str) -> str:

@@ -865,7 +865,10 @@ def test_note_9_requires_complete_msmed_details_when_msme_amounts_are_due() -> N
     assert "interest_outstanding" in note_9["missing_manual_fields"]
 
 
-def test_note_9_manual_trade_payables_split_must_match_source_bills() -> None:
+def test_note_9_manual_msme_split_overrides_source_suggestion() -> None:
+    # Imported bills suggest MSME 12000 / other 13000, but the MSME flag is only
+    # a suggestion: the user-confirmed split wins as long as the combined total
+    # still agrees with the bill-wise payable evidence (25000).
     session = _session()
     tenant_id, user, engagement_id = _seed_note_schedule_engagement(session)
     access_token = create_access_token(user)
@@ -885,6 +888,46 @@ def test_note_9_manual_trade_payables_split_must_match_source_bills() -> None:
                         "trade_payables": {
                             "msme_total_cy": 13000,
                             "other_creditors_total_cy": 12000,
+                        },
+                        "msmed_details": {"no_amounts_due": True},
+                    }
+                },
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    payload = response.json()
+    note_9 = payload["notes"]["note_9"]
+    assert note_9["trade_payables"]["msme_total_cy"] == 13000.0
+    assert note_9["trade_payables"]["other_creditors_total_cy"] == 12000.0
+    assert note_9["trade_payables"]["source_bill_count"] == 2
+    blocker_codes = {blocker["code"] for blocker in payload["validations"]["hard_blockers"]}
+    assert "NOTE_9_SOURCE_PAYABLES_CONFLICT" not in blocker_codes
+    assert "NOTE_9_TRADE_PAYABLES_RECONCILIATION_FAILED" not in blocker_codes
+
+
+def test_note_9_manual_trade_payables_total_must_match_source_bills() -> None:
+    session = _session()
+    tenant_id, user, engagement_id = _seed_note_schedule_engagement(session)
+    access_token = create_access_token(user)
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        response = TestClient(app).put(
+            f"/engine/engagements/{engagement_id}/state",
+            headers={"Authorization": f"Bearer {access_token}"},
+            json={
+                "tenant_id": str(tenant_id),
+                "schedules": {
+                    "note_9": {
+                        "trade_payables": {
+                            "msme_total_cy": 13000,
+                            "other_creditors_total_cy": 13000,
                         },
                         "msmed_details": {"no_amounts_due": True},
                     }
@@ -911,7 +954,6 @@ def test_note_9_manual_trade_payables_split_must_match_source_bills() -> None:
     assert note_9["trade_payables"]["source_bills"][0]["party_name"] == "MSME Supplier"
     blocker_codes = {blocker["code"] for blocker in payload["validations"]["hard_blockers"]}
     assert "NOTE_9_SOURCE_PAYABLES_CONFLICT" in blocker_codes
-    assert "NOTE_9_TRADE_PAYABLES_RECONCILIATION_FAILED" not in blocker_codes
     assert override_response.status_code == 422
     assert "cannot be overridden" in override_response.json()["detail"]
 

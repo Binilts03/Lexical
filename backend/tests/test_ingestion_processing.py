@@ -1,4 +1,5 @@
-from datetime import date
+from datetime import UTC, date, datetime
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
@@ -11,10 +12,12 @@ from app.application.ingestion_processing import process_raw_ingestion
 from app.persistence.models import (
     Base,
     BillOutstandingRecord,
+    ClassificationSource,
     ClientEntity,
     Engagement,
     ImportIssueRecord,
     IngestionStatus,
+    LedgerClassification,
     NormalizedLedger,
     RawIngestion,
     RawIngestionSourceFile,
@@ -101,8 +104,11 @@ def test_process_raw_ingestion_returns_existing_rows_without_duplicate_reprocess
     persisted = session.scalars(
         select(NormalizedLedger).order_by(NormalizedLedger.ledger_name)
     ).all()
+    classifications = session.scalars(select(LedgerClassification)).all()
     assert {row.ledger_id for row in second_rows} == {row.ledger_id for row in first_rows}
     assert [row.ledger_name for row in persisted] == ["Capital", "Cash"]
+    assert len(classifications) == len(persisted)
+    assert {row.ledger_id for row in classifications} == {row.ledger_id for row in persisted}
 
 
 def test_process_raw_ingestion_marks_rejected_when_parser_hard_blocks() -> None:
@@ -235,15 +241,15 @@ def test_process_raw_tally_xml_ingestion_is_primary_source_path() -> None:
             <DSPDISPNAME>Cash</DSPDISPNAME>
           </DSPACCNAME>
           <DSPACCINFO>
-            <DSPCLDRAMT><DSPCLDRAMTA>1000.00</DSPCLDRAMTA></DSPCLDRAMT>
-            <DSPCLCRAMT><DSPCLCRAMTA></DSPCLCRAMTA></DSPCLCRAMT>
+            <DSPCLDRAMTA><DSPCLDRAMT>1000.00</DSPCLDRAMT></DSPCLDRAMTA>
+            <DSPCLCRAMTA><DSPCLCRAMT></DSPCLCRAMT></DSPCLCRAMTA>
           </DSPACCINFO>
           <DSPACCNAME>
             <DSPDISPNAME>Capital</DSPDISPNAME>
           </DSPACCNAME>
           <DSPACCINFO>
-            <DSPCLDRAMT><DSPCLDRAMTA></DSPCLDRAMTA></DSPCLDRAMT>
-            <DSPCLCRAMT><DSPCLCRAMTA>1000.00</DSPCLCRAMTA></DSPCLCRAMT>
+            <DSPCLDRAMTA><DSPCLDRAMT></DSPCLDRAMT></DSPCLDRAMTA>
+            <DSPCLCRAMTA><DSPCLCRAMT>1000.00</DSPCLCRAMT></DSPCLCRAMTA>
           </DSPACCINFO>
         </ENVELOPE>
         """,
@@ -473,6 +479,262 @@ def test_clean_refresh_preserves_prior_ingestion_issues() -> None:
     assert [(row.ledger_name, row.ingestion_id) for row in ledgers] == [
         ("Bank", good_ingestion_id),
         ("Capital", good_ingestion_id),
+    ]
+
+
+def test_reimport_preserves_manual_and_prior_year_classifications() -> None:
+    session = _session()
+    tenant_id, user_id, engagement_id, first_ingestion_id = _seed_raw_ingestion(
+        session,
+        source_channel=SourceChannel.CSV,
+        file_name="trial-balance.csv",
+        object_key="raw/trial-balance.csv",
+    )
+    storage = InMemoryObjectStorage()
+    storage.put_bytes(
+        "raw/trial-balance.csv",
+        (
+            b"Ledger Name,Parent Group,Debit,Credit\n"
+            b"Cash,Cash-in-Hand,1000,\n"
+            b"Capital,Capital Account,,1000\n"
+        ),
+    )
+    process_raw_ingestion(
+        session,
+        storage=storage,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        ingestion_id=first_ingestion_id,
+    )
+
+    classifications = {
+        row.ledger_name: row for row in session.scalars(select(LedgerClassification)).all()
+    }
+    cash = classifications["Cash"]
+    cash.icai_note = "NOTE_11_PPE"
+    cash.classification_source = ClassificationSource.USER_MANUAL
+    cash.confirmed = True
+    cash.override_reason = "Manually remapped by preparer."
+    capital = classifications["Capital"]
+    capital.classification_source = ClassificationSource.PRIOR_YEAR
+    capital.reviewed_by = user_id
+    capital.reviewed_at = datetime(2026, 6, 1, tzinfo=UTC)
+    session.commit()
+
+    second_ingestion_id = uuid4()
+    session.add(
+        RawIngestion(
+            ingestion_id=second_ingestion_id,
+            tenant_id=tenant_id,
+            engagement_id=engagement_id,
+            source_channel=SourceChannel.CSV,
+            status=IngestionStatus.RECEIVED,
+            file_name="trial-balance-v2.csv",
+            object_key="raw/trial-balance-v2.csv",
+            sha256_hex="2" * 64,
+            byte_size=128,
+            imported_by=user_id,
+        )
+    )
+    session.commit()
+    storage.put_bytes(
+        "raw/trial-balance-v2.csv",
+        (
+            b"Ledger Name,Parent Group,Debit,Credit\n"
+            b"Cash,Cash-in-Hand,2500,\n"
+            b"Capital,Capital Account,,2500\n"
+        ),
+    )
+
+    process_raw_ingestion(
+        session,
+        storage=storage,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        ingestion_id=second_ingestion_id,
+    )
+
+    ledgers = {row.ledger_name: row for row in session.scalars(select(NormalizedLedger)).all()}
+    reclassified = {
+        row.ledger_name: row for row in session.scalars(select(LedgerClassification)).all()
+    }
+    assert set(reclassified) == {"Cash", "Capital"}
+    cash_row = reclassified["Cash"]
+    assert cash_row.classification_source == ClassificationSource.USER_MANUAL
+    assert cash_row.icai_note == "NOTE_11_PPE"
+    assert cash_row.confirmed is True
+    assert cash_row.override_reason == "Manually remapped by preparer."
+    assert cash_row.ledger_id == ledgers["Cash"].ledger_id
+    assert cash_row.closing_balance == Decimal("-2500.00")
+    capital_row = reclassified["Capital"]
+    assert capital_row.classification_source == ClassificationSource.PRIOR_YEAR
+    assert capital_row.icai_note == capital.icai_note
+    assert capital_row.reviewed_by == user_id
+    assert capital_row.ledger_id == ledgers["Capital"].ledger_id
+    assert capital_row.closing_balance == Decimal("2500.00")
+
+
+def test_process_raw_signed_balance_csv_requires_balance_convention() -> None:
+    session = _session()
+    tenant_id, _user_id, engagement_id, ingestion_id = _seed_raw_ingestion(
+        session,
+        source_channel=SourceChannel.CSV,
+        file_name="signed-trial-balance.csv",
+        object_key="raw/signed-trial-balance.csv",
+    )
+    storage = InMemoryObjectStorage()
+    storage.put_bytes(
+        "raw/signed-trial-balance.csv",
+        b"Ledger Name,Closing Balance\nCash,-1000\nCapital,1000\n",
+    )
+
+    with pytest.raises(ValueError, match="SIGNED_BALANCE_CONVENTION_REQUIRED"):
+        process_raw_ingestion(
+            session,
+            storage=storage,
+            tenant_id=tenant_id,
+            engagement_id=engagement_id,
+            ingestion_id=ingestion_id,
+        )
+
+    ingestion = session.get(RawIngestion, ingestion_id)
+    issue = session.scalar(select(ImportIssueRecord))
+    assert ingestion is not None
+    assert ingestion.status == IngestionStatus.REJECTED
+    assert issue is not None
+    assert issue.code == "SIGNED_BALANCE_CONVENTION_REQUIRED"
+    assert issue.severity == "HARD_BLOCK"
+
+
+def test_process_raw_signed_balance_csv_applies_debit_convention() -> None:
+    session = _session()
+    tenant_id, _user_id, engagement_id, ingestion_id = _seed_raw_ingestion(
+        session,
+        source_channel=SourceChannel.CSV,
+        file_name="signed-trial-balance.csv",
+        object_key="raw/signed-trial-balance.csv",
+    )
+    ingestion = session.get(RawIngestion, ingestion_id)
+    assert ingestion is not None
+    ingestion.balance_convention = "DEBIT"
+    session.commit()
+    storage = InMemoryObjectStorage()
+    storage.put_bytes(
+        "raw/signed-trial-balance.csv",
+        b"Ledger Name,Closing Balance\nCash,-1000\nCapital,1000\n",
+    )
+
+    rows = process_raw_ingestion(
+        session,
+        storage=storage,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        ingestion_id=ingestion_id,
+    )
+
+    assert ingestion.status == IngestionStatus.VALIDATED
+    assert [(row.ledger_name, row.closing_balance) for row in rows] == [
+        ("Cash", Decimal("1000.00")),
+        ("Capital", Decimal("-1000.00")),
+    ]
+
+
+def test_process_tally_package_merges_trial_balance_with_ledger_master() -> None:
+    session = _session()
+    tenant_id, _user_id, engagement_id, ingestion_id = _seed_raw_ingestion(
+        session,
+        source_channel=SourceChannel.TALLY_XML,
+        file_name="trial-balance.xml",
+        object_key="raw/trial-balance.xml",
+    )
+    storage = InMemoryObjectStorage()
+    storage.put_bytes(
+        "raw/trial-balance.xml",
+        b"""
+        <ENVELOPE>
+          <DSPACCNAME>
+            <DSPDISPNAME>Cash</DSPDISPNAME>
+          </DSPACCNAME>
+          <DSPACCINFO>
+            <DSPCLDRAMTA><DSPCLDRAMT>1000.00</DSPCLDRAMT></DSPCLDRAMTA>
+            <DSPCLCRAMTA><DSPCLCRAMT></DSPCLCRAMT></DSPCLCRAMTA>
+          </DSPACCINFO>
+          <DSPACCNAME>
+            <DSPDISPNAME>Capital</DSPDISPNAME>
+          </DSPACCNAME>
+          <DSPACCINFO>
+            <DSPCLDRAMTA><DSPCLDRAMT></DSPCLDRAMT></DSPCLDRAMTA>
+            <DSPCLCRAMTA><DSPCLCRAMT>1000.00</DSPCLCRAMT></DSPCLCRAMTA>
+          </DSPACCINFO>
+        </ENVELOPE>
+        """,
+    )
+    storage.put_bytes(
+        "raw/ledger-master.xml",
+        b"""
+        <ENVELOPE>
+          <LEDGER>
+            <NAME>Cash</NAME>
+            <PARENT>Cash-in-Hand</PARENT>
+            <OPENINGBALANCE>-500</OPENINGBALANCE>
+            <CLOSINGBALANCE>-9999</CLOSINGBALANCE>
+          </LEDGER>
+          <LEDGER>
+            <NAME>Capital</NAME>
+            <PARENT>Capital Account</PARENT>
+            <OPENINGBALANCE>500</OPENINGBALANCE>
+            <CLOSINGBALANCE>9999</CLOSINGBALANCE>
+          </LEDGER>
+        </ENVELOPE>
+        """,
+    )
+    session.add_all(
+        [
+            RawIngestionSourceFile(
+                ingestion_id=ingestion_id,
+                tenant_id=tenant_id,
+                engagement_id=engagement_id,
+                file_role="TRIAL_BALANCE",
+                file_name="trial-balance.xml",
+                object_key="raw/trial-balance.xml",
+                sha256_hex="1" * 64,
+                byte_size=128,
+                is_primary=True,
+            ),
+            RawIngestionSourceFile(
+                ingestion_id=ingestion_id,
+                tenant_id=tenant_id,
+                engagement_id=engagement_id,
+                file_role="LEDGER_MASTER",
+                file_name="ledger-master.xml",
+                object_key="raw/ledger-master.xml",
+                sha256_hex="2" * 64,
+                byte_size=128,
+                is_primary=False,
+            ),
+        ]
+    )
+    session.commit()
+
+    rows = process_raw_ingestion(
+        session,
+        storage=storage,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        ingestion_id=ingestion_id,
+    )
+
+    ingestion = session.get(RawIngestion, ingestion_id)
+    issues = session.scalars(select(ImportIssueRecord)).all()
+    assert ingestion is not None
+    assert ingestion.status == IngestionStatus.VALIDATED
+    assert issues == []
+    assert [
+        (row.ledger_name, row.source_parent_group, row.opening_balance, row.closing_balance)
+        for row in rows
+    ] == [
+        ("Cash", "Cash-in-Hand", Decimal("-500.00"), Decimal("-1000.00")),
+        ("Capital", "Capital Account", Decimal("500.00"), Decimal("1000.00")),
     ]
 
 

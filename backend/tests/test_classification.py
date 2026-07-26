@@ -177,3 +177,57 @@ def test_zoho_account_type_mapping_marks_ambiguous_types_for_review() -> None:
     assert result.classification_source == "ZOHO_ACCOUNT_TYPE"
     assert result.confidence == "LOW"
     assert result.confirmed is False
+
+
+def test_keyword_rent_does_not_match_partner_current_account() -> None:
+    result = classify_ledger(
+        LedgerRow(
+            ledger_name="Partner Current Account",
+            parent_group=None,
+            primary_group=None,
+            closing_balance=1000.0,
+        )
+    )
+
+    assert result.icai_note != "NOTE_26_OTHER_EXPENSES"
+
+
+def test_loans_liability_group_maps_to_borrowings_review() -> None:
+    result = classify_ledger(
+        LedgerRow(
+            ledger_name="Term Loan - HDFC",
+            parent_group="Loans (Liability)",
+            primary_group="Loans (Liability)",
+            closing_balance=50000.0,
+        )
+    )
+
+    assert result.icai_note == "NOTE_5_BORROWINGS"
+    assert result.confirmed is False
+
+
+def test_misc_expenses_asset_group_maps_to_other_current_assets() -> None:
+    result = classify_ledger(
+        LedgerRow(
+            ledger_name="Preliminary Expenses",
+            parent_group="Misc. Expenses (ASSET)",
+            primary_group="Misc. Expenses (ASSET)",
+            closing_balance=-5000.0,
+        )
+    )
+
+    assert result.icai_note == "NOTE_18_OTHER_CURRENT_ASSETS"
+
+
+def test_ledger_name_group_fallback_applies_to_nce_and_excel_channels() -> None:
+    for channel in ("TALLY_XML", "TALLY_NCE_XML", "EXCEL_CSV"):
+        result = classify_ledger(
+            LedgerRow(
+                ledger_name="Fixed Assets",
+                parent_group=None,
+                primary_group=None,
+                closing_balance=-1000.0,
+                source_channel=channel,
+            )
+        )
+        assert result.icai_note == "NOTE_11_PPE", channel

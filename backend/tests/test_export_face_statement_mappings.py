@@ -199,7 +199,82 @@ def test_statement_payload_derives_draft_cash_flow_from_cash_note_when_schedule_
         "investing_activities": 0.0,
         "financing_activities": 0.0,
         "net_change_in_cash": 1500.0,
+        "net_change_in_cash_py": None,
     }
+
+
+def test_statement_payload_derives_tax_and_remuneration_from_note_data() -> None:
+    notes = _minimal_notes()
+    notes["note_3"] = {
+        "total_cy": 100000,
+        "note_3a": {
+            "total_closing_cy": 100000,
+            "partners": [{"name": "Partner A", "remuneration": 12000}],
+        },
+        "note_3b": {
+            "total_closing_cy": 0,
+            "partners": [{"name": "Partner B", "remuneration": 8000}],
+        },
+    }
+    notes["note_19"] = {"total_cy": -100000}
+    notes["note_8"] = {
+        "buckets": {
+            "long_term": {"income_tax": 5000},
+            "short_term": {"income_tax": 1500},
+        }
+    }
+    notes["note_6"] = {
+        "net_deferred_tax_liability_cy": 7000,
+        "deferred_tax_liabilities": {"depreciation": {"opening_cy": 4000}},
+        "deferred_tax_assets": {"disallowances": {"opening_cy": 1000}},
+    }
+
+    statements = _statements_payload(notes, cash_flow_included=False)
+
+    profit_and_loss = statements["profit_and_loss"]
+    assert profit_and_loss["partners_remuneration_cy"] == 20000.0
+    assert profit_and_loss["profit_before_tax_cy"] == 80000.0
+    assert profit_and_loss["current_tax_cy"] == 6500.0
+    # Deferred tax is the movement in the net position: 7000 - (4000 - 1000).
+    assert profit_and_loss["deferred_tax_cy"] == 4000.0
+    assert profit_and_loss["profit_loss_for_year_cy"] == 69500.0
+    # CY profit is appropriated into owners' funds by construction, not plugged.
+    assert statements["balance_sheet"]["owners_funds_total_cy"] == 169500.0
+
+
+def test_statement_payload_deferred_tax_first_year_charge_equals_closing() -> None:
+    notes = _minimal_notes()
+    notes["note_19"] = {"total_cy": -50000}
+    notes["note_6"] = {"net_deferred_tax_liability_cy": 5000}
+
+    statements = _statements_payload(notes, cash_flow_included=False)
+
+    assert statements["profit_and_loss"]["deferred_tax_cy"] == 5000.0
+    assert statements["profit_and_loss"]["profit_loss_for_year_cy"] == 45000.0
+
+
+def test_statement_payload_scales_figures_and_reports_real_rounding_difference() -> None:
+    notes = _minimal_notes()
+    notes["note_3"] = {
+        "total_cy": 100255,
+        "note_3a": {"total_closing_cy": 100255},
+        "note_3b": {"total_closing_cy": 0},
+    }
+    notes["note_17"] = {
+        "total_cy": 100250,
+        "cash_and_cash_equivalents": {"total_cy": 100250},
+        "other_bank_balances": {"total_cy": 0},
+    }
+
+    statements = _statements_payload(notes, cash_flow_included=False, rounding_basis="THOUSANDS")
+
+    balance_sheet = statements["balance_sheet"]
+    assert balance_sheet["owners_funds_total_cy"] == 100.26
+    assert balance_sheet["total_assets_cy"] == 100.25
+    # The imbalance is measured on unrounded totals...
+    assert balance_sheet["balance_difference_cy"] == -5.0
+    # ...while the rounding residual is the scaled-totals difference.
+    assert balance_sheet["rounding_difference_cy"] == -0.01
 
 
 def test_profit_loss_face_hides_nil_current_and_previous_line_rows() -> None:

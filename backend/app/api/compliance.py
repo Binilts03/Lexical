@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.api.auth import get_current_user, require_same_tenant
+from app.api.auth import get_current_user, resolve_tenant_id
 from app.api.workflow_auth import (
     require_engagement_participant,
     require_mutable_engagement,
@@ -20,7 +20,7 @@ router = APIRouter(prefix="/engine", tags=["compliance"])
 
 
 class ComplianceProfileRequest(BaseModel):
-    tenant_id: UUID
+    tenant_id: UUID | None = None  # deprecated shim; derived from the auth token
     entity_signatory_name: str | None = None
     entity_signatory_designation: str | None = None
     entity_signing_place: str | None = None
@@ -51,19 +51,19 @@ def upsert_compliance_profile(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> ComplianceProfileResponse:
-    require_same_tenant(current_user, payload.tenant_id)
+    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
     require_reviewer_action(
         session,
-        tenant_id=payload.tenant_id,
+        tenant_id=tenant_id,
         engagement_id=engagement_id,
         current_user=current_user,
     )
-    require_mutable_engagement(session, tenant_id=payload.tenant_id, engagement_id=engagement_id)
+    require_mutable_engagement(session, tenant_id=tenant_id, engagement_id=engagement_id)
     profile = session.get(EngagementComplianceProfile, engagement_id)
     if profile is None:
         profile = EngagementComplianceProfile(
             engagement_id=engagement_id,
-            tenant_id=payload.tenant_id,
+            tenant_id=tenant_id,
             updated_by=current_user.user_id,
         )
         session.add(profile)
@@ -79,11 +79,11 @@ def upsert_compliance_profile(
 )
 def get_compliance_profile(
     engagement_id: UUID,
-    tenant_id: UUID,
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
+    tenant_id: UUID | None = None,
 ) -> ComplianceProfileResponse:
-    require_same_tenant(current_user, tenant_id)
+    tenant_id = resolve_tenant_id(current_user, tenant_id)
     require_engagement_participant(
         session,
         tenant_id=tenant_id,

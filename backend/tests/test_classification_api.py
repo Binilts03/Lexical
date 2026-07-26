@@ -8,6 +8,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.api.auth import create_access_token
 from app.main import app
 from app.persistence.models import (
     Base,
@@ -408,3 +409,36 @@ def _session() -> Session:
     )
     Base.metadata.create_all(engine)
     return sessionmaker(bind=engine)()
+
+
+def test_classification_api_accepts_jwt_bearer_token_for_generation() -> None:
+    session = _session()
+    tenant_id, user_id, engagement_id, ingestion_id = _seed_engagement_with_ingestion(session)
+    _add_ledger(
+        session,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        ingestion_id=ingestion_id,
+        ledger_name="Founder suspense",
+        source_parent_group="Custom Group",
+        closing_balance=Decimal("250.00"),
+    )
+    session.commit()
+    user = session.get(User, user_id)
+    assert user is not None
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        generate_response = TestClient(app).post(
+            f"/engine/engagements/{engagement_id}/classifications/generate",
+            headers={"Authorization": f"Bearer {create_access_token(user)}"},
+            data={"tenant_id": str(tenant_id)},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert generate_response.status_code == 200
+    assert generate_response.json()["unclassified_balance"] == "250.00"

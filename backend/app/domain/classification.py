@@ -1,9 +1,12 @@
+import re
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Literal
 
 BalanceNature = Literal["CREDIT", "DEBIT", "ZERO"]
 Confidence = Literal["HIGH", "MEDIUM", "LOW"]
 ClassificationSource = Literal[
+    "PRIOR_YEAR",
     "TALLY_GROUP",
     "ZOHO_ACCOUNT_TYPE",
     "KEYWORD",
@@ -67,6 +70,7 @@ TALLY_GROUP_RULES: dict[str, MappingRule] = {
         True,
     ),
     "unsecured loans": MappingRule("NOTE_5_BORROWINGS", "UNSECURED_REVIEW", "MEDIUM", True),
+    "loans (liability)": MappingRule("NOTE_5_BORROWINGS", "UNSECURED_REVIEW", "MEDIUM", True),
     "duties & taxes": MappingRule("NOTE_10_OTHER_CURRENT_LIABILITIES"),
     "provisions": MappingRule("NOTE_8_PROVISIONS"),
     "sundry creditors": MappingRule("NOTE_9_TRADE_PAYABLES"),
@@ -94,6 +98,7 @@ TALLY_GROUP_RULES: dict[str, MappingRule] = {
     "depreciation": MappingRule("NOTE_25_DEPRECIATION_AND_AMORTIZATION"),
     "indirect expenses": MappingRule("NOTE_26_OTHER_EXPENSES"),
     "miscellaneous expenses (asset)": MappingRule("NOTE_18_OTHER_CURRENT_ASSETS"),
+    "misc. expenses (asset)": MappingRule("NOTE_18_OTHER_CURRENT_ASSETS"),
 }
 
 TALLY_REPORT_GROUP_RULES: dict[str, MappingRule] = {
@@ -197,10 +202,10 @@ ZOHO_ACCOUNT_TYPE_RULES: dict[str, MappingRule] = {
 
 KEYWORD_RULES: tuple[tuple[tuple[str, ...], MappingRule], ...] = (
     (
-        ("salary", "wages", "bonus"),
+        ("salary", "salaries", "wages", "bonus"),
         MappingRule("NOTE_23_EMPLOYEE_BENEFITS", confidence="MEDIUM", requires_review=True),
     ),
-    (("rent",), MappingRule("NOTE_26_OTHER_EXPENSES", "RENT", "MEDIUM", True)),
+    (("rent", "rental", "rentals"), MappingRule("NOTE_26_OTHER_EXPENSES", "RENT", "MEDIUM", True)),
     (
         ("depreciation", "amortisation", "amortization"),
         MappingRule(
@@ -222,7 +227,7 @@ KEYWORD_RULES: tuple[tuple[tuple[str, ...], MappingRule], ...] = (
         ),
     ),
     (
-        ("purchase",),
+        ("purchase", "purchases"),
         MappingRule(
             "NOTE_21_OR_26_PURCHASES_REVIEW",
             confidence="LOW",
@@ -242,7 +247,7 @@ KEYWORD_RULES: tuple[tuple[tuple[str, ...], MappingRule], ...] = (
         MappingRule("NOTE_17_CASH_AND_BANK", confidence="MEDIUM", requires_review=True),
     ),
     (
-        ("debtor", "receivable"),
+        ("debtor", "debtors", "receivable", "receivables"),
         MappingRule(
             "NOTE_16_TRADE_RECEIVABLES",
             confidence="MEDIUM",
@@ -250,18 +255,21 @@ KEYWORD_RULES: tuple[tuple[tuple[str, ...], MappingRule], ...] = (
         ),
     ),
     (
-        ("creditor", "payable"),
+        ("creditor", "creditors", "payable", "payables"),
         MappingRule("NOTE_9_TRADE_PAYABLES", confidence="MEDIUM", requires_review=True),
     ),
     (
-        ("stock", "inventory"),
+        ("stock", "inventory", "inventories"),
         MappingRule("NOTE_15_INVENTORIES", confidence="MEDIUM", requires_review=True),
     ),
     (
-        ("fixed asset", "plant", "machinery", "equipment", "vehicle"),
+        ("fixed asset", "fixed assets", "plant", "machinery", "equipment", "vehicle", "vehicles"),
         MappingRule("NOTE_11_PPE", confidence="MEDIUM", requires_review=True),
     ),
 )
+
+
+_TALLY_DERIVED_CHANNELS = {"TALLY_XML", "TALLY_NCE_XML", "EXCEL_CSV"}
 
 
 def balance_nature(closing_balance: float) -> BalanceNature:
@@ -303,8 +311,9 @@ def classify_ledger(row: LedgerRow) -> ClassificationResult:
         _normalise_group(row.parent_group),
         _normalise_group(row.primary_group),
     ]
+    tally_derived_channel = row.source_channel in _TALLY_DERIVED_CHANNELS
     rule = next((TALLY_GROUP_RULES[key] for key in lookup_keys if key in TALLY_GROUP_RULES), None)
-    if rule is None and row.source_channel == "TALLY_XML":
+    if rule is None and tally_derived_channel:
         rule = TALLY_GROUP_RULES.get(_normalise_group(row.ledger_name))
     if rule is None:
         rule = next(
@@ -315,7 +324,7 @@ def classify_ledger(row: LedgerRow) -> ClassificationResult:
             ),
             None,
         )
-    if rule is None and row.source_channel == "TALLY_XML":
+    if rule is None and tally_derived_channel:
         report_group = _normalise_group(row.ledger_name)
         rule = TALLY_REPORT_GROUP_RULES.get(report_group)
 
@@ -361,8 +370,15 @@ def classify_ledger(row: LedgerRow) -> ClassificationResult:
 
 def classify_trial_balance(rows: list[LedgerRow]) -> ClassificationSummary:
     mappings = [classify_ledger(row) for row in rows]
-    unclassified_balance = sum(
-        mapping.closing_balance for mapping in mappings if mapping.icai_note == "UNCLASSIFIED"
+    unclassified_balance = float(
+        sum(
+            (
+                Decimal(str(mapping.closing_balance))
+                for mapping in mappings
+                if mapping.icai_note == "UNCLASSIFIED"
+            ),
+            Decimal("0.00"),
+        )
     )
     return ClassificationSummary(mappings=mappings, unclassified_balance=unclassified_balance)
 
@@ -373,11 +389,19 @@ def _normalise_group(group: str | None) -> str:
 
 def _keyword_rule(ledger_name: str) -> MappingRule | None:
     normalised_name = _normalise_group(ledger_name)
+    name_words = frozenset(re.findall(r"[a-z0-9]+", normalised_name))
+
+    def matches(keyword: str) -> bool:
+        keyword_words = tuple(re.findall(r"[a-z0-9]+", keyword))
+        if not keyword_words:
+            return False
+        if len(keyword_words) == 1:
+            # Whole-word matching so "rent" does not match "current".
+            return keyword_words[0] in name_words
+        phrase = r"\b" + r"\s+".join(re.escape(word) for word in keyword_words) + r"\b"
+        return re.search(phrase, normalised_name) is not None
+
     return next(
-        (
-            rule
-            for keywords, rule in KEYWORD_RULES
-            if any(keyword in normalised_name for keyword in keywords)
-        ),
+        (rule for keywords, rule in KEYWORD_RULES if any(matches(keyword) for keyword in keywords)),
         None,
     )

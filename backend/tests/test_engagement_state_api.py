@@ -1,10 +1,10 @@
 from collections.abc import Iterator
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -197,16 +197,16 @@ def test_engagement_state_api_persists_setup_controls_and_returns_canonical_sect
     ]
     assert payload["classification"]["mappings"][0]["icai_note"] == "NOTE_3A_CAPITAL"
     assert payload["statements"]["balance_sheet"] == {
-        "owners_funds_total_cy": 100000.0,
+        "owners_funds_total_cy": 100.2,
         "owners_funds_total_py": None,
         "non_current_liabilities_total_cy": 0.0,
         "current_liabilities_total_cy": 0.0,
-        "total_liabilities_cy": 100000.0,
+        "total_liabilities_cy": 100.2,
         "non_current_assets_total_cy": 0.0,
-        "current_assets_total_cy": 102700.0,
-        "total_assets_cy": 102700.0,
-        "balance_difference_cy": 2700.0,
-        "rounding_difference_cy": 0.0,
+        "current_assets_total_cy": 102.7,
+        "total_assets_cy": 102.7,
+        "balance_difference_cy": 2500.0,
+        "rounding_difference_cy": 2.5,
     }
     assert "NOTE_3A_CAPITAL" not in payload["statements"]["balance_sheet"]
     assert payload["statements"]["profit_and_loss"]["total_income_cy"] == 0.0
@@ -215,7 +215,7 @@ def test_engagement_state_api_persists_setup_controls_and_returns_canonical_sect
         {
             "code": "BALANCE_SHEET_NOT_BALANCED",
             "severity": "ERROR",
-            "message": "Prepared balance sheet totals do not balance; difference is 2700.00.",
+            "message": "Prepared balance sheet totals do not balance; difference is 2500.00.",
         }
     ]
 
@@ -339,8 +339,13 @@ def test_engagement_state_reports_framework_formats_version_and_firm_templates()
     assert payload["export"]["reporting_framework_id"] == "LLP_ICAI_GN"
     assert payload["export"]["supported_formats"] == ["XLSX", "PDF"]
     assert payload["export"]["version_summary"]["latest_export"]["file_name"] == "draft.xlsx"
+    # The seeded export carries placeholder hashes, so the current state no
+    # longer matches the recorded snapshot.
     assert (
-        payload["export"]["version_summary"]["source_package_changed_since_latest_export"] is False
+        payload["export"]["version_summary"]["source_package_changed_since_latest_export"] is True
+    )
+    assert (
+        payload["export"]["version_summary"]["canonical_state_changed_since_latest_export"] is True
     )
     assert payload["firm_templates"]["footer_signature_block"] == "For NCE Test Firm"
     validate_engagement_state(payload)
@@ -523,6 +528,79 @@ def test_engagement_state_api_rejects_non_numeric_manual_comparative_balances() 
         app.dependency_overrides.clear()
 
     assert response.status_code == 422
+
+
+def test_engagement_state_api_populates_prior_year_statement_totals() -> None:
+    session = _session()
+    tenant_id, user, engagement_id = _seed_engagement(session)
+    ingestion_id = (
+        session.query(NormalizedLedger)
+        .filter_by(engagement_id=engagement_id, ledger_name="Capital Account")
+        .one()
+        .ingestion_id
+    )
+    for ledger_name, icai_note, closing, nature in (
+        ("Sales", "NOTE_19_REVENUE_FROM_OPERATIONS", Decimal("60000.00"), "credit"),
+        ("Office Expenses", "NOTE_26_OTHER_EXPENSES", Decimal("-40000.00"), "debit"),
+    ):
+        ledger = NormalizedLedger(
+            tenant_id=tenant_id,
+            engagement_id=engagement_id,
+            ingestion_id=ingestion_id,
+            ledger_name=ledger_name,
+            source_parent_group=ledger_name,
+            opening_balance=Decimal("0.00"),
+            closing_balance=closing,
+        )
+        session.add(ledger)
+        session.flush()
+        session.add(
+            LedgerClassification(
+                tenant_id=tenant_id,
+                engagement_id=engagement_id,
+                ledger_id=ledger.ledger_id,
+                ledger_name=ledger.ledger_name,
+                icai_note=icai_note,
+                confidence=ClassificationConfidence.HIGH,
+                classification_source=ClassificationSource.TALLY_GROUP,
+                confirmed=True,
+                requires_review=False,
+                reason="Tally group mapping.",
+                closing_balance=closing,
+                balance_nature=nature,
+            )
+        )
+    session.commit()
+    access_token = create_access_token(user)
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        response = TestClient(app).put(
+            f"/engine/engagements/{engagement_id}/state",
+            headers={"Authorization": f"Bearer {access_token}"},
+            json={
+                "tenant_id": str(tenant_id),
+                "comparative_source": "MANUAL_ENTRY",
+                "comparative_balances": {
+                    "by_ledger_name": {
+                        "Capital Account": 95000,
+                        "Sales": 50000,
+                        "Office Expenses": -20000,
+                    },
+                },
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    statements = response.json()["statements"]
+    assert statements["balance_sheet"]["owners_funds_total_py"] == 95000.0
+    assert statements["profit_and_loss"]["profit_loss_for_year_py"] == 30000.0
+    assert statements["cash_flow"] is None
 
 
 def test_non_msme_entity_cannot_avail_msme_accounting_standard_exemptions() -> None:
@@ -715,6 +793,7 @@ def test_included_cash_flow_uses_source_derived_draft_when_statement_is_blank() 
         "investing_activities": 0.0,
         "financing_activities": 0.0,
         "net_change_in_cash": 100000.0,
+        "net_change_in_cash_py": None,
     }
     assert statement_response.status_code == 200
     payload = statement_response.json()
@@ -726,6 +805,7 @@ def test_included_cash_flow_uses_source_derived_draft_when_statement_is_blank() 
         "investing_activities": -1200.0,
         "financing_activities": 700.0,
         "net_change_in_cash": 4500.0,
+        "net_change_in_cash_py": None,
     }
 
 
@@ -1086,7 +1166,7 @@ def test_rounding_basis_must_be_permitted_for_total_income() -> None:
 
     assert response.status_code == 200
     payload = response.json()
-    assert payload["statements"]["profit_and_loss"]["total_income_cy"] == 1000000000.0
+    assert payload["statements"]["profit_and_loss"]["total_income_cy"] == 1000000.0
     blocker_codes = {blocker["code"] for blocker in payload["validations"]["hard_blockers"]}
     assert "ROUNDING_BASIS_INVALID" in blocker_codes
     assert payload["export"]["ready_for_draft"] is False
@@ -1531,6 +1611,35 @@ def test_note_review_workflow_requires_assigned_processor_and_reviewer_when_set(
     note_review = assigned_reviewer_approve_response.json()["note_review"]["note_17"]
     assert note_review["submitted_by"] == str(assigned_processor.user_id)
     assert note_review["approved_by"] == str(assigned_reviewer.user_id)
+
+
+def test_roll_forward_rejected_when_engagement_is_not_mutable() -> None:
+    session = _session()
+    tenant_id, user, prior_engagement_id, current_engagement_id = _seed_roll_forward_pair(session)
+    access_token = create_access_token(user)
+    current_engagement = session.get(Engagement, current_engagement_id)
+    assert current_engagement is not None
+    current_engagement.status = EngagementStatus.APPROVED
+    session.commit()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        response = TestClient(app).post(
+            f"/engine/engagements/{current_engagement_id}/roll-forward",
+            headers={"Authorization": f"Bearer {access_token}"},
+            json={
+                "tenant_id": str(tenant_id),
+                "prior_engagement_id": str(prior_engagement_id),
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 409
+    assert "Reopen it explicitly" in response.json()["detail"]
 
 
 def test_roll_forward_copies_prior_year_state_and_marks_mappings_for_review() -> None:
@@ -2383,6 +2492,117 @@ def _seed_roll_forward_pair(session: Session) -> tuple[UUID, User, UUID, UUID]:
     )
     session.commit()
     return tenant_id, user, prior_engagement_id, current_engagement_id
+
+
+def test_trial_balance_summary_attributes_to_ingestion_owning_the_ledgers() -> None:
+    session = _session()
+    tenant_id, user, engagement_id = _seed_engagement(session)
+    seeded_ingestion = session.scalars(select(RawIngestion)).one()
+    seeded_ingestion.imported_at = datetime(2026, 6, 1, tzinfo=UTC)
+    latest_ingestion_id = uuid4()
+    session.add(
+        RawIngestion(
+            ingestion_id=latest_ingestion_id,
+            tenant_id=tenant_id,
+            engagement_id=engagement_id,
+            source_channel=SourceChannel.TALLY_XML,
+            status="VALIDATED",
+            file_name="trial-balance-v2.xml",
+            object_key="raw/trial-balance-v2.xml",
+            sha256_hex="2" * 64,
+            byte_size=256,
+            imported_by=user.user_id,
+            imported_at=datetime(2026, 7, 1, tzinfo=UTC),
+        )
+    )
+    for ledger in session.scalars(select(NormalizedLedger)).all():
+        ledger.ingestion_id = latest_ingestion_id
+    session.commit()
+    access_token = create_access_token(user)
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        response = TestClient(app).get(
+            f"/engine/engagements/{engagement_id}/state",
+            headers={"Authorization": f"Bearer {access_token}"},
+            params={"tenant_id": str(tenant_id)},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    summary = response.json()["source_data"]["trial_balance_summary"]
+    assert summary["primary_file_name"] == "trial-balance-v2.xml"
+    assert summary["primary_file_sha256"] == "2" * 64
+
+
+def test_note_content_edit_invalidates_section_review_approvals() -> None:
+    session = _session()
+    tenant_id, user, engagement_id = _seed_engagement(session)
+    state = EngagementStateRecord(
+        engagement_id=engagement_id,
+        tenant_id=tenant_id,
+        comparative_source="NONE",
+        rounding_basis="FULL_RUPEES",
+        is_first_year=False,
+        is_msme=False,
+        as18_as28_exempt=False,
+        as22_deferred_tax_exemption_availed=False,
+        cash_flow_included=False,
+    )
+    session.add(state)
+    state.notes_json = {
+        "note_2": {"basis_of_preparation": "Approved basis."},
+        "review": {
+            "note_2": {
+                "status": "APPROVED",
+                "approved_by": str(user.user_id),
+                "approved_at": "2026-06-01T00:00:00+00:00",
+                "sections": {
+                    "note_2a": {
+                        "status": "APPROVED",
+                        "approved_by": str(user.user_id),
+                        "approved_at": "2026-06-01T00:00:00+00:00",
+                    },
+                    "note_2b": {"status": "DRAFT"},
+                },
+            }
+        },
+    }
+    session.commit()
+    access_token = create_access_token(user)
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        response = TestClient(app).put(
+            f"/engine/engagements/{engagement_id}/state",
+            headers={"Authorization": f"Bearer {access_token}"},
+            json={
+                "tenant_id": str(tenant_id),
+                "note_2": {
+                    "basis_of_preparation": "Changed after approval.",
+                },
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    note_review = response.json()["note_review"]["note_2"]
+    assert note_review["status"] == "DRAFT"
+    assert note_review["approved_by"] is None
+    reset_section = note_review["sections"]["note_2a"]
+    assert reset_section["status"] == "DRAFT"
+    assert reset_section["approved_by"] is None
+    assert reset_section["approved_at"] is None
+    assert "invalidated" in reset_section["comment"]
+    assert note_review["sections"]["note_2b"]["status"] == "DRAFT"
 
 
 def _session() -> Session:

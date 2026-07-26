@@ -9,8 +9,14 @@ from sqlalchemy.orm import Session
 from app.application.classification_persistence import classify_engagement_ledgers
 from app.application.import_persistence import persist_normalized_ledgers
 from app.application.ingestion import ObjectStorage
+from app.domain.exceptions import DomainValidationError, EntityNotFoundError
 from app.domain.imports.excel_csv import parse_excel_csv_import
-from app.domain.imports.models import ImportHardBlock, ImportIssue, ImportResult
+from app.domain.imports.models import (
+    BalanceConvention,
+    ImportHardBlock,
+    ImportIssue,
+    ImportResult,
+)
 from app.domain.imports.tally_xml import parse_tally_import
 from app.persistence.models import (
     ClientEntity,
@@ -41,7 +47,7 @@ def process_raw_ingestion(
         )
     )
     if ingestion is None:
-        raise ValueError("Raw ingestion does not belong to tenant and engagement.")
+        raise EntityNotFoundError("Raw ingestion does not belong to tenant and engagement.")
     _require_mutable_engagement(session, tenant_id=tenant_id, engagement_id=engagement_id)
     if ingestion.status == IngestionStatus.VALIDATED:
         classify_engagement_ledgers(
@@ -86,7 +92,7 @@ def process_raw_ingestion(
         _persist_import_issues(session, ingestion, [exc.issue])
         ingestion.status = IngestionStatus.REJECTED
         session.commit()
-        raise ValueError(f"{exc.issue.code}: {exc.issue.message}") from exc
+        raise DomainValidationError(f"{exc.issue.code}: {exc.issue.message}") from exc
     except Exception as exc:
         session.rollback()
         ingestion = session.scalar(
@@ -101,7 +107,7 @@ def process_raw_ingestion(
             session.commit()
         if isinstance(exc, ValueError):
             raise
-        raise ValueError(str(exc)) from exc
+        raise DomainValidationError(str(exc)) from exc
 
 
 def _parse_supported_ingestion(
@@ -111,15 +117,21 @@ def _parse_supported_ingestion(
 ) -> ImportResult:
     if ingestion.source_channel in {SourceChannel.EXCEL, SourceChannel.CSV}:
         content = storage.get_bytes(ingestion.object_key)
-        return parse_excel_csv_import(ingestion.file_name, content)
+        return parse_excel_csv_import(
+            ingestion.file_name,
+            content,
+            positive_values_represent=(
+                BalanceConvention(ingestion.balance_convention)
+                if ingestion.balance_convention
+                else None
+            ),
+        )
     if ingestion.source_channel == SourceChannel.TALLY_XML:
         engagement, entity = _get_engagement_entity(session, ingestion)
         files = _source_file_bytes(session, storage, ingestion)
         trial_balance_xml = files.get("TRIAL_BALANCE")
-        ledger_master_xml = (
-            None
-            if trial_balance_xml is not None
-            else files.get("LEDGER_MASTER") or storage.get_bytes(ingestion.object_key)
+        ledger_master_xml = files.get("LEDGER_MASTER") or (
+            None if trial_balance_xml is not None else storage.get_bytes(ingestion.object_key)
         )
         return parse_tally_import(
             engagement_period_end=engagement.period_end,
@@ -142,7 +154,9 @@ def _parse_supported_ingestion(
             bills_payable_xml=files.get("BILLS_PAYABLE"),
             stock_summary_xml=files.get("STOCK_SUMMARY"),
         )
-    raise ValueError(f"Unsupported file-backed source channel: {ingestion.source_channel.value}.")
+    raise DomainValidationError(
+        f"Unsupported file-backed source channel: {ingestion.source_channel.value}."
+    )
 
 
 def _source_file_bytes(
@@ -174,7 +188,7 @@ def _get_engagement_entity(
         )
     ).one_or_none()
     if row is None:
-        raise ValueError("Engagement entity context not found for Tally XML import.")
+        raise EntityNotFoundError("Engagement entity context not found for Tally XML import.")
     engagement, entity = row
     return engagement, entity
 
@@ -233,15 +247,20 @@ def _require_mutable_engagement(
     tenant_id: UUID,
     engagement_id: UUID,
 ) -> None:
-    status_value = session.scalar(
-        select(Engagement.status).where(
+    # Lock the engagement row for the duration of the processing transaction
+    # so concurrent processing jobs serialize instead of double-importing.
+    # (SQLite ignores FOR UPDATE; on PostgreSQL this takes a row lock.)
+    engagement = session.scalar(
+        select(Engagement)
+        .where(
             Engagement.tenant_id == tenant_id,
             Engagement.engagement_id == engagement_id,
         )
+        .with_for_update()
     )
-    if status_value is None:
-        raise ValueError("Engagement not found.")
-    if status_value not in {EngagementStatus.DRAFT, EngagementStatus.IN_REVIEW}:
+    if engagement is None:
+        raise EntityNotFoundError("Engagement not found.")
+    if engagement.status not in {EngagementStatus.DRAFT, EngagementStatus.IN_REVIEW}:
         raise ValueError(
             "Engagement is approved or exported. Reopen it explicitly before changing source data."
         )

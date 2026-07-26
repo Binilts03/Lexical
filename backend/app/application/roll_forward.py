@@ -8,6 +8,7 @@ from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app.application.engagement_state import build_engagement_state
+from app.domain.exceptions import EntityNotFoundError
 from app.persistence.models import (
     BillOutstandingRecord,
     ClassificationConfidence,
@@ -978,7 +979,7 @@ def _scoped_engagement(session: Session, *, tenant_id: UUID, engagement_id: UUID
         )
     )
     if engagement is None:
-        raise ValueError("Engagement not found.")
+        raise EntityNotFoundError("Engagement not found.")
     return engagement
 
 

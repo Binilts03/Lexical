@@ -24,6 +24,14 @@ flowchart LR
 - Notes and statements: prepared note data plus derived Balance Sheet, P&L, and optional Cash Flow.
 - Export: draft/final Excel and PDF outputs persisted to object storage. Current export generation is synchronous inside the authenticated API request; move this behind the job table/worker boundary before supporting large output packs or batch exports.
 
+## Tenancy isolation decision
+
+Tenant isolation is enforced at the application layer: every query carries `tenant_id` predicates and every mutating route passes through the auth guards in `app.api.auth`. Migration `20260701_0003_lock_down_public_tables` enables RLS without policies purely as a Supabase PostgREST lockdown — it revokes the `anon`/`authenticated` roles so the public API surface cannot reach application tables. It is not a tenant-isolation mechanism, and no per-tenant RLS policies exist. The app intentionally connects as the table-owning role, which bypasses RLS, so correctness depends on the application-layer predicates above. Mutating routes derive `tenant_id` from the authenticated principal (JWT bearer token); a client-supplied `tenant_id` that disagrees with the token is rejected with 403, so tenant and engagement IDs are never accepted as accountant workflow inputs.
+
+## Engagement workflow state machine
+
+Engagements move `DRAFT -> IN_REVIEW -> APPROVED -> EXPORTED` (`EngagementStatus`). Exporting is terminal: `POST /engine/engagements/{engagement_id}/reopen` is the only transition back, and it is allowed only from `EXPORTED`, so a released export is never mutated in place. Every transition is appended to `engagement_workflow_events` (`ASSIGNED`, `SOURCE_REFRESHED`, `SUBMITTED_FOR_REVIEW`, `APPROVED`, `RETURNED_TO_DRAFT`, `COMMENTED`, `VALIDATION_OVERRIDE`, `NOTE_SUBMITTED`, `NOTE_APPROVED`, `NOTE_CHANGES_REQUESTED`, `SECTION_SUBMITTED`, `SECTION_APPROVED`, `SECTION_CHANGES_REQUESTED`). Notes and sections carry their own review lifecycle (`DRAFT -> SUBMITTED -> APPROVED` or `CHANGES_REQUESTED`), and the approval route re-evaluates validation blockers before allowing `APPROVED`.
+
 ## Backend Modules
 
 - `app.main`: FastAPI application and route registration.
@@ -49,13 +57,13 @@ Repo-local and installed Codex skills guide development and export review. They 
 
 ## Development gates
 
-- Backend tests: `.\.venv\Scripts\python -m pytest backend/tests -q -p no:cacheprovider --basetemp=.tmp/pytest-agent`
-- Backend lint: `.\.venv\Scripts\python -m ruff check backend`
-- Backend format: `.\.venv\Scripts\python -m ruff format --check backend`
-- Frontend tests: `npm --prefix frontend test`
-- Frontend build: `npm --prefix frontend run build`
-- Production topology: `docker compose -f docker-compose.prod.yml --env-file .env.production.example config`
+- Backend tests: `PYTHONPATH=backend .venv/bin/python -m pytest backend/tests -q -p no:cacheprovider --basetemp=.tmp/pytest-agent`
+- Backend lint: `.venv/bin/ruff check backend`
+- Backend format: `.venv/bin/ruff format --check backend`
+- Frontend tests: `cd frontend && npm test`
+- Frontend build: `cd frontend && npm run build`
+- Production topology: `docker compose -f docker-compose.prod.yml --env-file .env.production.example config` (the services reference `env_file: .env.production`; copy `.env.production.example` to `.env.production` for a local validation run)
 - Full local services: `scripts/dev-local.sh up`
-- Browser gate against the running stack: `.\.venv\Scripts\python e2e/run.py`
+- Browser gate against the running stack: `.venv/bin/python e2e/run.py`
 
 See [`docs/ONBOARDING.md`](ONBOARDING.md) for the request lifecycle, common change map, and first-day setup. See [`CONTRIBUTING.md`](../CONTRIBUTING.md) for the PR contract.

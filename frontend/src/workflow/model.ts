@@ -45,13 +45,18 @@ export interface ComplianceFields extends Record<string, string> {
 export const workflowStages: Stage[] = ["Data Ingestion", "User Data", "Draft Preview", "Approval & Final"];
 
 const configuredApiBaseUrl = (import.meta as unknown as { env?: { VITE_API_BASE_URL?: string } }).env?.VITE_API_BASE_URL;
-const browserHostname = globalThis.location?.hostname ?? "";
 
-export const apiBaseUrl =
-  (configuredApiBaseUrl ??
-    (browserHostname === "localhost" || browserHostname === "127.0.0.1"
-      ? "http://127.0.0.1:8000"
-      : "")).replace(/\/$/, "");
+// When running through the Vite dev-server proxy the base URL is empty (same
+// origin). The proxy defined in vite.config.ts forwards /auth, /engine,
+// /billing, and /health to http://127.0.0.1:8000.  This keeps cookies same-
+// origin so document.cookie can read the CSRF token back after login.
+//
+// For production or explicit overrides, set VITE_API_BASE_URL.
+export const apiBaseUrl = (
+  configuredApiBaseUrl ?? ""
+).replace(/\/$/, "");
+
+
 
 export const emptyFirm: FirmProfile = {
   adminEmail: "",

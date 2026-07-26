@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.application.import_persistence import persist_normalized_ledgers
 from app.application.ingestion import ObjectStorage
 from app.application.ingestion_processing import _persist_import_issues
+from app.domain.exceptions import DomainValidationError, EntityNotFoundError
 from app.domain.imports.models import ImportResult
 from app.persistence.models import (
     Engagement,
@@ -39,9 +40,9 @@ def persist_connected_zoho_import(
         )
     )
     if engagement is None:
-        raise ValueError("Engagement does not belong to tenant.")
+        raise EntityNotFoundError("Engagement does not belong to tenant.")
     if result.source_channel != SourceChannel.ZOHO_API:
-        raise ValueError("Connected Zoho persistence requires a Zoho import result.")
+        raise DomainValidationError("Connected Zoho persistence requires a Zoho import result.")
 
     ingestion_id = uuid4()
     filename = f"zoho-books-{_safe_segment(organization_id)}.json"

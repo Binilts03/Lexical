@@ -79,3 +79,22 @@ def activate_subscription(tenant: Tenant, order: BillingOrder) -> None:
     )
     order.status = BillingOrderStatus.PAID
     order.paid_at = now
+
+
+def effective_subscription_status(tenant: Tenant) -> str:
+    """Subscription status with expiry applied.
+
+    ACTIVE and TRIAL lapse to EXPIRED once ``subscription_ends_at`` passes.
+    TRIAL rows without an end date (created before trial windows existed)
+    keep their TRIAL status as a grace path.
+    """
+    ends_at = tenant.subscription_ends_at
+    if ends_at is not None and ends_at.tzinfo is None:
+        ends_at = ends_at.replace(tzinfo=UTC)
+    if (
+        tenant.subscription_status in {"ACTIVE", "TRIAL"}
+        and ends_at is not None
+        and ends_at <= datetime.now(UTC)
+    ):
+        return "EXPIRED"
+    return tenant.subscription_status

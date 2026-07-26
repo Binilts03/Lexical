@@ -1,5 +1,12 @@
 """Lock down public application tables for Supabase.
 
+NOTE: this migration is a Supabase PostgREST lockdown, not tenant isolation.
+Enabling RLS without policies and revoking the anon/authenticated roles keeps
+the public Supabase API surface away from application tables; tenant isolation
+itself is enforced at the application layer (tenant_id predicates plus the
+auth guards), and the app intentionally connects as the table-owning role,
+which bypasses RLS. See "Tenancy isolation decision" in docs/ARCHITECTURE.md.
+
 Revision ID: 20260701_0003
 Revises: 20260619_0002
 Create Date: 2026-07-01

@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.application.engagement_state import invalidate_note_review_approvals
 from app.domain.classification import LedgerRow, classify_trial_balance
+from app.domain.exceptions import DomainValidationError, EntityNotFoundError
 from app.domain.note_schedules import note_number_from_code
 from app.persistence.models import (
     ClassificationConfidence,
@@ -118,7 +119,10 @@ def classify_engagement_ledgers(
             )
             session.add(classification)
             invalidated_notes.update(_affected_note_numbers(classification.icai_note))
-        elif classification.classification_source != ClassificationSource.USER_MANUAL:
+        elif classification.classification_source not in {
+            ClassificationSource.USER_MANUAL,
+            ClassificationSource.PRIOR_YEAR,
+        }:
             previous_note = classification.icai_note
             previous_subclassification = classification.icai_subclassification
             previous_balance = classification.closing_balance
@@ -174,7 +178,9 @@ def classify_engagement_ledgers(
             actor_id=None,
             note_numbers=invalidated_notes,
         )
-    session.commit()
+    # Flush only: the caller owns the transaction boundary so classification
+    # persistence can be composed into a single-commit pipeline.
+    session.flush()
     for classification in persisted:
         session.refresh(classification)
 
@@ -201,7 +207,9 @@ def approve_classification_mapping(
         ledger_id=ledger_id,
     )
     if classification.icai_note == "UNCLASSIFIED":
-        raise ValueError("Unclassified ledger mappings must be overridden, not approved.")
+        raise DomainValidationError(
+            "Unclassified ledger mappings must be overridden, not approved."
+        )
     affected_notes = _affected_note_numbers(classification.icai_note)
     changed = not classification.confirmed or classification.requires_review
     classification.confirmed = True
@@ -271,13 +279,13 @@ def _validate_reviewer(session: Session, *, tenant_id: UUID, reviewer_id: UUID) 
         select(User).where(User.user_id == reviewer_id, User.tenant_id == tenant_id)
     )
     if reviewer is None:
-        raise ValueError("Reviewer does not belong to tenant.")
+        raise DomainValidationError("Reviewer does not belong to tenant.")
 
 
 def _validate_icai_note_code(icai_note: str) -> None:
     note_number = note_number_from_code(icai_note)
     if note_number is None or not 3 <= note_number <= 30 or "_OR_" in icai_note:
-        raise ValueError(f"Unsupported ICAI note code: {icai_note}.")
+        raise DomainValidationError(f"Unsupported ICAI note code: {icai_note}.")
 
 
 def _classification_for_ledger(
@@ -295,7 +303,7 @@ def _classification_for_ledger(
         )
     )
     if classification is None:
-        raise ValueError("Ledger classification not found.")
+        raise EntityNotFoundError("Ledger classification not found.")
     return classification
 
 

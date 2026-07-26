@@ -1,7 +1,9 @@
+import type { ReactNode } from "react";
 import type { EngagementState } from "../api/types";
 import { Alert, IssueList, Page } from "../components/Primitives";
 import { NoteEditor } from "../components/NoteEditor";
 import { manualFieldIssues, type VisibleNote } from "../workflow/notes";
+import { CheckCircle2, AlertCircle } from "lucide-react";
 
 export function UserDataPage({
   busy,
@@ -36,31 +38,54 @@ export function UserDataPage({
   setManualInputs: (setter: (current: Record<string, string>) => Record<string, string>) => void;
   state: EngagementState | null;
 }) {
+  const missingIssues = manualFieldIssues(state);
+  const capitalFindings = (state?.validations.review_findings ?? []).filter((f) => f.source === "note_3");
+
+  const priorSource = state?.entity.comparative_period?.source ?? null;
+  const priorLinked = Boolean(state?.meta.prior_engagement_id);
+
   return (
     <Page title="User Data">
       {error ? <Alert tone="error">{error}</Alert> : null}
-      <section className="panel">
-        <h3>Missing information needed for notes</h3>
-        <IssueList empty="No missing user-provided information found in the loaded client engagement." issues={manualFieldIssues(state)} />
-      </section>
-      <section className="panel">
-        <h3>Prior-year comparatives</h3>
-        <dl className="detail-list">
-          <div><dt>Source</dt><dd>{state?.entity.comparative_period?.source ?? "Not selected"}</dd></div>
-          <div><dt>Prior engagement</dt><dd>{state?.meta.prior_engagement_id ? "Linked" : "Not linked"}</dd></div>
-        </dl>
-      </section>
-      <section className="panel">
-        <h3>Capital movement</h3>
-        <IssueList
-          empty="No capital movement review cues."
-          issues={(state?.validations.review_findings ?? []).filter((finding) => finding.source === "note_3").map((finding) => ({
-            code: finding.code,
-            message: finding.message,
-            severity: finding.severity,
-          }))}
+      {!canUseBackend ? <Alert>Select or create a client engagement before saving user data.</Alert> : null}
+
+      {/* Status cards row */}
+      <div className="ud-status-grid">
+        <StatusCard
+          title="Missing Information"
+          ok={missingIssues.length === 0}
+          okLabel="All required information provided"
+          issueLabel={`${missingIssues.length} field${missingIssues.length !== 1 ? "s" : ""} need input`}
+          body={missingIssues.length === 0
+            ? null
+            : <IssueList empty="" issues={missingIssues} />}
         />
-      </section>
+        <StatusCard
+          title="Prior-year Comparatives"
+          ok={priorLinked}
+          okLabel="Prior engagement linked"
+          issueLabel="Prior engagement not linked"
+          body={
+            <div className="ud-prior-grid">
+              <span className="ud-prior-label">Source</span>
+              <span className="ud-prior-val">{priorSource ?? <em className="muted">Not selected</em>}</span>
+              <span className="ud-prior-label">Prior engagement</span>
+              <span className="ud-prior-val">{priorLinked ? "Linked" : <em className="muted">Not linked</em>}</span>
+            </div>
+          }
+        />
+        <StatusCard
+          title="Capital Movement"
+          ok={capitalFindings.length === 0}
+          okLabel="No capital movement review cues"
+          issueLabel={`${capitalFindings.length} review cue${capitalFindings.length !== 1 ? "s" : ""}`}
+          body={capitalFindings.length > 0
+            ? <IssueList empty="" issues={capitalFindings.map((f) => ({ code: f.code, message: f.message, severity: f.severity }))} />
+            : null}
+        />
+      </div>
+
+      {/* Note editor */}
       <NoteEditor
         busy={busy}
         manualInputs={manualInputs}
@@ -77,7 +102,35 @@ export function UserDataPage({
         setManualInputs={setManualInputs}
         state={state}
       />
-      {!canUseBackend ? <Alert>Select or create a client engagement before saving user data.</Alert> : null}
     </Page>
+  );
+}
+
+function StatusCard({
+  title,
+  ok,
+  okLabel,
+  issueLabel,
+  body,
+}: {
+  title: string;
+  ok: boolean;
+  okLabel: string;
+  issueLabel: string;
+  body: ReactNode;
+
+}) {
+  return (
+    <section className={`panel ud-status-card ${ok ? "ud-status-ok" : "ud-status-warn"}`}>
+      <div className="ud-status-header">
+        <h3>{title}</h3>
+        <span className={`ud-badge ${ok ? "badge-ok" : "badge-warn"}`}>
+          {ok
+            ? <><CheckCircle2 aria-hidden="true" size={12} /> {okLabel}</>
+            : <><AlertCircle aria-hidden="true" size={12} /> {issueLabel}</>}
+        </span>
+      </div>
+      {body}
+    </section>
   );
 }

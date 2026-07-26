@@ -1,4 +1,4 @@
-import { CheckCircle2, RotateCcw, Save, Send } from "lucide-react";
+import { CheckCircle2, MousePointerClick, RotateCcw, Save, Send } from "lucide-react";
 import type { EngagementState } from "../api/types";
 import { Field } from "./Primitives";
 import { humanize, previewValue } from "../workflow/format";
@@ -45,71 +45,98 @@ export function NoteEditor({
 
   return (
     <div className="note-editor">
+      {/* Left: note list */}
       <div className="note-list" aria-label="Applicable notes">
         {notes.length ? (
-          notes.map(([key, note]) => {
-            const payload = state?.notes[key] ?? {};
-            return (
-              <button aria-current={key === selectedNote?.[0] ? "page" : undefined} key={key} onClick={() => onChooseNote(key)} type="button">
-                <span>Note {note.note_number}</span>
-                <strong>{note.title}</strong>
-                <small>{hasAutofillData(payload) ? note.status : "Not autofilled from source"}</small>
-              </button>
-            );
-          })
+          <>
+            <p className="note-list-heading">
+              Notes <span className="note-list-count">{notes.length}</span>
+            </p>
+            {notes.map(([key, note]) => {
+              const payload = state?.notes[key] ?? {};
+              const isSelected = key === selectedNote?.[0];
+              return (
+                <button
+                  aria-current={isSelected ? "page" : undefined}
+                  key={key}
+                  onClick={() => onChooseNote(key)}
+                  type="button"
+                >
+                  <span>Note {note.note_number}</span>
+                  <strong>{note.title}</strong>
+                  <small>{hasAutofillData(payload) ? note.status : "Not autofilled from source"}</small>
+                </button>
+              );
+            })}
+          </>
         ) : (
-          <p className="muted">Load a client engagement to see applicable notes.</p>
+          <div className="note-list-empty">
+            <p className="muted">Load a client engagement to see applicable notes.</p>
+          </div>
         )}
       </div>
+
+      {/* Right: note detail */}
       <div className="note-detail">
-        <h4>{selectedNote ? `Note ${selectedNote[1].note_number}: ${selectedNote[1].title}` : "No note selected"}</h4>
-        <div className={autofilled ? "autofill-box" : "autofill-box warning"}>
-          <strong>{autofilled ? "Autofilled data" : "Not autofilled from source"}</strong>
-          {autofilled ? <KeyValueList value={notePayload} /> : <p>No imported data mapped to this note. Add the disclosure manually.</p>}
-        </div>
-        <div aria-label="User-provided information" className="manual-box">
-          <strong>User-provided information</strong>
-          {fieldNames.length ? (
-            fieldNames.map((field) => (
-              <Field
-                key={field}
-                label={humanize(field)}
-                value={manualInputs[field] ?? ""}
-                onChange={(value) => setManualInputs((current) => ({ ...current, [field]: value }))}
-              />
-            ))
-          ) : (
-            <p className="muted">No extra fields are required for the selected note.</p>
-          )}
-        </div>
-        <div aria-label="Review response" className="manual-box">
-          <strong>Review status</strong>
-          <p>{review?.status ? humanize(review.status) : "Not submitted"}</p>
-          {review?.comment ? <p className="muted">{review.comment}</p> : null}
-          <Field label="Review comment" value={reviewComment} onChange={setReviewComment} />
-          <div className="action-row">
-            <button disabled={busy || !selectedNoteNumber} onClick={() => selectedNoteNumber && onSubmitNote(selectedNoteNumber)} type="button">
-              <Send aria-hidden="true" size={16} />
-              Submit note for review
-            </button>
-            <button disabled={busy || !selectedNoteNumber} onClick={() => selectedNoteNumber && onApproveNote(selectedNoteNumber)} type="button">
-              <CheckCircle2 aria-hidden="true" size={16} />
-              Approve note
-            </button>
-            <button
-              disabled={busy || !selectedNoteNumber || !reviewComment.trim()}
-              onClick={() => selectedNoteNumber && onReturnNote(selectedNoteNumber, reviewComment)}
-              type="button"
-            >
-              <RotateCcw aria-hidden="true" size={16} />
-              Return note
-            </button>
+        {!selectedNote ? (
+          /* Empty state — no stale disabled controls */
+          <div className="note-empty-state">
+            <MousePointerClick aria-hidden="true" size={28} className="note-empty-icon" />
+            <strong>No note selected</strong>
+            <p>{notes.length > 0 ? "Select a note from the list to review and edit its details." : "Load a client engagement to see applicable notes."}</p>
           </div>
-        </div>
-        <button disabled={busy || !selectedNote} onClick={onSave} type="button">
-          <Save aria-hidden="true" size={16} />
-          {saveLabel}
-        </button>
+        ) : (
+          <>
+            <h4>{`Note ${selectedNote[1].note_number}: ${selectedNote[1].title}`}</h4>
+            <div className={autofilled ? "autofill-box" : "autofill-box warning"}>
+              <strong>{autofilled ? "Autofilled data" : "Not autofilled from source"}</strong>
+              {autofilled ? <KeyValueList value={notePayload} /> : <p>No imported data mapped to this note. Add the disclosure manually.</p>}
+            </div>
+            <div aria-label="User-provided information" className="manual-box">
+              <strong>User-provided information</strong>
+              {fieldNames.length ? (
+                fieldNames.map((field) => (
+                  <Field
+                    key={field}
+                    label={humanize(field)}
+                    value={manualInputs[field] ?? ""}
+                    onChange={(value) => setManualInputs((current) => ({ ...current, [field]: value }))}
+                  />
+                ))
+              ) : (
+                <p className="muted">No extra fields are required for the selected note.</p>
+              )}
+            </div>
+            <div aria-label="Review response" className="manual-box">
+              <strong>Review status</strong>
+              <p>{review?.status ? humanize(review.status) : "Not submitted"}</p>
+              {review?.comment ? <p className="muted">{review.comment}</p> : null}
+              <Field label="Review comment" value={reviewComment} onChange={setReviewComment} />
+              <div className="action-row">
+                <button disabled={busy || !selectedNoteNumber} onClick={() => selectedNoteNumber && onSubmitNote(selectedNoteNumber)} type="button">
+                  <Send aria-hidden="true" size={16} />
+                  Submit for review
+                </button>
+                <button disabled={busy || !selectedNoteNumber} onClick={() => selectedNoteNumber && onApproveNote(selectedNoteNumber)} type="button">
+                  <CheckCircle2 aria-hidden="true" size={16} />
+                  Approve note
+                </button>
+                <button
+                  disabled={busy || !selectedNoteNumber || !reviewComment.trim()}
+                  onClick={() => selectedNoteNumber && onReturnNote(selectedNoteNumber, reviewComment)}
+                  type="button"
+                >
+                  <RotateCcw aria-hidden="true" size={16} />
+                  Return note
+                </button>
+              </div>
+            </div>
+            <button className="primary" disabled={busy || !selectedNote} onClick={onSave} type="button">
+              <Save aria-hidden="true" size={16} />
+              {saveLabel}
+            </button>
+          </>
+        )}
       </div>
     </div>
   );

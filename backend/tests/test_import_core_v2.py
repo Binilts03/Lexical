@@ -195,6 +195,12 @@ def test_tally_payable_bill_preserves_msme_source_marker() -> None:
 
     assert result.trade_payables[0].party_name == "MSME Supplier"
     assert result.trade_payables[0].is_msme is True
+    suggestion_issues = [
+        issue for issue in result.issues if issue.code == "TALLY_BILLS_MSME_FLAG_SUGGESTION"
+    ]
+    assert len(suggestion_issues) == 1
+    assert "MSME Supplier" in suggestion_issues[0].message
+    assert "suggestion only" in suggestion_issues[0].message
 
 
 def test_tally_parser_accepts_nested_tally_name_lists_and_bill_allocations() -> None:

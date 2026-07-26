@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import date, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 from enum import StrEnum
 from typing import Literal
 
@@ -139,6 +140,30 @@ def validate_rounding_basis(total_income: float, basis: RoundingBasis) -> Roundi
             f"Rounding basis {basis.value} is not permitted for total income {total_income}."
         )
     return basis
+
+
+_ROUNDING_SCALES: dict[RoundingBasis, Decimal] = {
+    RoundingBasis.FULL_RUPEES: Decimal("1"),
+    RoundingBasis.HUNDREDS: Decimal("100"),
+    RoundingBasis.THOUSANDS: Decimal("1000"),
+    RoundingBasis.LAKHS: Decimal("100000"),
+    RoundingBasis.MILLIONS: Decimal("1000000"),
+    RoundingBasis.CRORES: Decimal("10000000"),
+}
+
+
+def apply_rounding(amount: Decimal, basis: RoundingBasis | str) -> Decimal:
+    """Scale ``amount`` into the presentation unit implied by ``basis``.
+
+    FULL_RUPEES is the identity so internally exact figures (kept at 2 decimal
+    places) pass through untouched. Other bases divide by the unit scale and
+    re-quantize to 2 decimal places, half-up.
+    """
+    resolved = basis if isinstance(basis, RoundingBasis) else RoundingBasis(basis)
+    scale = _ROUNDING_SCALES[resolved]
+    if scale == Decimal("1"):
+        return amount
+    return (amount / scale).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 def terminology_for_constitution(constitution: Constitution) -> EntityTerminology:

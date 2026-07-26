@@ -7,6 +7,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.api.auth import create_access_token
 from app.main import app
 from app.persistence.models import Base, ClientEntity, Engagement, Tenant, User
 from app.persistence.session import get_session
@@ -102,3 +103,41 @@ def _session() -> Session:
     )
     Base.metadata.create_all(engine)
     return sessionmaker(bind=engine)()
+
+
+def test_compliance_profile_api_accepts_jwt_bearer_token() -> None:
+    session = _session()
+    tenant_id, user_id, engagement_id = _seed_engagement(session)
+    user = session.get(User, user_id)
+    assert user is not None
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        put_response = TestClient(app).put(
+            f"/engine/engagements/{engagement_id}/compliance-profile",
+            headers={"Authorization": f"Bearer {create_access_token(user)}"},
+            json={
+                "tenant_id": str(tenant_id),
+                "entity_signatory_name": "Ram Kumar",
+                "entity_signatory_designation": "Proprietor",
+                "entity_signing_place": "Kochi",
+                "entity_signing_date": "2026-06-05",
+                "ca_name": "CA Reviewer",
+                "ca_membership_number": "123456",
+                "firm_registration_number": "654321W",
+                "ca_signing_place": "Kochi",
+                "ca_signing_date": "2026-06-05",
+                "udin": "26012345BGABCDE1234",
+                "msme_no_amounts_due": True,
+                "msme_principal_outstanding": "0.00",
+                "msme_interest_outstanding": "0.00",
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert put_response.status_code == 200
+    assert put_response.json()["udin"] == "26012345BGABCDE1234"

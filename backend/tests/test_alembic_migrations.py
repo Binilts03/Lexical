@@ -56,6 +56,32 @@ def test_alembic_upgrade_head_creates_foundation_tables(tmp_path: Path) -> None:
     assert "subscription_ends_at" in {
         column["name"] for column in inspect(engine).get_columns("tenants")
     }
+    index_names = {
+        index["name"]
+        for table in (
+            "raw_ingestions",
+            "normalized_ledgers",
+            "ledger_classifications",
+            "bill_outstanding_records",
+            "generated_exports",
+            "engagement_workflow_events",
+            "engagements",
+            "billing_orders",
+            "refresh_token_sessions",
+        )
+        for index in inspect(engine).get_indexes(table)
+    }
+    assert {
+        "ix_raw_ingestions_engagement_id",
+        "ix_normalized_ledgers_engagement_id",
+        "ix_ledger_classifications_engagement_id",
+        "ix_bill_outstanding_records_engagement_id",
+        "ix_generated_exports_engagement_id",
+        "ix_engagement_workflow_events_engagement_id",
+        "ix_engagements_tenant_id",
+        "ix_billing_orders_tenant_id",
+        "ix_refresh_token_sessions_user_active",
+    }.issubset(index_names)
 
 
 def test_supabase_rls_migration_covers_all_public_tables() -> None:

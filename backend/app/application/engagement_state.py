@@ -9,6 +9,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.application.export_hashes import canonical_state_sha256, source_package_sha256
 from app.application.reporting_frameworks import (
     framework_for_constitution,
     supported_formats_for_framework,
@@ -18,10 +19,13 @@ from app.domain.engagement_setup import (
     ComparativeSource,
     DomainValidationError,
     RoundingBasis,
+    apply_rounding,
     requires_special_format_confirmation,
     validate_comparative_source,
+    validate_reporting_period,
     validate_rounding_basis,
 )
+from app.domain.exceptions import EntityNotFoundError
 from app.domain.note_applicability import (
     DisclosureTrigger,
     NoteApplicabilityContext,
@@ -42,6 +46,7 @@ from app.persistence.models import (
     Engagement,
     EngagementComplianceProfile,
     EngagementStateRecord,
+    EngagementStatus,
     EngagementWorkflowEvent,
     GeneratedExport,
     ImportIssueRecord,
@@ -241,15 +246,18 @@ def update_note_review_status(
     notes_json["review"] = review
     state.notes_json = notes_json
     state.updated_by = actor_id
-    session.add(
-        EngagementWorkflowEvent(
-            tenant_id=tenant_id,
-            engagement_id=engagement_id,
-            action=f"{'SECTION' if section_key else 'NOTE'}_{status_value}",
-            actor_id=actor_id,
-            comment=_review_workflow_comment(note_number, section_key, comment),
+    if status_value != "DRAFT":
+        # NOTE_DRAFT/SECTION_DRAFT are not valid workflow-event actions in the
+        # canonical engagement-state schema; DRAFT is the implicit baseline.
+        session.add(
+            EngagementWorkflowEvent(
+                tenant_id=tenant_id,
+                engagement_id=engagement_id,
+                action=f"{'SECTION' if section_key else 'NOTE'}_{status_value}",
+                actor_id=actor_id,
+                comment=_review_workflow_comment(note_number, section_key, comment),
+            )
         )
-    )
     session.commit()
     return build_engagement_state(session, tenant_id=tenant_id, engagement_id=engagement_id)
 
@@ -320,7 +328,13 @@ def upsert_engagement_state(
     note_2: dict | None = None,
     schedules: dict | None = None,
 ) -> dict:
-    _scoped_engagement(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    engagement = _scoped_engagement(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    if engagement.status in {EngagementStatus.APPROVED, EngagementStatus.EXPORTED}:
+        # Direct state changes invalidate the approval, consistent with the
+        # import and classification write paths.
+        engagement.status = EngagementStatus.DRAFT
+        engagement.approved_by = None
+        engagement.approved_at = None
     state = _state_record(session, tenant_id=tenant_id, engagement_id=engagement_id)
     if comparative_source is not None:
         state.comparative_source = comparative_source
@@ -414,6 +428,23 @@ def invalidate_note_review_approvals(
         current["comment"] = "Review approval invalidated because note content changed."
         current.pop("approved_by", None)
         current.pop("approved_at", None)
+        sections = current.get("sections")
+        if isinstance(sections, dict):
+            updated_sections = dict(sections)
+            for section_key, section in sections.items():
+                if not isinstance(section, dict) or section.get("status") != "APPROVED":
+                    continue
+                reset_section = dict(section)
+                reset_section["status"] = "DRAFT"
+                reset_section["updated_by"] = str(actor_id)
+                reset_section["updated_at"] = now
+                reset_section["comment"] = (
+                    "Review approval invalidated because note content changed."
+                )
+                reset_section.pop("approved_by", None)
+                reset_section.pop("approved_at", None)
+                updated_sections[section_key] = reset_section
+            current["sections"] = updated_sections
         review[note_key] = current
     notes_json["review"] = review
 
@@ -546,6 +577,7 @@ def build_engagement_state(
         notes,
         cash_flow_included=state.cash_flow_included,
         cash_flow_statement=(state.notes_json or {}).get("cash_flow_statement"),
+        rounding_basis=state.rounding_basis,
     )
     applicability = _applicability_payload(state, classifications, notes)
     note_review = _note_review_payload(state, notes)
@@ -568,7 +600,7 @@ def build_engagement_state(
         classifications,
     )
     framework_id = framework_for_constitution(entity.constitution)
-    return {
+    payload = {
         "meta": {
             "engagement_id": str(engagement.engagement_id),
             "entity_id": str(engagement.entity_id),
@@ -652,6 +684,10 @@ def build_engagement_state(
         },
         "firm_templates": _firm_templates_payload(state.notes_json or {}),
     }
+    # Staleness flags hash the canonical state; the "export" section is
+    # excluded from that hash, so enriching it here is safe.
+    payload["export"]["version_summary"] = _version_summary(exports, current_state=payload)
+    return payload
 
 
 def _state_record(
@@ -1117,12 +1153,21 @@ def _entity_payload(
         "nce_format_confirmed": bool((state.notes_json or {}).get("nce_format_confirmed", False)),
         "nature_of_business": entity.nature_of_business or "",
         "preparation_profile": _preparation_profile_payload(entity, state.notes_json or {}),
-        "registration_details": {},
+        "registration_details": {
+            "gst_number": None,
+            "partnership_deed_date": None,
+            "trust_registration_number": None,
+            "society_registration_number": None,
+            "other": None,
+        },
         "reporting_period": {
             "start": engagement.period_start.isoformat(),
             "end": engagement.period_end.isoformat(),
             "is_first_year": state.is_first_year,
-            "is_short_period": False,
+            "is_short_period": validate_reporting_period(
+                engagement.period_start,
+                engagement.period_end,
+            ).is_short_period,
         },
         "comparative_period": {
             "start": None,
@@ -1155,7 +1200,7 @@ def _hard_blockers(
     blockers: list[dict] = []
     blockers.extend(_setup_state_blockers(state, statements))
     blockers.extend(_comparative_source_blockers(state))
-    blockers.extend(_rounding_basis_blockers(state, statements))
+    blockers.extend(_rounding_basis_blockers(state, notes))
     if not classifications:
         blockers.append(
             {
@@ -1497,10 +1542,10 @@ def _validation_checks(
     return checks
 
 
-def _rounding_basis_blockers(state: EngagementStateRecord, statements: dict) -> list[dict]:
-    total_income = _decimal_value(
-        statements.get("profit_and_loss", {}).get("total_income_cy"),
-    )
+def _rounding_basis_blockers(state: EngagementStateRecord, notes: dict) -> list[dict]:
+    # Validate against the unrounded income: presentation scaling must not
+    # change which rounding bases are permitted for the entity.
+    total_income = _abs_note_total(notes["note_19"]) + _abs_note_total(notes["note_20"])
     try:
         validate_rounding_basis(float(total_income), RoundingBasis(state.rounding_basis))
     except (DomainValidationError, ValueError) as exc:
@@ -1823,7 +1868,9 @@ def _statements_payload(
     *,
     cash_flow_included: bool,
     cash_flow_statement: dict | None = None,
+    rounding_basis: str = "FULL_RUPEES",
 ) -> dict:
+    basis = RoundingBasis(rounding_basis)
     note_3 = notes["note_3"]
     note_4 = notes["note_4"]
     note_5 = notes["note_5"]
@@ -1912,47 +1959,141 @@ def _statements_payload(
         + depreciation
         + other_expenses
     )
-    profit_before_tax = total_income - total_expenses
-    deferred_tax_charge = max(deferred_tax_net, Decimal("0.00"))
-    profit_loss_for_year = profit_before_tax - deferred_tax_charge
-    base_owners_funds = _abs_note_total(note_3) + _abs_note_total(note_4)
-    base_balance_difference = total_assets - (
-        base_owners_funds + non_current_liabilities + current_liabilities
+    profit_before_partners_remuneration_and_tax = total_income - total_expenses
+    # Partners' remuneration is only captured on the Note 3 owner/partner rows;
+    # notes 23/26 carry no remuneration split.
+    partners_remuneration = sum(
+        (
+            _decimal_value(partner.get("remuneration"))
+            for section in (note_3.get("note_3a", {}), note_3.get("note_3b", {}))
+            for partner in section.get("partners", [])
+            if isinstance(partner, dict)
+        ),
+        Decimal("0.00"),
     )
-    owners_funds = base_owners_funds
-    if abs(base_balance_difference - profit_loss_for_year) <= Decimal("0.01"):
-        owners_funds += profit_loss_for_year
+    profit_before_tax = profit_before_partners_remuneration_and_tax - partners_remuneration
+    # Current tax is the income-tax provision created for the year per Note 8;
+    # it is the only current-tax data source in the model.
+    current_tax = _decimal_value(
+        note_8.get("buckets", {}).get("long_term", {}).get("income_tax")
+    ) + _decimal_value(note_8.get("buckets", {}).get("short_term", {}).get("income_tax"))
+    # Deferred tax is a flow: charge for the year is the movement in the net
+    # deferred tax liability position (closing minus opening). When opening
+    # balances are absent (first year), the charge equals the closing position.
+    deferred_tax_opening = _deferred_tax_opening_net(note_6)
+    deferred_tax_charge = max(deferred_tax_net - deferred_tax_opening, Decimal("0.00"))
+    profit_loss_for_year = profit_before_tax - current_tax - deferred_tax_charge
+    # NCE entities appropriate the current-year profit into owners' funds by
+    # construction, so it is added unconditionally; any remaining difference
+    # between assets and liabilities is a genuine imbalance, not a plug.
+    owners_funds = _abs_note_total(note_3) + _abs_note_total(note_4) + profit_loss_for_year
     total_liabilities = owners_funds + non_current_liabilities + current_liabilities
+
+    # Prior-year comparatives arrive per ledger (manual comparative balances or
+    # roll-forward); notes aggregate them into total_py. This mirrors the export
+    # workbook's PY columns: owners' funds PY is the note 3/4 comparative
+    # balances (PY profit is already appropriated in those closing balances);
+    # PY profit is comparative income minus comparative expenses. No PY tax
+    # split exists in the comparative data, so the PY profit is pre-tax.
+    note_3_total_py = _optional_note_total_py(note_3)
+    note_4_total_py = _optional_note_total_py(note_4)
+    owners_funds_py = (
+        None
+        if note_3_total_py is None and note_4_total_py is None
+        else (note_3_total_py or Decimal("0.00")) + (note_4_total_py or Decimal("0.00"))
+    )
+    income_components_py = [
+        _optional_note_total_py(notes["note_19"]),
+        _optional_note_total_py(notes["note_20"]),
+    ]
+    expense_components_py = [
+        _optional_note_total_py(notes["note_21"], absolute=False),
+        _optional_note_total_py(notes["note_22"], absolute=False),
+        _optional_note_total_py(notes["note_23"]),
+        _optional_note_total_py(notes["note_24"]),
+        _optional_note_total_py(notes["note_25"]),
+        _optional_note_total_py(notes["note_26"]),
+    ]
+    profit_loss_for_year_py = None
+    if any(component is not None for component in income_components_py + expense_components_py):
+        income_py = sum(
+            (component or Decimal("0.00") for component in income_components_py),
+            Decimal("0.00"),
+        )
+        expenses_py = sum(
+            (component or Decimal("0.00") for component in expense_components_py),
+            Decimal("0.00"),
+        )
+        profit_loss_for_year_py = income_py - expenses_py
+
+    def present(amount: Decimal) -> float:
+        return float(apply_rounding(amount, basis))
+
+    cash_flow = (
+        _cash_flow_payload(cash_flow_statement or {}, note_17) if cash_flow_included else None
+    )
+    if cash_flow is not None:
+        cash_flow = {
+            key: (present(_decimal_value(value)) if isinstance(value, int | float) else value)
+            for key, value in cash_flow.items()
+        }
 
     return {
         "balance_sheet": {
-            "owners_funds_total_cy": float(owners_funds),
-            "owners_funds_total_py": None,
-            "non_current_liabilities_total_cy": float(non_current_liabilities),
-            "current_liabilities_total_cy": float(current_liabilities),
-            "total_liabilities_cy": float(total_liabilities),
-            "non_current_assets_total_cy": float(non_current_assets),
-            "current_assets_total_cy": float(current_assets),
-            "total_assets_cy": float(total_assets),
+            "owners_funds_total_cy": present(owners_funds),
+            "owners_funds_total_py": (
+                present(owners_funds_py) if owners_funds_py is not None else None
+            ),
+            "non_current_liabilities_total_cy": present(non_current_liabilities),
+            "current_liabilities_total_cy": present(current_liabilities),
+            "total_liabilities_cy": present(total_liabilities),
+            "non_current_assets_total_cy": present(non_current_assets),
+            "current_assets_total_cy": present(current_assets),
+            "total_assets_cy": present(total_assets),
+            # Imbalance is measured on unrounded totals so rounding can never
+            # mask a genuinely unbalanced statement.
             "balance_difference_cy": float(total_assets - total_liabilities),
-            "rounding_difference_cy": 0.0,
+            "rounding_difference_cy": float(
+                apply_rounding(total_assets, basis) - apply_rounding(total_liabilities, basis)
+            ),
         },
         "profit_and_loss": {
-            "revenue_from_operations_cy": float(revenue),
-            "other_income_cy": float(other_income),
-            "total_income_cy": float(total_income),
-            "total_expenses_cy": float(total_expenses),
-            "profit_before_partners_remuneration_and_tax_cy": float(profit_before_tax),
-            "partners_remuneration_cy": 0.0,
-            "profit_before_tax_cy": float(profit_before_tax),
-            "current_tax_cy": 0.0,
-            "deferred_tax_cy": float(deferred_tax_charge),
-            "profit_loss_for_year_cy": float(profit_loss_for_year),
+            "revenue_from_operations_cy": present(revenue),
+            "other_income_cy": present(other_income),
+            "total_income_cy": present(total_income),
+            "total_expenses_cy": present(total_expenses),
+            "profit_before_partners_remuneration_and_tax_cy": present(
+                profit_before_partners_remuneration_and_tax
+            ),
+            "partners_remuneration_cy": present(partners_remuneration),
+            "profit_before_tax_cy": present(profit_before_tax),
+            "current_tax_cy": present(current_tax),
+            "deferred_tax_cy": present(deferred_tax_charge),
+            "profit_loss_for_year_cy": present(profit_loss_for_year),
+            "profit_loss_for_year_py": (
+                present(profit_loss_for_year_py) if profit_loss_for_year_py is not None else None
+            ),
         },
-        "cash_flow": (
-            _cash_flow_payload(cash_flow_statement or {}, note_17) if cash_flow_included else None
-        ),
+        "cash_flow": cash_flow,
     }
+
+
+def _deferred_tax_opening_net(note_6: dict) -> Decimal:
+    def opening_total(section: object) -> Decimal:
+        if not isinstance(section, dict):
+            return Decimal("0.00")
+        return sum(
+            (
+                _decimal_value(row.get("opening_cy"))
+                for row in section.values()
+                if isinstance(row, dict)
+            ),
+            Decimal("0.00"),
+        )
+
+    return opening_total(note_6.get("deferred_tax_liabilities")) - opening_total(
+        note_6.get("deferred_tax_assets")
+    )
 
 
 def _cash_flow_payload(raw_statement: dict, note_17: dict) -> dict:
@@ -1962,6 +2103,7 @@ def _cash_flow_payload(raw_statement: dict, note_17: dict) -> dict:
         for key in ("operating_activities", "investing_activities", "financing_activities")
     )
     if has_user_components or _decimal_value(payload.get("net_change_in_cash")) != Decimal("0.00"):
+        payload["net_change_in_cash_py"] = None
         return payload
     cash_total = _abs_note_total(note_17)
     return {
@@ -1969,11 +2111,20 @@ def _cash_flow_payload(raw_statement: dict, note_17: dict) -> dict:
         "investing_activities": 0.0,
         "financing_activities": 0.0,
         "net_change_in_cash": float(cash_total),
+        "net_change_in_cash_py": None,
     }
 
 
 def _abs_note_total(note: dict) -> Decimal:
     return abs(_decimal_value(note.get("total_cy")))
+
+
+def _optional_note_total_py(note: dict, *, absolute: bool = True) -> Decimal | None:
+    value = note.get("total_py")
+    if value is None:
+        return None
+    result = _decimal_value(value)
+    return abs(result) if absolute else result
 
 
 def _bucket_total(note: dict, bucket_name: str) -> Decimal:
@@ -2040,6 +2191,10 @@ def _ingestion_payload(row: RawIngestion, source_files: list[RawIngestionSourceF
         "imported_at": _iso(row.imported_at),
         "format": row.source_channel.value,
         "file_name": row.file_name,
+        # The pipeline is CY-only: comparative/PY figures arrive via manual
+        # comparative balances or roll-forward, not via a PY import channel
+        # (documented deferral — the schema permits period="PY" but no PY
+        # ingestion path exists yet).
         "period": "CY",
         "imported_by": str(row.imported_by),
         "source_files": [_source_file_payload(file) for file in source_files],
@@ -2150,7 +2305,13 @@ def _trial_balance_summary_payload(
     ledgers: list[NormalizedLedger],
     ingestions: list[RawIngestion],
 ) -> dict:
-    primary = ingestions[0] if ingestions else None
+    # Ingestions arrive ordered by imported_at ascending; the ledgers all
+    # belong to the latest processed ingestion, so attribute the summary to
+    # that ingestion rather than the oldest one.
+    by_id = {ingestion.ingestion_id: ingestion for ingestion in ingestions}
+    primary = (
+        by_id.get(ledgers[0].ingestion_id) if ledgers else (ingestions[-1] if ingestions else None)
+    )
     return trial_balance_summary(
         (row.closing_balance for row in ledgers),
         source_channel=primary.source_channel.value if primary is not None else None,
@@ -2281,7 +2442,11 @@ def _supported_export_formats(framework_id: str) -> list[str]:
     return supported_formats_for_framework("NCE_ICAI_GN")
 
 
-def _version_summary(exports: list[GeneratedExport]) -> dict:
+def _version_summary(
+    exports: list[GeneratedExport],
+    *,
+    current_state: dict | None = None,
+) -> dict:
     if not exports:
         return {
             "latest_export": None,
@@ -2292,10 +2457,19 @@ def _version_summary(exports: list[GeneratedExport]) -> dict:
         exports,
         key=lambda row: (_iso(row.generated_at) or "", str(row.export_id)),
     )[-1]
+    source_changed = False
+    canonical_changed = False
+    if current_state is not None:
+        source_changed = bool(latest.source_package_sha256) and (
+            latest.source_package_sha256 != source_package_sha256(current_state)
+        )
+        canonical_changed = bool(latest.canonical_state_sha256) and (
+            latest.canonical_state_sha256 != canonical_state_sha256(current_state)
+        )
     return {
         "latest_export": _export_payload(latest),
-        "source_package_changed_since_latest_export": False,
-        "canonical_state_changed_since_latest_export": False,
+        "source_package_changed_since_latest_export": source_changed,
+        "canonical_state_changed_since_latest_export": canonical_changed,
     }
 
 
@@ -2339,7 +2513,7 @@ def _scoped_engagement(session: Session, *, tenant_id: UUID, engagement_id: UUID
         )
     )
     if engagement is None:
-        raise ValueError("Engagement not found.")
+        raise EntityNotFoundError("Engagement not found.")
     return engagement
 
 
@@ -2351,7 +2525,7 @@ def _scoped_entity(session: Session, *, tenant_id: UUID, entity_id: UUID) -> Cli
         )
     )
     if entity is None:
-        raise ValueError("Entity not found.")
+        raise EntityNotFoundError("Entity not found.")
     return entity
 
 

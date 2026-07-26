@@ -31,6 +31,31 @@ client = TestClient(app)
 
 
 def test_msme_determination_api_returns_as_applicability() -> None:
+    session, headers = _auth_session_and_headers()
+    app.dependency_overrides[get_session] = _override_session(session)
+    try:
+        response = TestClient(app).post(
+            "/engine/msme/determine",
+            headers=headers,
+            json={
+                "securities_not_listed": True,
+                "not_bank_fi_insurance": True,
+                "turnover_crore": 50,
+                "borrowings_crore": 10,
+                "not_holding_subsidiary_of_non_msme": True,
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["is_msme"] is True
+    assert payload["as18_as28_exempt"] is True
+    assert "AS18" in payload["non_applicable_standards"]
+
+
+def test_msme_determination_api_requires_authentication() -> None:
     response = client.post(
         "/engine/msme/determine",
         json={
@@ -42,11 +67,7 @@ def test_msme_determination_api_returns_as_applicability() -> None:
         },
     )
 
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["is_msme"] is True
-    assert payload["as18_as28_exempt"] is True
-    assert "AS18" in payload["non_applicable_standards"]
+    assert response.status_code == 401
 
 
 def test_trial_balance_validation_api_returns_canonical_signs() -> None:
@@ -118,7 +139,72 @@ def test_trial_balance_validation_api_rejects_row_count_over_limit() -> None:
     assert "row limit" in response.json()["detail"]
 
 
+def test_trial_balance_validation_requires_auth_when_public_validation_disabled() -> None:
+    settings = get_settings()
+    previous_flag = settings.enable_public_import_validation
+    settings.enable_public_import_validation = False
+    try:
+        response = client.post(
+            "/engine/imports/trial-balance/validate",
+            json={"rows": [{"ledger_name": "Cash", "debit": 1000}]},
+        )
+    finally:
+        settings.enable_public_import_validation = previous_flag
+
+    assert response.status_code == 401
+
+
+def test_trial_balance_validation_accepts_auth_when_public_validation_disabled() -> None:
+    session, headers = _auth_session_and_headers()
+    settings = get_settings()
+    previous_flag = settings.enable_public_import_validation
+    settings.enable_public_import_validation = False
+    app.dependency_overrides[get_session] = _override_session(session)
+    try:
+        response = TestClient(app).post(
+            "/engine/imports/trial-balance/validate",
+            headers=headers,
+            json={
+                "rows": [
+                    {"ledger_name": "Cash", "debit": 1000},
+                    {"ledger_name": "Capital", "credit": 1000},
+                ]
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+        settings.enable_public_import_validation = previous_flag
+
+    assert response.status_code == 200
+    assert response.json()["summary"]["is_tallied"] is True
+
+
 def test_note_applicability_api_preserves_fixed_numbers() -> None:
+    session, headers = _auth_session_and_headers()
+    app.dependency_overrides[get_session] = _override_session(session)
+    try:
+        response = TestClient(app).post(
+            "/engine/notes/applicability",
+            headers=headers,
+            json={
+                "is_msme": True,
+                "as18_as28_exempt": True,
+                "as22_deferred_tax_exemption_availed": True,
+                "additional_disclosures": ["RELATED_PARTIES", "SEGMENTS"],
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["notes"]["6"]["visible"] is False
+    assert payload["notes"]["6"]["number"] == 6
+    assert payload["notes"]["28"]["visible"] is False
+    assert payload["notes"]["30"]["visible"] is False
+
+
+def test_note_applicability_api_requires_authentication() -> None:
     response = client.post(
         "/engine/notes/applicability",
         json={
@@ -129,12 +215,7 @@ def test_note_applicability_api_preserves_fixed_numbers() -> None:
         },
     )
 
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["notes"]["6"]["visible"] is False
-    assert payload["notes"]["6"]["number"] == 6
-    assert payload["notes"]["28"]["visible"] is False
-    assert payload["notes"]["30"]["visible"] is False
+    assert response.status_code == 401
 
 
 def test_zoho_callback_import_persists_connected_source_package(monkeypatch) -> None:
@@ -357,3 +438,26 @@ def _session() -> Session:
     )
     Base.metadata.create_all(engine)
     return sessionmaker(bind=engine)()
+
+
+def _override_session(session: Session):
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    return override_session
+
+
+def _auth_session_and_headers() -> tuple[Session, dict[str, str]]:
+    session = _session()
+    tenant_id = uuid4()
+    session.add(Tenant(tenant_id=tenant_id, firm_name="Engine Test Firm"))
+    user = User(
+        user_id=uuid4(),
+        tenant_id=tenant_id,
+        email="engine@example.test",
+        name="Engine CA",
+        role="firm_admin",
+    )
+    session.add(user)
+    session.commit()
+    return session, {"Authorization": f"Bearer {create_access_token(user)}"}
