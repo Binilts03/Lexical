@@ -7,13 +7,15 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.auth import get_current_user, require_role, require_same_tenant
+from app.api.auth import get_current_user, require_role, resolve_tenant_id
+from app.api.errors import http_error_for
 from app.api.ingestions import get_object_storage
 from app.api.workflow_auth import (
     require_engagement_participant,
     require_preparer_action,
     require_reviewer_action,
 )
+from app.application.billing import effective_subscription_status
 from app.application.engagement_state import build_engagement_state
 from app.application.export_generation import (
     CanonicalStateValidationError,
@@ -22,11 +24,13 @@ from app.application.export_generation import (
 from app.application.ingestion import ObjectStorage
 from app.application.management_representation import build_management_representation_letter
 from app.application.storage import ObjectNotFoundError, ObjectStorageError
+from app.domain.exceptions import DomainError
 from app.persistence.models import (
     ExportFormat,
     ExportMode,
     ExportStatus,
     GeneratedExport,
+    Tenant,
     User,
     UserRole,
 )
@@ -54,11 +58,11 @@ class ExportResponse(BaseModel):
 @router.get("/engagements/{engagement_id}/management-representation-letter")
 def management_representation_letter(
     engagement_id: UUID,
-    tenant_id: UUID,
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
+    tenant_id: UUID | None = None,
 ) -> Response:
-    require_same_tenant(current_user, tenant_id)
+    tenant_id = resolve_tenant_id(current_user, tenant_id)
     require_role(current_user, {UserRole.FIRM_ADMIN, UserRole.PROCESSOR, UserRole.REVIEWER})
     require_engagement_participant(
         session,
@@ -90,22 +94,29 @@ def management_representation_letter(
 )
 def create_export(
     engagement_id: UUID,
-    tenant_id: Annotated[UUID, Form()],
     export_format: Annotated[ExportFormat, Form()],
     mode: Annotated[ExportMode, Form()],
     session: Annotated[Session, Depends(get_session)],
     storage: Annotated[ObjectStorage, Depends(get_object_storage)],
     current_user: Annotated[User, Depends(get_current_user)],
+    tenant_id: Annotated[UUID | None, Form()] = None,
 ) -> ExportResponse:
-    require_same_tenant(current_user, tenant_id)
+    tenant_id = resolve_tenant_id(current_user, tenant_id)
     if mode == ExportMode.FINAL:
-        require_role(current_user, {UserRole.FIRM_ADMIN, UserRole.REVIEWER})
         require_reviewer_action(
             session,
             tenant_id=tenant_id,
             engagement_id=engagement_id,
             current_user=current_user,
         )
+        tenant = session.get(Tenant, tenant_id)
+        if tenant is not None and effective_subscription_status(tenant) == "EXPIRED":
+            raise HTTPException(
+                status_code=status.HTTP_402_PAYMENT_REQUIRED,
+                detail=(
+                    "Subscription has expired. Renew the subscription to generate final exports."
+                ),
+            )
     else:
         require_preparer_action(
             session,
@@ -123,6 +134,8 @@ def create_export(
             mode=mode,
             generated_by=current_user.user_id,
         )
+    except DomainError as exc:
+        raise http_error_for(exc) from exc
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -139,13 +152,13 @@ def create_export(
 @router.get("/exports/{export_id}/download")
 def download_export(
     export_id: UUID,
-    tenant_id: UUID,
     engagement_id: UUID,
     session: Annotated[Session, Depends(get_session)],
     storage: Annotated[ObjectStorage, Depends(get_object_storage)],
     current_user: Annotated[User, Depends(get_current_user)],
+    tenant_id: UUID | None = None,
 ) -> Response:
-    require_same_tenant(current_user, tenant_id)
+    tenant_id = resolve_tenant_id(current_user, tenant_id)
     require_engagement_participant(
         session,
         tenant_id=tenant_id,

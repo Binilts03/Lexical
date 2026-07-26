@@ -3,17 +3,21 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.application.ingestion import ObjectStorage
 from app.application.ingestion_processing import process_raw_ingestion
 from app.core.config import get_settings
+from app.domain.exceptions import EntityNotFoundError
 from app.persistence.models import (
     IngestionProcessingJob,
     IngestionProcessingJobStatus,
     RawIngestion,
 )
+
+MAX_JOB_ATTEMPTS = 3
 
 
 def enqueue_ingestion_processing(
@@ -31,7 +35,7 @@ def enqueue_ingestion_processing(
         )
     )
     if ingestion is None:
-        raise ValueError("Raw ingestion does not belong to tenant and engagement.")
+        raise EntityNotFoundError("Raw ingestion does not belong to tenant and engagement.")
 
     existing_job = session.scalar(
         select(IngestionProcessingJob)
@@ -56,7 +60,28 @@ def enqueue_ingestion_processing(
         status=IngestionProcessingJobStatus.QUEUED,
     )
     session.add(job)
-    session.commit()
+    try:
+        session.commit()
+    except IntegrityError:
+        # Another request enqueued an active job for this ingestion between the
+        # check above and this insert (unique partial index on active jobs).
+        session.rollback()
+        raced_job = session.scalar(
+            select(IngestionProcessingJob)
+            .where(
+                IngestionProcessingJob.ingestion_id == ingestion_id,
+                IngestionProcessingJob.status.in_(
+                    [
+                        IngestionProcessingJobStatus.QUEUED,
+                        IngestionProcessingJobStatus.RUNNING,
+                    ]
+                ),
+            )
+            .order_by(IngestionProcessingJob.created_at)
+        )
+        if raced_job is not None:
+            return raced_job
+        raise
     session.refresh(job)
     return job
 
@@ -69,7 +94,15 @@ def run_next_processing_job(
     _recover_stale_running_jobs(session)
     job_query = (
         select(IngestionProcessingJob)
-        .where(IngestionProcessingJob.status == IngestionProcessingJobStatus.QUEUED)
+        .where(
+            or_(
+                IngestionProcessingJob.status == IngestionProcessingJobStatus.QUEUED,
+                # Bounded retry: re-claim FAILED jobs until the attempt cap;
+                # jobs at the cap stay FAILED for manual intervention.
+                (IngestionProcessingJob.status == IngestionProcessingJobStatus.FAILED)
+                & (IngestionProcessingJob.attempts < MAX_JOB_ATTEMPTS),
+            )
+        )
         .order_by(IngestionProcessingJob.created_at)
         .limit(1)
     )

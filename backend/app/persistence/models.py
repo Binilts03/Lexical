@@ -12,6 +12,7 @@ from sqlalchemy import (
     DateTime,
     Enum,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
@@ -139,6 +140,7 @@ class User(Base):
 
 class RefreshTokenSession(Base):
     __tablename__ = "refresh_token_sessions"
+    __table_args__ = (Index("ix_refresh_token_sessions_user_active", "user_id", "revoked_at"),)
 
     refresh_token_id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.tenant_id"), nullable=False)
@@ -176,6 +178,7 @@ class Engagement(Base):
             "statement_basis",
             name="uq_engagements_tenant_entity_period_basis",
         ),
+        Index("ix_engagements_tenant_id", "tenant_id"),
     )
 
     engagement_id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -187,6 +190,7 @@ class Engagement(Base):
         Enum(StatementBasis, values_callable=lambda bases: [basis.value for basis in bases]),
         nullable=False,
         default=StatementBasis.ACTUAL,
+        server_default="ACTUAL",
     )
     status: Mapped[EngagementStatus] = mapped_column(
         Enum(EngagementStatus),
@@ -206,6 +210,7 @@ class Engagement(Base):
 
 class EngagementWorkflowEvent(Base):
     __tablename__ = "engagement_workflow_events"
+    __table_args__ = (Index("ix_engagement_workflow_events_engagement_id", "engagement_id"),)
 
     event_id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.tenant_id"), nullable=False)
@@ -223,6 +228,7 @@ class EngagementWorkflowEvent(Base):
 
 class BillingOrder(Base):
     __tablename__ = "billing_orders"
+    __table_args__ = (Index("ix_billing_orders_tenant_id", "tenant_id"),)
 
     billing_order_id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.tenant_id"), nullable=False)
@@ -288,6 +294,7 @@ class EngagementStateRecord(Base):
 
 class RawIngestion(Base):
     __tablename__ = "raw_ingestions"
+    __table_args__ = (Index("ix_raw_ingestions_engagement_id", "engagement_id"),)
 
     ingestion_id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.tenant_id"), nullable=False)
@@ -301,6 +308,7 @@ class RawIngestion(Base):
     object_key: Mapped[str] = mapped_column(String(1024), nullable=False)
     sha256_hex: Mapped[str] = mapped_column(String(64), nullable=False)
     byte_size: Mapped[int] = mapped_column(nullable=False)
+    balance_convention: Mapped[str | None] = mapped_column(String(32), nullable=True)
     imported_by: Mapped[UUID] = mapped_column(ForeignKey("users.user_id"), nullable=False)
     imported_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -371,6 +379,7 @@ class IngestionProcessingJob(Base):
 
 class NormalizedLedger(Base):
     __tablename__ = "normalized_ledgers"
+    __table_args__ = (Index("ix_normalized_ledgers_engagement_id", "engagement_id"),)
 
     ledger_id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     ingestion_id: Mapped[UUID] = mapped_column(
@@ -391,6 +400,7 @@ class NormalizedLedger(Base):
 
 class BillOutstandingRecord(Base):
     __tablename__ = "bill_outstanding_records"
+    __table_args__ = (Index("ix_bill_outstanding_records_engagement_id", "engagement_id"),)
 
     bill_id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     ingestion_id: Mapped[UUID] = mapped_column(
@@ -462,7 +472,10 @@ class ZohoAssetReferenceRecord(Base):
 
 class LedgerClassification(Base):
     __tablename__ = "ledger_classifications"
-    __table_args__ = (UniqueConstraint("tenant_id", "engagement_id", "ledger_id"),)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "engagement_id", "ledger_id"),
+        Index("ix_ledger_classifications_engagement_id", "engagement_id"),
+    )
 
     classification_id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     ledger_id: Mapped[UUID] = mapped_column(
@@ -526,6 +539,7 @@ class ImportIssueRecord(Base):
 
 class GeneratedExport(Base):
     __tablename__ = "generated_exports"
+    __table_args__ = (Index("ix_generated_exports_engagement_id", "engagement_id"),)
 
     export_id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.tenant_id"), nullable=False)

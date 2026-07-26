@@ -1,5 +1,5 @@
 from collections.abc import Iterator
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from io import BytesIO
 from uuid import UUID, uuid4
@@ -119,6 +119,9 @@ def test_export_api_generates_downloadable_draft_xlsx_with_validation_sheets() -
     assert export_state["sha256_hex"] == payload["sha256_hex"]
     assert export_state["canonical_state_sha256"] == (payload["canonical_state_sha256"])
     assert export_state["source_package_sha256"] == payload["source_package_sha256"]
+    version_summary = canonical_state["export"]["version_summary"]
+    assert version_summary["source_package_changed_since_latest_export"] is False
+    assert version_summary["canonical_state_changed_since_latest_export"] is False
     workbook = load_workbook(BytesIO(download_response.content), data_only=False)
     assert workbook.sheetnames == [
         "Note",
@@ -612,6 +615,43 @@ def test_final_export_requires_approved_engagement() -> None:
     assert storage.objects == {}
 
 
+def test_final_export_requires_active_subscription() -> None:
+    session = _session()
+    tenant_id, user, engagement_id = _seed_exportable_engagement(
+        session,
+        engagement_status=EngagementStatus.APPROVED,
+    )
+    tenant = session.get(Tenant, tenant_id)
+    assert tenant is not None
+    tenant.subscription_status = "ACTIVE"
+    tenant.subscription_ends_at = datetime.now(UTC) - timedelta(days=1)
+    session.commit()
+    access_token = create_access_token(user)
+    storage = InMemoryObjectStorage()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    app.dependency_overrides[get_object_storage] = lambda: storage
+    try:
+        response = TestClient(app).post(
+            f"/engine/engagements/{engagement_id}/exports",
+            headers={"Authorization": f"Bearer {access_token}"},
+            data={
+                "tenant_id": str(tenant_id),
+                "export_format": "XLSX",
+                "mode": "FINAL",
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 402
+    assert "expired" in response.json()["detail"].lower()
+    assert storage.objects == {}
+
+
 def test_final_export_requires_compliance_profile_with_udin_and_signatories() -> None:
     session = _session()
     tenant_id, user, engagement_id = _seed_exportable_engagement(
@@ -868,6 +908,82 @@ def test_final_export_marks_approved_engagement_as_exported(monkeypatch) -> None
     assert len(converted_workbooks) == 1
 
 
+def test_final_export_staleness_flags_track_state_changes() -> None:
+    session = _session()
+    tenant_id, user, engagement_id = _seed_exportable_engagement(
+        session,
+        engagement_status=EngagementStatus.APPROVED,
+    )
+    _add_compliance_profile(
+        session,
+        tenant_id=tenant_id,
+        user_id=user.user_id,
+        engagement_id=engagement_id,
+    )
+    access_token = create_access_token(user)
+    storage = InMemoryObjectStorage()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    app.dependency_overrides[get_object_storage] = lambda: storage
+    try:
+        response = TestClient(app).post(
+            f"/engine/engagements/{engagement_id}/exports",
+            headers={"Authorization": f"Bearer {access_token}"},
+            data={
+                "tenant_id": str(tenant_id),
+                "export_format": "XLSX",
+                "mode": "FINAL",
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 201, response.json()
+    assert session.get(Engagement, engagement_id).status == EngagementStatus.EXPORTED
+
+    # The status flip to EXPORTED must not by itself mark the export stale.
+    state = build_engagement_state(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    summary = state["export"]["version_summary"]
+    assert summary["source_package_changed_since_latest_export"] is False
+    assert summary["canonical_state_changed_since_latest_export"] is False
+
+    # A canonical-state change (notes edit) flags the export as stale.
+    record = session.get(EngagementStateRecord, engagement_id)
+    assert record is not None
+    notes_json = dict(record.notes_json or {})
+    notes_json["note_2"] = {
+        **(notes_json.get("note_2") or {}),
+        "accounting_policies": "Updated policy wording.",
+    }
+    record.notes_json = notes_json
+    session.commit()
+
+    state = build_engagement_state(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    summary = state["export"]["version_summary"]
+    assert summary["canonical_state_changed_since_latest_export"] is True
+    assert summary["source_package_changed_since_latest_export"] is False
+
+    # A source-data change (new imported ledger) flags the source package.
+    ingestion = session.scalar(select(RawIngestion).limit(1))
+    assert ingestion is not None
+    _add_ledger(
+        session,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        ingestion_id=ingestion.ingestion_id,
+        ledger_name="Bank Account",
+        closing_balance=Decimal("5000.00"),
+    )
+    session.commit()
+
+    state = build_engagement_state(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    summary = state["export"]["version_summary"]
+    assert summary["source_package_changed_since_latest_export"] is True
+
+
 def test_final_export_pack_allows_excel_and_pdf_after_engagement_is_exported(monkeypatch) -> None:
     session = _session()
     tenant_id, user, engagement_id = _seed_exportable_engagement(
@@ -936,7 +1052,6 @@ def test_final_export_pack_allows_excel_and_pdf_after_engagement_is_exported(mon
         "Notes to BS 11",
         "Notes to BS 12 to 18",
         "Notes to P & L 19 to 26",
-        "Compliance Exception Memo",
     ]
     assert session.get(Engagement, engagement_id).status == EngagementStatus.EXPORTED
 
@@ -1064,7 +1179,7 @@ def test_final_xlsx_includes_applicable_additional_disclosure_notes() -> None:
         "Related party relationships and transactions are disclosed as required." in str(value)
         for value in note_1_to_3_values
     )
-    assert workbook.sheetnames[-2:] == ["Notes 27 to 30", "Compliance Exception Memo"]
+    assert workbook.sheetnames[-1] == "Notes 27 to 30"
     additional_notes = [
         cell.value
         for row in workbook["Notes 27 to 30"].iter_rows(values_only=False)
@@ -1156,7 +1271,7 @@ def test_final_xlsx_renders_documented_disclosure_exemptions() -> None:
     assert response.status_code == 201
     assert download_response.status_code == 200
     workbook = load_workbook(BytesIO(download_response.content), data_only=False)
-    assert workbook.sheetnames[-2:] == ["Notes 27 to 30", "Compliance Exception Memo"]
+    assert workbook.sheetnames[-1] == "Notes 27 to 30"
     additional_notes = [
         cell.value
         for row in workbook["Notes 27 to 30"].iter_rows(values_only=False)

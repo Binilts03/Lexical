@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import shutil
 import subprocess
 import tempfile
@@ -20,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.application.engagement_state import build_engagement_state
+from app.application.export_hashes import canonical_state_sha256, source_package_sha256
 from app.application.ingestion import ObjectStorage
 from app.application.official_workbook_sections import write_official_workbook_note_sections
 from app.application.reporting_frameworks import (
@@ -27,7 +27,12 @@ from app.application.reporting_frameworks import (
     framework_for_constitution,
     render_export,
 )
-from app.domain.engagement_setup import terminology_for_constitution
+from app.domain.engagement_setup import (
+    RoundingBasis,
+    apply_rounding,
+    terminology_for_constitution,
+)
+from app.domain.exceptions import EntityNotFoundError
 from app.domain.schema_registry import validate_engagement_state
 from app.persistence.models import (
     ClientEntity,
@@ -154,8 +159,8 @@ def generate_engagement_export(
     content = rendered.content
     extension = rendered.extension
     export_id = uuid4()
-    canonical_state_sha256 = _canonical_state_sha256(canonical_state)
-    source_package_sha256 = _source_package_sha256(canonical_state)
+    export_canonical_sha256 = canonical_state_sha256(canonical_state)
+    export_source_sha256 = source_package_sha256(canonical_state)
     file_name = (
         f"{_safe_filename(entity.name)}_{engagement.period_end.isoformat()}_"
         f"{engagement.statement_basis.value}_{mode.value}."
@@ -173,8 +178,8 @@ def generate_engagement_export(
         file_name=file_name,
         object_key=object_key,
         sha256_hex=hashlib.sha256(content).hexdigest(),
-        canonical_state_sha256=canonical_state_sha256,
-        source_package_sha256=source_package_sha256,
+        canonical_state_sha256=export_canonical_sha256,
+        source_package_sha256=export_source_sha256,
         byte_size=len(content),
         validation_summary="; ".join(validation.messages),
         generated_by=generated_by,
@@ -185,30 +190,6 @@ def generate_engagement_export(
     session.commit()
     session.refresh(export)
     return export
-
-
-def _canonical_state_sha256(canonical_state: dict) -> str:
-    auditable_state = {
-        key: value
-        for key, value in canonical_state.items()
-        if key not in {"export", "firm_templates"}
-    }
-    return _stable_payload_sha256(auditable_state)
-
-
-def _source_package_sha256(canonical_state: dict) -> str:
-    return _stable_payload_sha256(canonical_state.get("source_data", {}))
-
-
-def _stable_payload_sha256(payload: object) -> str:
-    encoded = json.dumps(
-        payload,
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=True,
-        default=str,
-    ).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
 
 
 def _lock_engagement_for_export(
@@ -231,7 +212,7 @@ def _lock_engagement_for_export(
         state_stmt = state_stmt.with_for_update()
     engagement = session.scalar(engagement_stmt)
     if engagement is None:
-        raise ValueError("Engagement not found.")
+        raise EntityNotFoundError("Engagement not found.")
     session.scalar(state_stmt)
     return engagement
 
@@ -420,6 +401,7 @@ def _build_xlsx_export(
     note_1_to_3 = workbook["Note 1 to 3"]
     note_detail = review = validations = None
     rounding_label = _output_rounding_label(canonical_state)
+    rounding_basis = str(canonical_state.get("entity", {}).get("rounding_basis") or "FULL_RUPEES")
     terminology = _terminology_labels(entity)
     _write_note_landing_sheet(
         note,
@@ -437,6 +419,8 @@ def _build_xlsx_export(
         statement=canonical_state["statements"]["balance_sheet"],
         rounding_label=rounding_label,
         terminology=terminology,
+        profit_loss=canonical_state["statements"]["profit_and_loss"],
+        rounding_basis=rounding_basis,
     )
     _write_profit_loss_face(
         profit_loss,
@@ -446,6 +430,7 @@ def _build_xlsx_export(
         statement=canonical_state["statements"]["profit_and_loss"],
         rounding_label=rounding_label,
         terminology=terminology,
+        rounding_basis=rounding_basis,
     )
     cash_flow = canonical_state.get("statements", {}).get("cash_flow")
     if isinstance(cash_flow, dict):
@@ -464,7 +449,10 @@ def _build_xlsx_export(
         canonical_notes=canonical_state["notes"],
     )
     write_official_workbook_note_sections(workbook, canonical_state["notes"])
-    _write_compliance_exception_memo(workbook, canonical_state)
+    if mode == ExportMode.DRAFT:
+        # The memo is an internal working paper; FINAL deliverables carry only
+        # the official ICAI sheets.
+        _write_compliance_exception_memo(workbook, canonical_state)
     _apply_preparation_profile_visibility(
         workbook,
         canonical_state.get("entity", {}).get("preparation_profile", {}),
@@ -515,6 +503,7 @@ def _build_llp_xlsx_export(
     workbook = _load_official_llp_template()
     _sanitize_llp_template_workbook(workbook)
     rounding_label = _output_rounding_label(canonical_state)
+    rounding_basis = str(canonical_state.get("entity", {}).get("rounding_basis") or "FULL_RUPEES")
     _write_llp_balance_sheet_face(
         workbook["Balance Sheet"],
         entity=entity,
@@ -522,6 +511,8 @@ def _build_llp_xlsx_export(
         canonical_notes=canonical_state["notes"],
         statement=canonical_state["statements"]["balance_sheet"],
         rounding_label=rounding_label,
+        profit_loss=canonical_state["statements"]["profit_and_loss"],
+        rounding_basis=rounding_basis,
     )
     _write_llp_profit_loss_face(
         workbook["Statement of P&L"],
@@ -529,6 +520,8 @@ def _build_llp_xlsx_export(
         engagement=engagement,
         statement=canonical_state["statements"]["profit_and_loss"],
         rounding_label=rounding_label,
+        canonical_notes=canonical_state["notes"],
+        rounding_basis=rounding_basis,
     )
     cash_flow = canonical_state.get("statements", {}).get("cash_flow")
     if isinstance(cash_flow, dict):
@@ -1369,8 +1362,11 @@ def _write_balance_sheet_face(
     statement: dict,
     rounding_label: str = "Amount in Rs.",
     terminology: dict[str, str | bool | None] | None = None,
+    profit_loss: dict | None = None,
+    rounding_basis: str = "FULL_RUPEES",
 ) -> None:
     labels = terminology or _terminology_labels(entity)
+    basis = RoundingBasis(rounding_basis)
     current_date = _display_date(engagement.period_end)
     previous_date = _display_date(_previous_period_end(engagement))
     sheet["A1"] = f"Name of the Non-Corporate Entity {entity.name}"
@@ -1386,10 +1382,6 @@ def _write_balance_sheet_face(
         8: _abs_note_total(canonical_notes["note_3"].get("note_3a", {}), "total_closing_cy"),
         9: _abs_note_total(canonical_notes["note_3"].get("note_3b", {}), "total_closing_cy"),
         10: _abs_note_total(canonical_notes["note_4"], "total_cy"),
-        13: _amount(statement.get("non_current_liabilities_total_cy"))
-        - _amount(canonical_notes["note_6"].get("net_deferred_tax_liability_cy"))
-        - _abs_note_total(canonical_notes["note_7"], "total_cy")
-        - _bucket_amount(canonical_notes["note_8"], "long_term"),
         14: max(_amount(canonical_notes["note_6"].get("net_deferred_tax_liability_cy")), 0),
         15: _abs_note_total(canonical_notes["note_7"], "total_cy"),
         16: _bucket_amount(canonical_notes["note_8"], "long_term"),
@@ -1436,8 +1428,18 @@ def _write_balance_sheet_face(
     }
     # Long-term borrowings are separately disclosed in Note 5.
     values[13] = _amount(canonical_notes["note_5"].get("long_term_total_cy"))
-    if "owners_funds_total_cy" in statement:
-        values[10] = _amount(statement.get("owners_funds_total_cy")) - values[8] - values[9]
+    # Note-derived figures are raw ledger amounts; scale them to the
+    # presentation basis. Statement-payload figures are already scaled.
+    presented = {row_number: apply_rounding(value, basis) for row_number, value in values.items()}
+    if _note_4_has_data(canonical_notes["note_4"]):
+        # Reserves and surplus = the Note 4 balance plus the current-year
+        # profit appropriated to owners' funds by construction.
+        presented[10] = presented[10] + _amount((profit_loss or {}).get("profit_loss_for_year_cy"))
+    elif "owners_funds_total_cy" in statement:
+        # Fallback only when Note 4 carries no data at all.
+        presented[10] = (
+            _amount(statement.get("owners_funds_total_cy")) - presented[8] - presented[9]
+        )
     values_py = {row_number: Decimal("0.00") for row_number in values}
     values_py.update(
         {
@@ -1460,9 +1462,13 @@ def _write_balance_sheet_face(
             44: _abs_note_total(canonical_notes["note_18"], "total_py"),
         }
     )
-    for row_number, value in values.items():
+    for row_number, value in presented.items():
         sheet.cell(row=row_number, column=4, value=float(value))
-        sheet.cell(row=row_number, column=6, value=float(values_py.get(row_number, 0)))
+        sheet.cell(
+            row=row_number,
+            column=6,
+            value=float(apply_rounding(values_py.get(row_number, Decimal("0.00")), basis)),
+        )
 
     formulas = {
         11: "=SUM(D8:D10)",
@@ -1581,6 +1587,8 @@ def _write_llp_balance_sheet_face(
     canonical_notes: dict,
     statement: dict,
     rounding_label: str,
+    profit_loss: dict | None = None,
+    rounding_basis: str = "FULL_RUPEES",
 ) -> None:
     _write_balance_sheet_face(
         sheet,
@@ -1594,6 +1602,8 @@ def _write_llp_balance_sheet_face(
             "capital": "Partners' Capital Account",
             "has_partners_remuneration": True,
         },
+        profit_loss=profit_loss,
+        rounding_basis=rounding_basis,
     )
     current_date = _display_date(engagement.period_end)
     sheet["A1"] = f"Name of the Limited Liability Partnership {entity.name}"
@@ -1608,7 +1618,10 @@ def _write_llp_profit_loss_face(
     engagement: Engagement,
     statement: dict,
     rounding_label: str,
+    canonical_notes: dict | None = None,
+    rounding_basis: str = "FULL_RUPEES",
 ) -> None:
+    basis = RoundingBasis(rounding_basis)
     current_date = _display_date(engagement.period_end)
     previous_date = _display_date(_previous_period_end(engagement))
     sheet["A1"] = f"Name of the Limited Liability Partnership {entity.name}"
@@ -1619,6 +1632,7 @@ def _write_llp_profit_loss_face(
     sheet["D4"] = _amount_heading(rounding_label)
     sheet["D5"] = current_date
     sheet["F5"] = previous_date
+    # Statement-payload figures are already scaled to the presentation basis.
     sheet["D6"] = float(_amount(statement.get("revenue_from_operations_cy")))
     sheet["D7"] = float(_amount(statement.get("other_income_cy")))
     sheet["D8"] = "=D6+D7"
@@ -1634,8 +1648,37 @@ def _write_llp_profit_loss_face(
     )
     sheet["D38"] = "=D31-D36"
     sheet["D44"] = float(_amount(statement.get("profit_loss_for_year_cy")))
+    # Previous-year cells derive from the note comparatives, mirroring the
+    # current-year rows; rows without comparative data stay zero.
+    values_py = _llp_profit_loss_values_py(canonical_notes, basis)
     for row_number in (6, 7, 11, 12, 13, 14, 15, 28, 30, 33, 35, 44):
-        sheet.cell(row=row_number, column=6, value=0)
+        sheet.cell(
+            row=row_number,
+            column=6,
+            value=float(values_py.get(row_number, Decimal("0.00"))),
+        )
+
+
+def _llp_profit_loss_values_py(canonical_notes: dict | None, basis: RoundingBasis) -> dict:
+    if not canonical_notes:
+        return {}
+
+    def presented(amount: Decimal) -> Decimal:
+        return apply_rounding(amount, basis)
+
+    total_expenses_py = (
+        _abs_note_total(canonical_notes["note_21"], "total_py")
+        + _abs_note_total(canonical_notes["note_22"], "total_py")
+        + _abs_note_total(canonical_notes["note_23"], "total_py")
+        + _abs_note_total(canonical_notes["note_24"], "total_py")
+        + _abs_note_total(canonical_notes["note_25"], "total_py")
+        + _abs_note_total(canonical_notes["note_26"], "total_py")
+    )
+    return {
+        6: presented(_abs_note_total(canonical_notes["note_19"], "total_py")),
+        7: presented(_abs_note_total(canonical_notes["note_20"], "total_py")),
+        15: presented(total_expenses_py),
+    }
 
 
 def _write_profit_loss_face(
@@ -1647,8 +1690,10 @@ def _write_profit_loss_face(
     statement: dict,
     rounding_label: str = "Amount in Rs.",
     terminology: dict[str, str | bool | None] | None = None,
+    rounding_basis: str = "FULL_RUPEES",
 ) -> None:
     labels = terminology or _terminology_labels(entity)
+    basis = RoundingBasis(rounding_basis)
     current_date = _display_date(engagement.period_end)
     previous_date = _display_date(_previous_period_end(engagement))
     sheet["A1"] = f"Name of the Non-Corporate Entity {entity.name}"
@@ -1663,7 +1708,9 @@ def _write_profit_loss_face(
     sheet["F5"] = previous_date
     if not labels["has_partners_remuneration"]:
         sheet.row_dimensions[30].hidden = True
-    values = {
+    # Note-derived figures are raw ledger amounts; scale them to the
+    # presentation basis. Statement-payload figures are already scaled.
+    note_values = {
         6: _abs_note_total(canonical_notes["note_19"], "total_cy"),
         7: _abs_note_total(canonical_notes["note_20"], "total_cy"),
         11: _amount(canonical_notes["note_21"].get("material_consumed_total_cy")),
@@ -1675,28 +1722,43 @@ def _write_profit_loss_face(
         15: _abs_note_total(canonical_notes["note_24"], "total_cy"),
         16: _abs_note_total(canonical_notes["note_25"], "total_cy"),
         17: _abs_note_total(canonical_notes["note_26"], "total_cy"),
-        22: 0,
-        26: 0,
-        30: _amount(statement.get("partners_remuneration_cy")),
-        33: _amount(statement.get("current_tax_cy")),
-        34: 0,
-        35: _amount(statement.get("deferred_tax_cy")),
-        39: 0,
-        40: 0,
     }
-    values_py = {
+    values = {row_number: apply_rounding(value, basis) for row_number, value in note_values.items()}
+    values.update(
+        {
+            22: Decimal("0.00"),
+            26: Decimal("0.00"),
+            30: _amount(statement.get("partners_remuneration_cy")),
+            33: _amount(statement.get("current_tax_cy")),
+            34: Decimal("0.00"),
+            35: _amount(statement.get("deferred_tax_cy")),
+            39: Decimal("0.00"),
+            40: Decimal("0.00"),
+        }
+    )
+    note_values_py = {
         6: _abs_note_total(canonical_notes["note_19"], "total_py"),
         7: _abs_note_total(canonical_notes["note_20"], "total_py"),
         11: _abs_note_total(canonical_notes["note_21"], "total_py"),
+        12: _amount(
+            canonical_notes["note_21"].get("purchases_of_stock_in_trade", {}).get("total_py")
+        ),
         13: _abs_note_total(canonical_notes["note_22"], "total_py"),
         14: _abs_note_total(canonical_notes["note_23"], "total_py"),
         15: _abs_note_total(canonical_notes["note_24"], "total_py"),
         16: _abs_note_total(canonical_notes["note_25"], "total_py"),
         17: _abs_note_total(canonical_notes["note_26"], "total_py"),
     }
+    values_py = {
+        row_number: apply_rounding(value, basis) for row_number, value in note_values_py.items()
+    }
     for row_number, value in values.items():
         sheet.cell(row=row_number, column=4, value=float(value))
-        sheet.cell(row=row_number, column=6, value=float(values_py.get(row_number, 0)))
+        sheet.cell(
+            row=row_number,
+            column=6,
+            value=float(values_py.get(row_number, Decimal("0.00"))),
+        )
     formulas = {
         8: "=D6+D7",
         18: "=SUM(D11:D17)",
@@ -1745,6 +1807,14 @@ def _amount(value: object) -> Decimal:
 
 def _abs_note_total(note: dict, key: str) -> Decimal:
     return abs(_amount(note.get(key)))
+
+
+def _note_4_has_data(note_4: dict) -> bool:
+    return (
+        bool(note_4.get("rows"))
+        or bool(note_4.get("details"))
+        or _abs_note_total(note_4, "total_cy") != 0
+    )
 
 
 def _note_rows_total(note: dict, *, prefix: str | None = None) -> Decimal:
@@ -1997,7 +2067,7 @@ def _get_engagement(session: Session, *, tenant_id: UUID, engagement_id: UUID) -
         )
     )
     if engagement is None:
-        raise ValueError("Engagement not found.")
+        raise EntityNotFoundError("Engagement not found.")
     return engagement
 
 

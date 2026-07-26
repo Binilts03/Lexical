@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Annotated
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.auth import get_current_user, require_role
@@ -16,6 +17,7 @@ from app.application.billing import (
     HttpRazorpayGateway,
     RazorpayGateway,
     activate_subscription,
+    effective_subscription_status,
     verify_checkout_signature,
     verify_webhook_signature,
 )
@@ -106,6 +108,14 @@ def create_billing_order(
 ) -> BillingOrderResponse:
     require_role(current_user, {UserRole.FIRM_ADMIN})
     _require_billing_enabled(settings)
+    tenant = session.get(Tenant, current_user.tenant_id)
+    if tenant is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Firm not found.")
+    if effective_subscription_status(tenant) == "ACTIVE":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Subscription is already active.",
+        )
     amount = _plan_amount(payload.plan, settings)
     receipt = f"lex_{uuid4().hex}"
     try:
@@ -181,7 +191,7 @@ def verify_billing_payment(
     if order.status == BillingOrderStatus.PAID:
         return BillingVerificationResponse(
             status=order.status,
-            subscription_status=_effective_subscription_status(tenant),
+            subscription_status=effective_subscription_status(tenant),
             subscription_ends_at=tenant.subscription_ends_at,
         )
     order.razorpay_payment_id = payload.razorpay_payment_id
@@ -195,10 +205,12 @@ def verify_billing_payment(
         ) from exc
     if _remote_order_is_paid(remote, order):
         activate_subscription(tenant, order)
+    else:
+        order.status = BillingOrderStatus.FAILED
     session.commit()
     return BillingVerificationResponse(
         status=order.status,
-        subscription_status=_effective_subscription_status(tenant),
+        subscription_status=effective_subscription_status(tenant),
         subscription_ends_at=tenant.subscription_ends_at,
     )
 
@@ -235,6 +247,13 @@ async def razorpay_webhook(
         ) from exc
     event_type = str(payload.get("event", ""))[:64]
     session.add(RazorpayWebhookEvent(event_id=event_id, event_type=event_type))
+    try:
+        session.flush()
+    except IntegrityError:
+        # A concurrent delivery of the same event won the insert race;
+        # the event has already been processed, so treat this as a duplicate.
+        session.rollback()
+        return
     if event_type in {"order.paid", "payment.captured"}:
         order_id, payment_id = _webhook_payment_references(payload)
         order = session.scalar(
@@ -256,7 +275,7 @@ def _billing_status_response(
     return BillingStatusResponse(
         enabled=settings.razorpay_enabled,
         can_purchase=user.role == UserRole.FIRM_ADMIN,
-        subscription_status=_effective_subscription_status(tenant),
+        subscription_status=effective_subscription_status(tenant),
         subscription_ends_at=tenant.subscription_ends_at,
         plans=[
             BillingPlanResponse(
@@ -283,19 +302,6 @@ def _require_billing_enabled(settings: Settings) -> None:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Razorpay billing is not configured.",
         )
-
-
-def _effective_subscription_status(tenant: Tenant) -> str:
-    ends_at = tenant.subscription_ends_at
-    if ends_at is not None and ends_at.tzinfo is None:
-        ends_at = ends_at.replace(tzinfo=UTC)
-    if (
-        tenant.subscription_status == "ACTIVE"
-        and ends_at is not None
-        and ends_at <= datetime.now(UTC)
-    ):
-        return "EXPIRED"
-    return tenant.subscription_status
 
 
 def _plan_amount(plan: BillingPlan, settings: Settings) -> int:

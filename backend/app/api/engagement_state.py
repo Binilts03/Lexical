@@ -8,7 +8,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.api.auth import get_current_user, require_same_tenant
+from app.api.auth import get_current_user, resolve_tenant_id
+from app.api.errors import http_error_for
 from app.api.workflow_auth import (
     require_engagement_participant,
     require_mutable_engagement,
@@ -26,6 +27,7 @@ from app.application.roll_forward import (
     preview_roll_forward,
     roll_forward_engagement,
 )
+from app.domain.exceptions import DomainError
 from app.domain.schema_registry import validate_engagement_state
 from app.persistence.models import User
 from app.persistence.session import get_session
@@ -61,7 +63,7 @@ class ComparativeBalancesRequest(BaseModel):
 
 
 class EngagementStateUpdateRequest(BaseModel):
-    tenant_id: UUID
+    tenant_id: UUID | None = None  # deprecated shim; derived from the auth token
     comparative_source: str | None = None
     comparative_balances: ComparativeBalancesRequest | None = None
     rounding_basis: str | None = None
@@ -82,17 +84,17 @@ class EngagementStateUpdateRequest(BaseModel):
 
 
 class RollForwardRequest(BaseModel):
-    tenant_id: UUID
+    tenant_id: UUID | None = None  # deprecated shim; derived from the auth token
     prior_engagement_id: UUID
 
 
 class NoteReviewRequest(BaseModel):
-    tenant_id: UUID
+    tenant_id: UUID | None = None  # deprecated shim; derived from the auth token
     comment: str | None = None
 
 
 class ValidationOverrideRequest(BaseModel):
-    tenant_id: UUID
+    tenant_id: UUID | None = None  # deprecated shim; derived from the auth token
     reason: str
 
 
@@ -103,11 +105,11 @@ class PriorEngagementCandidatesResponse(BaseModel):
 @router.get("/engagements/{engagement_id}/state")
 def get_engagement_state(
     engagement_id: UUID,
-    tenant_id: Annotated[UUID, Query()],
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
+    tenant_id: Annotated[UUID | None, Query()] = None,
 ) -> dict:
-    require_same_tenant(current_user, tenant_id)
+    tenant_id = resolve_tenant_id(current_user, tenant_id)
     require_engagement_participant(
         session,
         tenant_id=tenant_id,
@@ -118,6 +120,8 @@ def get_engagement_state(
         return _validated_state_response(
             build_engagement_state(session, tenant_id=tenant_id, engagement_id=engagement_id)
         )
+    except DomainError as exc:
+        raise http_error_for(exc) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
@@ -130,18 +134,18 @@ def submit_note_for_review(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
-    require_same_tenant(current_user, payload.tenant_id)
+    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
     require_preparer_action(
         session,
-        tenant_id=payload.tenant_id,
+        tenant_id=tenant_id,
         engagement_id=engagement_id,
         current_user=current_user,
     )
-    require_mutable_engagement(session, tenant_id=payload.tenant_id, engagement_id=engagement_id)
+    require_mutable_engagement(session, tenant_id=tenant_id, engagement_id=engagement_id)
     try:
         return update_note_review_status(
             session,
-            tenant_id=payload.tenant_id,
+            tenant_id=tenant_id,
             engagement_id=engagement_id,
             note_number=note_number,
             actor_id=current_user.user_id,
@@ -163,18 +167,18 @@ def approve_note_review(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
-    require_same_tenant(current_user, payload.tenant_id)
+    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
     require_reviewer_action(
         session,
-        tenant_id=payload.tenant_id,
+        tenant_id=tenant_id,
         engagement_id=engagement_id,
         current_user=current_user,
     )
-    require_mutable_engagement(session, tenant_id=payload.tenant_id, engagement_id=engagement_id)
+    require_mutable_engagement(session, tenant_id=tenant_id, engagement_id=engagement_id)
     try:
         return update_note_review_status(
             session,
-            tenant_id=payload.tenant_id,
+            tenant_id=tenant_id,
             engagement_id=engagement_id,
             note_number=note_number,
             actor_id=current_user.user_id,
@@ -196,18 +200,18 @@ def return_note_review(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
-    require_same_tenant(current_user, payload.tenant_id)
+    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
     require_reviewer_action(
         session,
-        tenant_id=payload.tenant_id,
+        tenant_id=tenant_id,
         engagement_id=engagement_id,
         current_user=current_user,
     )
-    require_mutable_engagement(session, tenant_id=payload.tenant_id, engagement_id=engagement_id)
+    require_mutable_engagement(session, tenant_id=tenant_id, engagement_id=engagement_id)
     try:
         return update_note_review_status(
             session,
-            tenant_id=payload.tenant_id,
+            tenant_id=tenant_id,
             engagement_id=engagement_id,
             note_number=note_number,
             actor_id=current_user.user_id,
@@ -232,18 +236,18 @@ def submit_note_section_for_review(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
-    require_same_tenant(current_user, payload.tenant_id)
+    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
     require_preparer_action(
         session,
-        tenant_id=payload.tenant_id,
+        tenant_id=tenant_id,
         engagement_id=engagement_id,
         current_user=current_user,
     )
-    require_mutable_engagement(session, tenant_id=payload.tenant_id, engagement_id=engagement_id)
+    require_mutable_engagement(session, tenant_id=tenant_id, engagement_id=engagement_id)
     try:
         return update_note_review_status(
             session,
-            tenant_id=payload.tenant_id,
+            tenant_id=tenant_id,
             engagement_id=engagement_id,
             note_number=note_number,
             actor_id=current_user.user_id,
@@ -267,18 +271,18 @@ def approve_note_section_review(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
-    require_same_tenant(current_user, payload.tenant_id)
+    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
     require_reviewer_action(
         session,
-        tenant_id=payload.tenant_id,
+        tenant_id=tenant_id,
         engagement_id=engagement_id,
         current_user=current_user,
     )
-    require_mutable_engagement(session, tenant_id=payload.tenant_id, engagement_id=engagement_id)
+    require_mutable_engagement(session, tenant_id=tenant_id, engagement_id=engagement_id)
     try:
         return update_note_review_status(
             session,
-            tenant_id=payload.tenant_id,
+            tenant_id=tenant_id,
             engagement_id=engagement_id,
             note_number=note_number,
             actor_id=current_user.user_id,
@@ -302,18 +306,18 @@ def return_note_section_review(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
-    require_same_tenant(current_user, payload.tenant_id)
+    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
     require_reviewer_action(
         session,
-        tenant_id=payload.tenant_id,
+        tenant_id=tenant_id,
         engagement_id=engagement_id,
         current_user=current_user,
     )
-    require_mutable_engagement(session, tenant_id=payload.tenant_id, engagement_id=engagement_id)
+    require_mutable_engagement(session, tenant_id=tenant_id, engagement_id=engagement_id)
     try:
         return update_note_review_status(
             session,
-            tenant_id=payload.tenant_id,
+            tenant_id=tenant_id,
             engagement_id=engagement_id,
             note_number=note_number,
             actor_id=current_user.user_id,
@@ -336,18 +340,18 @@ def override_validation(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
-    require_same_tenant(current_user, payload.tenant_id)
+    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
     require_reviewer_action(
         session,
-        tenant_id=payload.tenant_id,
+        tenant_id=tenant_id,
         engagement_id=engagement_id,
         current_user=current_user,
     )
-    require_mutable_engagement(session, tenant_id=payload.tenant_id, engagement_id=engagement_id)
+    require_mutable_engagement(session, tenant_id=tenant_id, engagement_id=engagement_id)
     try:
         return override_validation_blocker(
             session,
-            tenant_id=payload.tenant_id,
+            tenant_id=tenant_id,
             engagement_id=engagement_id,
             actor_id=current_user.user_id,
             blocker_code=blocker_code,
@@ -366,12 +370,12 @@ def override_validation(
 )
 def get_roll_forward_candidates(
     engagement_id: UUID,
-    tenant_id: Annotated[UUID, Query()],
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
+    tenant_id: Annotated[UUID | None, Query()] = None,
 ) -> PriorEngagementCandidatesResponse:
-    require_same_tenant(current_user, tenant_id)
-    require_reviewer_action(
+    tenant_id = resolve_tenant_id(current_user, tenant_id)
+    require_engagement_participant(
         session,
         tenant_id=tenant_id,
         engagement_id=engagement_id,
@@ -385,6 +389,8 @@ def get_roll_forward_candidates(
                 engagement_id=engagement_id,
             )
         )
+    except DomainError as exc:
+        raise http_error_for(exc) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
@@ -396,20 +402,22 @@ def preview_roll_forward_state(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
-    require_same_tenant(current_user, payload.tenant_id)
-    require_reviewer_action(
+    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
+    require_engagement_participant(
         session,
-        tenant_id=payload.tenant_id,
+        tenant_id=tenant_id,
         engagement_id=engagement_id,
         current_user=current_user,
     )
     try:
         return preview_roll_forward(
             session,
-            tenant_id=payload.tenant_id,
+            tenant_id=tenant_id,
             engagement_id=engagement_id,
             prior_engagement_id=payload.prior_engagement_id,
         )
+    except DomainError as exc:
+        raise http_error_for(exc) from exc
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -424,21 +432,24 @@ def roll_forward_state(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
-    require_same_tenant(current_user, payload.tenant_id)
-    require_reviewer_action(
+    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
+    require_preparer_action(
         session,
-        tenant_id=payload.tenant_id,
+        tenant_id=tenant_id,
         engagement_id=engagement_id,
         current_user=current_user,
     )
+    require_mutable_engagement(session, tenant_id=tenant_id, engagement_id=engagement_id)
     try:
         return roll_forward_engagement(
             session,
-            tenant_id=payload.tenant_id,
+            tenant_id=tenant_id,
             engagement_id=engagement_id,
             prior_engagement_id=payload.prior_engagement_id,
             updated_by=current_user.user_id,
         )
+    except DomainError as exc:
+        raise http_error_for(exc) from exc
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -453,23 +464,23 @@ def update_engagement_state(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
-    require_same_tenant(current_user, payload.tenant_id)
+    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
     require_preparer_action(
         session,
-        tenant_id=payload.tenant_id,
+        tenant_id=tenant_id,
         engagement_id=engagement_id,
         current_user=current_user,
     )
     require_mutable_engagement(
         session,
-        tenant_id=payload.tenant_id,
+        tenant_id=tenant_id,
         engagement_id=engagement_id,
     )
     try:
         return _validated_state_response(
             upsert_engagement_state(
                 session,
-                tenant_id=payload.tenant_id,
+                tenant_id=tenant_id,
                 engagement_id=engagement_id,
                 updated_by=current_user.user_id,
                 comparative_source=payload.comparative_source,
@@ -499,8 +510,13 @@ def update_engagement_state(
                 schedules=payload.schedules,
             )
         )
+    except DomainError as exc:
+        raise http_error_for(exc) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
 
 
 def _validated_state_response(payload: dict) -> dict:

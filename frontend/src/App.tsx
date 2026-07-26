@@ -24,6 +24,10 @@ import { manualFieldIssues, manualFields, noteUpdatePayload, visibleNotes } from
 import { loadFirm, persistFirm } from "./workflow/storage";
 import { openRazorpayCheckout } from "./workflow/razorpay";
 
+// Shared across React StrictMode remounts so only one /auth/refresh attempt
+// runs at a time; the second mount waits for the first instead of racing it.
+let sessionRestorePromise: Promise<void> | null = null;
+
 type Feedback = { message: string; scope: "client" | Stage };
 type PendingReimport = "xml" | "zoho" | null;
 type ZohoForm = { authorizationCode: string; authorizationState: string; authorizationUrl: string; organizationId: string };
@@ -63,8 +67,9 @@ export function App() {
     setCsrfToken(tokens.csrf_token);
   };
   const clearSession = () => {
-    localStorage.removeItem("nce.accessToken");
-    localStorage.removeItem("nce.refreshToken");
+    // Access token lives in React state (in memory); refresh token lives in
+    // an HttpOnly cookie managed by the backend. Only firm metadata and the
+    // selected engagement ID are persisted to localStorage.
     localStorage.removeItem("nce.selectedEngagementId");
     localStorage.removeItem("nce.firm");
     setAccessToken("");
@@ -80,6 +85,7 @@ export function App() {
     setNoteReviewComment("");
     setStatus("Signed out.");
   };
+
   const config = useMemo<WorkbenchConfig>(
     () => clientConfig(activeClient, firm, accessToken, csrfToken, onTokensRefreshed, clearSession),
     [accessToken, activeClient, csrfToken, firm],

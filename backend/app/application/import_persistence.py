@@ -7,10 +7,12 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.application.engagement_state import invalidate_note_review_approvals
+from app.domain.exceptions import EntityNotFoundError
 from app.domain.imports.models import ImportResult
 from app.domain.note_schedules import note_number_from_code
 from app.persistence.models import (
     BillOutstandingRecord,
+    ClassificationSource,
     Engagement,
     EngagementStateRecord,
     EngagementStatus,
@@ -23,6 +25,11 @@ from app.persistence.models import (
 )
 
 _CENT = Decimal("0.01")
+
+_PRESERVED_CLASSIFICATION_SOURCES = {
+    ClassificationSource.USER_MANUAL,
+    ClassificationSource.PRIOR_YEAR,
+}
 
 
 def persist_normalized_ledgers(
@@ -41,9 +48,9 @@ def persist_normalized_ledgers(
         )
     )
     if ingestion is None:
-        raise ValueError("Raw ingestion does not belong to tenant and engagement.")
+        raise EntityNotFoundError("Raw ingestion does not belong to tenant and engagement.")
 
-    _replace_existing_current_source_state(
+    preserved_classifications = _replace_existing_current_source_state(
         session,
         tenant_id=tenant_id,
         engagement_id=engagement_id,
@@ -134,6 +141,13 @@ def persist_normalized_ledgers(
         ]
     )
     session.flush()
+    _restore_preserved_classifications(
+        session,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        ledgers=rows,
+        snapshots=preserved_classifications,
+    )
     return rows
 
 
@@ -143,7 +157,7 @@ def _replace_existing_current_source_state(
     tenant_id: UUID,
     engagement_id: UUID,
     actor_id: UUID,
-) -> None:
+) -> list[dict[str, object]]:
     affected_notes = set(range(3, 27))
     existing_classifications = list(
         session.scalars(
@@ -161,6 +175,24 @@ def _replace_existing_current_source_state(
         )
         if note_number is not None and 1 <= note_number <= 30
     )
+    preserved_snapshots = [
+        {
+            "ledger_name": classification.ledger_name,
+            "icai_note": classification.icai_note,
+            "icai_subclassification": classification.icai_subclassification,
+            "confidence": classification.confidence,
+            "classification_source": classification.classification_source,
+            "confirmed": classification.confirmed,
+            "requires_review": classification.requires_review,
+            "reason": classification.reason,
+            "override_reason": classification.override_reason,
+            "reviewed_by": classification.reviewed_by,
+            "reviewed_at": classification.reviewed_at,
+            "balance_nature": classification.balance_nature,
+        }
+        for classification in existing_classifications
+        if classification.classification_source in _PRESERVED_CLASSIFICATION_SOURCES
+    ]
     for classification in existing_classifications:
         session.delete(classification)
     for model in (
@@ -194,6 +226,53 @@ def _replace_existing_current_source_state(
             ),
         )
     )
+    return preserved_snapshots
+
+
+def _restore_preserved_classifications(
+    session: Session,
+    *,
+    tenant_id: UUID,
+    engagement_id: UUID,
+    ledgers: list[NormalizedLedger],
+    snapshots: list[dict[str, object]],
+) -> None:
+    """Re-attach accountant-owned mappings (USER_MANUAL / PRIOR_YEAR) to the
+    freshly imported ledgers that share the same normalized ledger name."""
+    if not snapshots:
+        return
+    ledgers_by_name: dict[str, NormalizedLedger] = {}
+    for ledger in ledgers:
+        ledgers_by_name.setdefault(_normalized_ledger_name(ledger.ledger_name), ledger)
+    for snapshot in snapshots:
+        ledger = ledgers_by_name.get(_normalized_ledger_name(str(snapshot["ledger_name"])))
+        if ledger is None:
+            continue
+        session.add(
+            LedgerClassification(
+                ledger_id=ledger.ledger_id,
+                tenant_id=tenant_id,
+                engagement_id=engagement_id,
+                ledger_name=ledger.ledger_name,
+                icai_note=snapshot["icai_note"],
+                icai_subclassification=snapshot["icai_subclassification"],
+                confidence=snapshot["confidence"],
+                classification_source=snapshot["classification_source"],
+                confirmed=snapshot["confirmed"],
+                requires_review=snapshot["requires_review"],
+                reason=snapshot["reason"],
+                override_reason=snapshot["override_reason"],
+                reviewed_by=snapshot["reviewed_by"],
+                reviewed_at=snapshot["reviewed_at"],
+                closing_balance=ledger.closing_balance,
+                balance_nature=snapshot["balance_nature"],
+            )
+        )
+    session.flush()
+
+
+def _normalized_ledger_name(name: str) -> str:
+    return " ".join(name.split()).casefold()
 
 
 def _invalidate_note_reviews_after_source_refresh(

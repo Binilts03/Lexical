@@ -104,12 +104,12 @@ export class EngineApi {
     return this.request<EntityResponse>("/engine/entities", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tenant_id: this.config.tenantId, ...payload }),
+      body: JSON.stringify(payload),
     });
   }
 
   async listEntities(): Promise<EntityResponse[]> {
-    return this.request<EntityResponse[]>(`/engine/entities?tenant_id=${encodeURIComponent(this.config.tenantId)}`);
+    return this.request<EntityResponse[]>("/engine/entities");
   }
 
   async getBillingStatus(): Promise<BillingStatusResponse> {
@@ -140,25 +140,25 @@ export class EngineApi {
     return this.request<EngagementResponse>("/engine/engagements", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tenant_id: this.config.tenantId, created_by: this.config.currentUserId, ...payload }),
+      body: JSON.stringify({ created_by: this.config.currentUserId, ...payload }),
     });
   }
 
   async listEngagements(): Promise<EngagementListItemResponse[]> {
-    return this.request<EngagementListItemResponse[]>(`/engine/engagements?tenant_id=${encodeURIComponent(this.config.tenantId)}`);
+    return this.request<EngagementListItemResponse[]>("/engine/engagements");
   }
 
   async assignEngagement(payload: { processor_id?: string; reviewer_id?: string; comment?: string }): Promise<EngagementResponse> {
     return this.request<EngagementResponse>(`/engine/engagements/${encodeURIComponent(this.config.engagementId)}/assign`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tenant_id: this.config.tenantId, ...payload }),
+      body: JSON.stringify(payload),
     });
   }
 
   async getState(): Promise<EngagementState> {
     return this.request<EngagementState>(
-      `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/state?tenant_id=${encodeURIComponent(this.config.tenantId)}`,
+      `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/state`,
     );
   }
 
@@ -166,7 +166,7 @@ export class EngineApi {
     return this.request<EngagementState>(`/engine/engagements/${encodeURIComponent(this.config.engagementId)}/state`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tenant_id: this.config.tenantId, ...payload }),
+      body: JSON.stringify(payload),
     });
   }
 
@@ -180,9 +180,11 @@ export class EngineApi {
 
   async uploadTallyPackage(files: TallyPackageFiles): Promise<RawIngestionResponse> {
     const body = new FormData();
-    body.set("tenant_id", this.config.tenantId);
     body.set("engagement_id", this.config.engagementId);
     body.set("imported_by", this.config.currentUserId);
+    // The ingestion page already displays the preprocessing notice; sending
+    // the acknowledgement keeps it explicit in the API contract.
+    body.set("preprocessing_acknowledged", "true");
     Object.entries(files).forEach(([role, file]) => {
       if (file) body.set(role, file);
     });
@@ -210,7 +212,7 @@ export class EngineApi {
 
   async getClassificationReviewQueue(): Promise<ClassificationMapping[]> {
     return this.request<ClassificationMapping[]>(
-      `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/classifications/review-queue?tenant_id=${encodeURIComponent(this.config.tenantId)}`,
+      `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/classifications/review-queue`,
     );
   }
 
@@ -220,7 +222,7 @@ export class EngineApi {
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tenant_id: this.config.tenantId, reason }),
+        body: JSON.stringify({ reason }),
       },
     );
   }
@@ -231,7 +233,7 @@ export class EngineApi {
       {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tenant_id: this.config.tenantId, ...payload }),
+        body: JSON.stringify(payload),
       },
     );
   }
@@ -244,9 +246,8 @@ export class EngineApi {
   }
 
   async generateMrl(): Promise<string> {
-    const params = new URLSearchParams({ tenant_id: this.config.tenantId });
     return this.request<string>(
-      `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/management-representation-letter?${params.toString()}`,
+      `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/management-representation-letter`,
       { method: "GET" },
     );
   }
@@ -257,7 +258,7 @@ export class EngineApi {
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tenant_id: this.config.tenantId, comment }),
+        body: JSON.stringify({ comment }),
       },
     );
   }
@@ -268,7 +269,7 @@ export class EngineApi {
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tenant_id: this.config.tenantId, comment }),
+        body: JSON.stringify({ comment }),
       },
     );
   }
@@ -279,14 +280,13 @@ export class EngineApi {
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tenant_id: this.config.tenantId, comment: reason }),
+        body: JSON.stringify({ comment: reason }),
       },
     );
   }
 
   async getZohoAuthorizeUrl(): Promise<ZohoAuthorizeUrlResponse> {
-    const params = new URLSearchParams({ tenant_id: this.config.tenantId });
-    return this.request<ZohoAuthorizeUrlResponse>(`/engine/zoho/oauth/authorize-url?${params.toString()}`, { method: "GET" });
+    return this.request<ZohoAuthorizeUrlResponse>("/engine/zoho/oauth/authorize-url", { method: "GET" });
   }
 
   async importZoho(payload: Record<string, unknown>): Promise<ZohoConnectedImportResponse> {
@@ -294,7 +294,6 @@ export class EngineApi {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        tenant_id: this.config.tenantId,
         engagement_id: this.config.engagementId,
         ...payload,
       }),
@@ -305,34 +304,34 @@ export class EngineApi {
     return this.request(`/engine/engagements/${encodeURIComponent(this.config.engagementId)}/comments`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tenant_id: this.config.tenantId, comment }),
+      body: JSON.stringify({ comment }),
     });
   }
 
   async submitEngagementForReview(): Promise<unknown> {
     return this.request(
-      `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/submit-review?tenant_id=${encodeURIComponent(this.config.tenantId)}`,
+      `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/submit-review`,
       { method: "POST" },
     );
   }
 
   async approveEngagement(): Promise<unknown> {
     return this.request(
-      `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/approve?tenant_id=${encodeURIComponent(this.config.tenantId)}`,
+      `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/approve`,
       { method: "POST" },
     );
   }
 
   async returnEngagementToDraft(): Promise<unknown> {
     return this.request(
-      `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/return-to-draft?tenant_id=${encodeURIComponent(this.config.tenantId)}`,
+      `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/return-to-draft`,
       { method: "POST" },
     );
   }
 
   async getWorkflowEvents(): Promise<unknown> {
     return this.request(
-      `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/workflow?tenant_id=${encodeURIComponent(this.config.tenantId)}`,
+      `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/workflow`,
     );
   }
 
@@ -342,7 +341,7 @@ export class EngineApi {
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tenant_id: this.config.tenantId, reason }),
+        body: JSON.stringify({ reason }),
       },
     );
   }
@@ -354,7 +353,6 @@ export class EngineApi {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          tenant_id: this.config.tenantId,
           prior_engagement_id: priorEngagementId,
         }),
       },
@@ -366,7 +364,6 @@ export class EngineApi {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        tenant_id: this.config.tenantId,
         prior_engagement_id: priorEngagementId,
       }),
     });
@@ -376,18 +373,18 @@ export class EngineApi {
     return this.request(`/engine/engagements/${encodeURIComponent(this.config.engagementId)}/compliance-profile`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tenant_id: this.config.tenantId, ...payload }),
+      body: JSON.stringify(payload),
     });
   }
 
   async getComplianceProfile(): Promise<unknown> {
     return this.request(
-      `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/compliance-profile?tenant_id=${encodeURIComponent(this.config.tenantId)}`,
+      `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/compliance-profile`,
     );
   }
 
   async downloadExport(exportId: string): Promise<Blob> {
-    const url = `${this.config.apiBaseUrl.replace(/\/$/, "")}/engine/exports/${encodeURIComponent(exportId)}/download?tenant_id=${encodeURIComponent(this.config.tenantId)}&engagement_id=${encodeURIComponent(this.config.engagementId)}`;
+    const url = `${this.config.apiBaseUrl.replace(/\/$/, "")}/engine/exports/${encodeURIComponent(exportId)}/download?engagement_id=${encodeURIComponent(this.config.engagementId)}`;
     let response = await fetch(url, { method: "GET", headers: this.authHeaders() });
     if (response.status === 401 && this.canRefresh("/engine/exports")) {
       await this.refreshAccessToken();
@@ -402,7 +399,6 @@ export class EngineApi {
 
   private async formRequest<T>(path: string, fields: Record<string, string> = {}): Promise<T> {
     const body = new FormData();
-    body.set("tenant_id", this.config.tenantId);
     Object.entries(fields).forEach(([key, value]) => body.set(key, value));
     return this.request<T>(path, { method: "POST", body });
   }

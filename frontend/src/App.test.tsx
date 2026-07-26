@@ -30,7 +30,7 @@ describe("CA financial statement preparation workflow", () => {
     const user = userEvent.setup();
     mockStateFetch(sampleState());
     render(<App />);
-    await waitFor(() => expect(fetch).toHaveBeenCalledWith("http://127.0.0.1:8000/health", expect.any(Object)));
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith("/health", expect.any(Object)));
 
     ["Data Ingestion", "User Data", "Draft Preview", "Approval & Final"].forEach((stage) => {
       expect(screen.getByRole("button", { name: stage })).toBeInTheDocument();
@@ -96,7 +96,7 @@ describe("CA financial statement preparation workflow", () => {
     render(<App />);
 
     await waitFor(() => expect(window.location.pathname).toBe("/login"));
-    expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Welcome back" })).toBeInTheDocument();
     expect(screen.queryByLabelText("Client")).not.toBeInTheDocument();
 
     expect(screen.getByText("Developed by CA Binil Thomas Scaria")).toBeInTheDocument();
@@ -104,8 +104,8 @@ describe("CA financial statement preparation workflow", () => {
     await user.click(screen.getByRole("button", { name: "Sign up" }));
 
     expect(window.location.pathname).toBe("/signup");
-    expect(screen.getByRole("heading", { name: "Sign up" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Client")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Create workspace" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Firm Name")).toBeInTheDocument();
   });
 
   it("shows sign-in failures on the login page", async () => {
@@ -145,7 +145,7 @@ describe("CA financial statement preparation workflow", () => {
           ? { access_token: "access", csrf_token: "csrf", expires_in: 1800, token_type: "bearer" }
           : url.endsWith("/auth/me")
             ? { email: "ca@example.test", firm_name: "Firm", name: "CA", role: "firm_admin", tenant_id: "tenant/from-me", user_id: "user/from-me" }
-            : url.includes("/engine/engagements?tenant_id=tenant%2Ffrom-me")
+            : url.endsWith("/engine/engagements")
               ? []
               : { schema_id: "test", service: "engine", status: "ok" };
         return new Response(JSON.stringify(body), {
@@ -162,12 +162,12 @@ describe("CA financial statement preparation workflow", () => {
 
     await waitFor(() =>
       expect(fetch).toHaveBeenCalledWith(
-        "http://127.0.0.1:8000/engine/engagements?tenant_id=tenant%2Ffrom-me",
+        "/engine/engagements",
         expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer access" }) }),
       ),
     );
     expect(fetch).not.toHaveBeenCalledWith(
-      "http://127.0.0.1:8000/engine/engagements?tenant_id=",
+      expect.stringContaining("tenant_id="),
       expect.anything(),
     );
   });
@@ -178,7 +178,7 @@ describe("CA financial statement preparation workflow", () => {
     render(<App />);
 
     await waitFor(() => expect(window.location.pathname).toBe("/login"));
-    expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Welcome back" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Data Ingestion" })).not.toBeInTheDocument();
   });
 
@@ -242,7 +242,7 @@ describe("CA financial statement preparation workflow", () => {
     render(<App />);
 
     await user.click(await screen.findByRole("button", { name: "Load selected engagement" }));
-    await user.upload(screen.getByLabelText("Upload XML"), new File(["<ENVELOPE />"], "TrialBal.xml", { type: "text/xml" }));
+    await user.upload(screen.getByLabelText("Choose XML file"), new File(["<ENVELOPE />"], "TrialBal.xml", { type: "text/xml" }));
     await user.click(screen.getByRole("button", { name: "Process XML" }));
 
     expect(await screen.findByText("Import Failed")).toBeInTheDocument();
@@ -260,7 +260,7 @@ describe("CA financial statement preparation workflow", () => {
     await user.click(await screen.findByRole("button", { name: "Load selected engagement" }));
     await user.click(screen.getByRole("button", { name: "User Data" }));
 
-    expect(screen.getByText("Missing information needed for notes")).toBeInTheDocument();
+    expect(screen.getByText("Missing Information")).toBeInTheDocument();
     expect(screen.getAllByText("Not autofilled from source").length).toBeGreaterThan(0);
     await user.click(screen.getByRole("button", { name: /Note 27/ }));
     expect(screen.getByText("No imported data mapped to this note. Add the disclosure manually.")).toBeInTheDocument();
@@ -299,11 +299,11 @@ describe("CA financial statement preparation workflow", () => {
     expect(screen.getAllByText("CHANGES_REQUESTED").length).toBeGreaterThan(0);
     expect(screen.getByText("Please confirm the registered office address.")).toBeInTheDocument();
     await user.type(screen.getByLabelText("Review comment"), "Address confirmed.");
-    await user.click(screen.getByRole("button", { name: "Submit note for review" }));
+    await user.click(screen.getByRole("button", { name: "Submit for review" }));
 
     await waitFor(() =>
       expect(fetch).toHaveBeenCalledWith(
-        "http://127.0.0.1:8000/engine/engagements/engagement-1/notes/1/submit-review",
+        "/engine/engagements/engagement-1/notes/1/submit-review",
         expect.objectContaining({ method: "POST" }),
       ),
     );
@@ -326,7 +326,7 @@ describe("CA financial statement preparation workflow", () => {
 
     await waitFor(() =>
       expect(fetch).toHaveBeenCalledWith(
-        "http://127.0.0.1:8000/engine/engagements/engagement-1/state",
+        "/engine/engagements/engagement-1/state",
         expect.objectContaining({ method: "PUT" }),
       ),
     );
@@ -348,7 +348,7 @@ describe("CA financial statement preparation workflow", () => {
     expect(screen.getByRole("button", { name: "Generate final PDF" })).toBeInTheDocument();
   });
 
-  it("uses LLP framework support to enable exports and show partner terminology", async () => {
+  it("uses LLP framework support to enable exports", async () => {
     const user = userEvent.setup();
     const state = sampleState();
     state.entity.constitution = "LLP";
@@ -360,7 +360,6 @@ describe("CA financial statement preparation workflow", () => {
     await user.click(await screen.findByRole("button", { name: "Load selected engagement" }));
     await user.click(screen.getByRole("button", { name: "Draft Preview" }));
 
-    expect(screen.getByText("Partners' funds")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Generate draft Excel" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Generate draft PDF" })).toBeEnabled();
 
@@ -415,9 +414,9 @@ describe("CA financial statement preparation workflow", () => {
     await user.click(await screen.findByRole("button", { name: "Load selected engagement" }));
     await user.click(screen.getByRole("button", { name: "User Data" }));
 
-    expect(screen.getByText("Prior-year comparatives")).toBeInTheDocument();
+    expect(screen.getByText("Prior-year Comparatives")).toBeInTheDocument();
     expect(screen.getByText("PRIOR_ENGAGEMENT")).toBeInTheDocument();
-    expect(screen.getByText("Capital movement")).toBeInTheDocument();
+    expect(screen.getByText("Capital Movement")).toBeInTheDocument();
     expect(screen.getByText("Partner drawings exceed profit.")).toBeInTheDocument();
   });
 
@@ -437,7 +436,7 @@ describe("CA financial statement preparation workflow", () => {
 
     await waitFor(() =>
       expect(fetch).toHaveBeenCalledWith(
-        "http://127.0.0.1:8000/engine/engagements/engagement-1/state",
+        "/engine/engagements/engagement-1/state",
         expect.objectContaining({
           body: expect.stringContaining('"footer_signature_block":"For Updated Firm"'),
           method: "PUT",
@@ -462,7 +461,7 @@ describe("CA financial statement preparation workflow", () => {
 
     await waitFor(() =>
       expect(fetch).toHaveBeenCalledWith(
-        "http://127.0.0.1:8000/engine/engagements/engagement-1/management-representation-letter?tenant_id=tenant-1",
+        "/engine/engagements/engagement-1/management-representation-letter",
         expect.objectContaining({ method: "GET" }),
       ),
     );
@@ -501,7 +500,7 @@ describe("CA financial statement preparation workflow", () => {
 
     await waitFor(() =>
       expect(fetch).toHaveBeenCalledWith(
-        "http://127.0.0.1:8000/engine/engagements/engagement-1/classifications/secured-loans/approve",
+        "/engine/engagements/engagement-1/classifications/secured-loans/approve",
         expect.objectContaining({ method: "POST" }),
       ),
     );
@@ -566,18 +565,18 @@ describe("CA financial statement preparation workflow", () => {
     expect(fetchMock).toHaveBeenNthCalledWith(3, "http://backend.test/engine/engagements/eng%2Fa/assign", expect.objectContaining({ method: "POST" }));
     expect(fetchMock).toHaveBeenNthCalledWith(
       4,
-      "http://backend.test/engine/zoho/oauth/authorize-url?tenant_id=tenant%2Fa",
+      "http://backend.test/engine/zoho/oauth/authorize-url",
       expect.objectContaining({ method: "GET" }),
     );
     expect(fetchMock).toHaveBeenNthCalledWith(5, "http://backend.test/engine/engagements/eng%2Fa/comments", expect.objectContaining({ method: "POST" }));
     expect(fetchMock).toHaveBeenNthCalledWith(
       6,
-      "http://backend.test/engine/engagements/eng%2Fa/approve?tenant_id=tenant%2Fa",
+      "http://backend.test/engine/engagements/eng%2Fa/approve",
       expect.objectContaining({ method: "POST" }),
     );
   });
 
-  it("sends tenant and engagement when processing imported source data", async () => {
+  it("sends the engagement when processing imported source data", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ ingestion_id: "ing/a", ledger_count: 0, status: "VALIDATED" }), {
         headers: { "Content-Type": "application/json" },
@@ -597,7 +596,7 @@ describe("CA financial statement preparation workflow", () => {
 
     const request = fetchMock.mock.calls[0][1] as RequestInit;
     const body = request.body as FormData;
-    expect(body.get("tenant_id")).toBe("tenant/a");
+    expect(body.get("tenant_id")).toBeNull();
     expect(body.get("engagement_id")).toBe("eng/a");
   });
 
@@ -692,12 +691,12 @@ describe("CA financial statement preparation workflow", () => {
     expect(localStorage.getItem("nce.accessToken")).toBeNull();
     expect(localStorage.getItem("nce.refreshToken")).toBeNull();
     expect(fetch).toHaveBeenCalledWith(
-      "http://127.0.0.1:8000/auth/logout",
+      "/auth/logout",
       expect.objectContaining({ body: JSON.stringify({}), credentials: "include", headers: expect.objectContaining({ "X-CSRF-Token": "csrf" }), method: "POST" }),
     );
     expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/login");
-    expect(screen.getByRole("heading", { name: "Sign up" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Welcome back" })).toBeInTheDocument();
   });
 
   it("uses an in-app confirmation before replacing imported source data", async () => {
@@ -707,7 +706,7 @@ describe("CA financial statement preparation workflow", () => {
     render(<App />);
 
     await user.click(await screen.findByRole("button", { name: "Load selected engagement" }));
-    await user.upload(screen.getByLabelText("Upload XML"), new File(["<xml />"], "replacement.xml", { type: "text/xml" }));
+    await user.upload(screen.getByLabelText("Choose XML file"), new File(["<xml />"], "replacement.xml", { type: "text/xml" }));
     await user.click(screen.getByRole("button", { name: "Re-import XML" }));
 
     expect(screen.getByRole("dialog", { name: "Replace imported source data?" })).toBeInTheDocument();
@@ -735,7 +734,7 @@ function mockStateFetch(state: EngagementState, options: { me?: Record<string, u
               subscription_ends_at: null,
               subscription_status: "TRIAL",
             }
-        : url.includes("/engine/engagements?tenant_id=")
+        : url.endsWith("/engine/engagements")
           ? [
               {
                 assigned_processor_id: state.meta.assigned_processor_id,

@@ -750,27 +750,23 @@ def _manual_trade_payables_source_errors(
 ) -> list[dict[str, str]]:
     if not payable_bills:
         return []
-    source_msme_total = sum(
-        (_decimal(bill.outstanding_amount) for bill in payable_bills if bill.is_msme),
+    # Parsed MSME flags are only a suggestion: the user confirms the MSME/other
+    # split manually, so the split itself is never a conflict. The combined
+    # total must still agree with the imported bill-wise payable evidence.
+    source_total = sum(
+        (_decimal(bill.outstanding_amount) for bill in payable_bills),
         Decimal("0.00"),
     )
-    source_other_total = sum(
-        (_decimal(bill.outstanding_amount) for bill in payable_bills if not bill.is_msme),
-        Decimal("0.00"),
+    manual_total = _decimal(trade_payables.get("msme_total_cy")) + _decimal(
+        trade_payables.get("other_creditors_total_cy")
     )
-    if _is_decimal_close(
-        _decimal(trade_payables.get("msme_total_cy")),
-        source_msme_total,
-    ) and _is_decimal_close(
-        _decimal(trade_payables.get("other_creditors_total_cy")),
-        source_other_total,
-    ):
+    if _is_decimal_close(manual_total, source_total):
         return []
     return [
         {
             "code": "NOTE_9_SOURCE_PAYABLES_CONFLICT",
             "message": (
-                "Manual Note 9 MSME/other creditor totals must agree with imported "
+                "Manual Note 9 MSME and other creditor totals must add up to the imported "
                 "bill-wise payable evidence."
             ),
         }

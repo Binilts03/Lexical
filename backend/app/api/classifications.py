@@ -6,7 +6,8 @@ from fastapi import APIRouter, Depends, Form, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.api.auth import get_current_user, require_role, require_same_tenant
+from app.api.auth import get_current_user, resolve_tenant_id
+from app.api.errors import http_error_for
 from app.api.workflow_auth import (
     require_engagement_participant,
     require_mutable_engagement,
@@ -19,12 +20,12 @@ from app.application.classification_persistence import (
     classify_engagement_ledgers,
     list_classification_review_queue,
 )
+from app.domain.exceptions import DomainError
 from app.persistence.models import (
     ClassificationConfidence,
     ClassificationSource,
     LedgerClassification,
     User,
-    UserRole,
 )
 from app.persistence.session import get_session
 
@@ -54,14 +55,14 @@ class ClassificationGenerateResponse(BaseModel):
 
 
 class ClassificationOverrideRequest(BaseModel):
-    tenant_id: UUID
+    tenant_id: UUID | None = None  # deprecated shim; derived from the auth token
     icai_note: str
     icai_subclassification: str | None = None
     reason: str
 
 
 class ClassificationApproveRequest(BaseModel):
-    tenant_id: UUID
+    tenant_id: UUID | None = None  # deprecated shim; derived from the auth token
     reason: str
 
 
@@ -71,11 +72,11 @@ class ClassificationApproveRequest(BaseModel):
 )
 def generate_classifications(
     engagement_id: UUID,
-    tenant_id: Annotated[UUID, Form()],
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
+    tenant_id: Annotated[UUID | None, Form()] = None,
 ) -> ClassificationGenerateResponse:
-    require_same_tenant(current_user, tenant_id)
+    tenant_id = resolve_tenant_id(current_user, tenant_id)
     require_preparer_action(
         session,
         tenant_id=tenant_id,
@@ -88,6 +89,7 @@ def generate_classifications(
         tenant_id=tenant_id,
         engagement_id=engagement_id,
     )
+    session.commit()
     return ClassificationGenerateResponse(
         engagement_id=engagement_id,
         unclassified_balance=_decimal_string(summary.unclassified_balance),
@@ -103,11 +105,11 @@ def generate_classifications(
 )
 def classification_review_queue(
     engagement_id: UUID,
-    tenant_id: UUID,
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
+    tenant_id: UUID | None = None,
 ) -> list[ClassificationResponse]:
-    require_same_tenant(current_user, tenant_id)
+    tenant_id = resolve_tenant_id(current_user, tenant_id)
     require_engagement_participant(
         session,
         tenant_id=tenant_id,
@@ -135,35 +137,34 @@ def approve_classification(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> ClassificationResponse:
-    require_same_tenant(current_user, payload.tenant_id)
-    require_role(current_user, {UserRole.FIRM_ADMIN, UserRole.REVIEWER})
+    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
     require_reviewer_action(
         session,
-        tenant_id=payload.tenant_id,
+        tenant_id=tenant_id,
         engagement_id=engagement_id,
         current_user=current_user,
     )
     require_mutable_engagement(
         session,
-        tenant_id=payload.tenant_id,
+        tenant_id=tenant_id,
         engagement_id=engagement_id,
     )
     try:
         classification = approve_classification_mapping(
             session,
-            tenant_id=payload.tenant_id,
+            tenant_id=tenant_id,
             engagement_id=engagement_id,
             ledger_id=ledger_id,
             reviewer_id=current_user.user_id,
             reason=payload.reason,
         )
+    except DomainError as exc:
+        raise http_error_for(exc) from exc
     except ValueError as exc:
-        status_code = (
-            status.HTTP_422_UNPROCESSABLE_CONTENT
-            if "Unclassified" in str(exc)
-            else status.HTTP_404_NOT_FOUND
-        )
-        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
     return _classification_response(classification)
 
 
@@ -178,23 +179,22 @@ def override_classification(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> ClassificationResponse:
-    require_same_tenant(current_user, payload.tenant_id)
-    require_role(current_user, {UserRole.FIRM_ADMIN, UserRole.REVIEWER})
+    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
     require_reviewer_action(
         session,
-        tenant_id=payload.tenant_id,
+        tenant_id=tenant_id,
         engagement_id=engagement_id,
         current_user=current_user,
     )
     require_mutable_engagement(
         session,
-        tenant_id=payload.tenant_id,
+        tenant_id=tenant_id,
         engagement_id=engagement_id,
     )
     try:
         classification = apply_classification_override(
             session,
-            tenant_id=payload.tenant_id,
+            tenant_id=tenant_id,
             engagement_id=engagement_id,
             ledger_id=ledger_id,
             reviewer_id=current_user.user_id,
@@ -202,14 +202,11 @@ def override_classification(
             icai_subclassification=payload.icai_subclassification,
             reason=payload.reason,
         )
+    except DomainError as exc:
+        raise http_error_for(exc) from exc
     except ValueError as exc:
-        status_code = (
-            status.HTTP_422_UNPROCESSABLE_CONTENT
-            if "Unsupported ICAI note code" in str(exc)
-            else status.HTTP_404_NOT_FOUND
-        )
         raise HTTPException(
-            status_code=status_code,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(exc),
         ) from exc
     return _classification_response(classification)

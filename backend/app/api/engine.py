@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Upload
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.api.auth import get_current_user, require_same_tenant
+from app.api.auth import get_current_user, get_optional_current_user, resolve_tenant_id
 from app.api.upload_utils import (
     EXCEL_CSV_EXTENSIONS,
     XML_EXTENSIONS,
@@ -64,6 +64,20 @@ def get_engine_object_storage() -> ObjectStorage:
 
 def get_zoho_http_client() -> httpx.Client:
     return httpx.Client(timeout=30)
+
+
+def require_user_unless_public_validation(
+    current_user: Annotated[User | None, Depends(get_optional_current_user)],
+) -> User | None:
+    """Allow anonymous import validation only when it is explicitly enabled."""
+    if get_settings().public_import_validation_enabled:
+        return current_user
+    if current_user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing bearer token.",
+        )
+    return current_user
 
 
 class MsmeDetermineRequest(BaseModel):
@@ -202,7 +216,7 @@ class ZohoAuthorizeUrlResponse(BaseModel):
 
 
 class ZohoCallbackImportRequest(BaseModel):
-    tenant_id: UUID
+    tenant_id: UUID | None = None  # deprecated shim; derived from the auth token
     engagement_id: UUID
     organization_id: str
     code: str
@@ -230,7 +244,10 @@ class ZohoConnectedImportResponse(BaseModel):
 
 
 @router.post("/msme/determine", response_model=MsmeDetermineResponse)
-def determine_msme(payload: MsmeDetermineRequest) -> MsmeDetermineResponse:
+def determine_msme(
+    payload: MsmeDetermineRequest,
+    _current_user: Annotated[User, Depends(get_current_user)],
+) -> MsmeDetermineResponse:
     determination = determine_msme_status(MsmeCriteria(**payload.model_dump()))
     return MsmeDetermineResponse(
         is_msme=determination.is_msme,
@@ -242,8 +259,10 @@ def determine_msme(payload: MsmeDetermineRequest) -> MsmeDetermineResponse:
 
 
 @router.post("/imports/trial-balance/validate", response_model=TrialBalanceValidateResponse)
-def validate_trial_balance(payload: TrialBalanceValidateRequest) -> TrialBalanceValidateResponse:
-    _require_public_import_validation_enabled()
+def validate_trial_balance(
+    payload: TrialBalanceValidateRequest,
+    _current_user: Annotated[User | None, Depends(require_user_unless_public_validation)],
+) -> TrialBalanceValidateResponse:
     if len(payload.rows) > get_settings().max_trial_balance_rows:
         raise HTTPException(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
@@ -291,13 +310,13 @@ def validate_trial_balance(payload: TrialBalanceValidateRequest) -> TrialBalance
 @router.post("/imports/excel-csv/validate", response_model=ImportResultResponse)
 async def validate_excel_csv_import(
     file: Annotated[UploadFile, File()],
+    _current_user: Annotated[User | None, Depends(require_user_unless_public_validation)],
     preprocessing_acknowledged: Annotated[bool, Form()] = False,
     engagement_period_start: Annotated[date | None, Form()] = None,
     engagement_period_end: Annotated[date | None, Form()] = None,
     positive_values_represent: Annotated[BalanceConvention | None, Form()] = None,
 ) -> ImportResultResponse:
     del engagement_period_start, engagement_period_end
-    _require_public_import_validation_enabled()
     validate_upload_extension(file.filename, EXCEL_CSV_EXTENSIONS)
     try:
         require_preprocessing_acknowledgement(preprocessing_acknowledged)
@@ -316,6 +335,7 @@ async def validate_excel_csv_import(
 async def validate_tally_xml_import(
     engagement_period_end: Annotated[date, Form()],
     entity_constitution: Annotated[str, Form()],
+    _current_user: Annotated[User | None, Depends(require_user_unless_public_validation)],
     preprocessing_acknowledged: Annotated[bool, Form()] = False,
     engagement_period_start: Annotated[date | None, Form()] = None,
     ledger_master: Annotated[UploadFile | None, File()] = None,
@@ -326,7 +346,6 @@ async def validate_tally_xml_import(
     trial_balance: Annotated[UploadFile | None, File()] = None,
 ) -> ImportResultResponse:
     del engagement_period_start
-    _require_public_import_validation_enabled()
     for upload in (
         ledger_master,
         bills_receivable,
@@ -357,12 +376,12 @@ async def validate_tally_xml_import(
 
 @router.get("/zoho/oauth/authorize-url", response_model=ZohoAuthorizeUrlResponse)
 def zoho_authorize_url(
-    tenant_id: UUID,
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
     accounts_base_url: Annotated[str | None, Query()] = None,
+    tenant_id: UUID | None = None,
 ) -> ZohoAuthorizeUrlResponse:
-    require_same_tenant(current_user, tenant_id)
+    tenant_id = resolve_tenant_id(current_user, tenant_id)
     settings = get_settings()
     config = _zoho_oauth_config(settings)
     state = str(uuid4())
@@ -398,22 +417,22 @@ def zoho_callback_import(
     storage: Annotated[ObjectStorage, Depends(get_engine_object_storage)],
     http_client: Annotated[httpx.Client, Depends(get_zoho_http_client)],
 ) -> ZohoConnectedImportResponse:
-    require_same_tenant(current_user, payload.tenant_id)
+    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
     require_preparer_action(
         session,
-        tenant_id=payload.tenant_id,
+        tenant_id=tenant_id,
         engagement_id=payload.engagement_id,
         current_user=current_user,
     )
     require_mutable_engagement(
         session,
-        tenant_id=payload.tenant_id,
+        tenant_id=tenant_id,
         engagement_id=payload.engagement_id,
     )
     _consume_zoho_oauth_state(
         session,
         payload.state,
-        tenant_id=payload.tenant_id,
+        tenant_id=tenant_id,
         user_id=current_user.user_id,
     )
     settings = get_settings()
@@ -441,7 +460,7 @@ def zoho_callback_import(
         ingestion = persist_connected_zoho_import(
             session,
             storage=storage,
-            tenant_id=payload.tenant_id,
+            tenant_id=tenant_id,
             engagement_id=payload.engagement_id,
             imported_by=current_user.user_id,
             organization_id=payload.organization_id,
@@ -460,7 +479,10 @@ def zoho_callback_import(
 
 
 @router.post("/notes/applicability", response_model=NoteApplicabilityResponse)
-def note_applicability(payload: NoteApplicabilityRequest) -> NoteApplicabilityResponse:
+def note_applicability(
+    payload: NoteApplicabilityRequest,
+    _current_user: Annotated[User, Depends(get_current_user)],
+) -> NoteApplicabilityResponse:
     applicability = build_note_applicability(
         NoteApplicabilityContext(
             is_msme=payload.is_msme,
@@ -486,14 +508,6 @@ async def _optional_upload_bytes(file: UploadFile | None) -> bytes | None:
     if file is None:
         return None
     return await read_limited_upload(file)
-
-
-def _require_public_import_validation_enabled() -> None:
-    if not get_settings().public_import_validation_enabled:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Public import validation is disabled.",
-        )
 
 
 def _import_hard_block_http_error(exc: ImportHardBlock) -> HTTPException:

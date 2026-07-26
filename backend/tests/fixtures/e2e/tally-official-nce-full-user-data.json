@@ -124,8 +124,8 @@
           "assets": {},
           "liabilities": {
             "depreciation_timing_difference": {
-              "opening_cy": 0,
-              "charge_benefit_cy": 2000,
+              "opening_cy": 1600,
+              "charge_benefit_cy": 400,
               "closing_cy": 2000
             }
           }

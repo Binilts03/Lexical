@@ -6,14 +6,19 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.auth import get_current_user, require_same_tenant
+from app.api.auth import get_current_user, resolve_tenant_id
+from app.api.errors import http_error_for
 from app.api.upload_utils import (
     TALLY_PACKAGE_EXTENSIONS,
     read_limited_upload,
     validate_source_channel_extension,
     validate_upload_extension,
 )
-from app.api.workflow_auth import require_mutable_engagement, require_preparer_action
+from app.api.workflow_auth import (
+    require_engagement_participant,
+    require_mutable_engagement,
+    require_preparer_action,
+)
 from app.application.ingestion import (
     ObjectStorage,
     receive_raw_ingestion,
@@ -23,6 +28,9 @@ from app.application.ingestion_processing import process_raw_ingestion
 from app.application.ingestion_processing_jobs import enqueue_ingestion_processing
 from app.application.storage import build_object_storage
 from app.core.config import get_settings
+from app.domain.exceptions import DomainError
+from app.domain.imports.common import require_preprocessing_acknowledgement
+from app.domain.imports.models import BalanceConvention, ImportHardBlock
 from app.persistence.models import (
     IngestionProcessingJob,
     IngestionProcessingJobStatus,
@@ -62,6 +70,7 @@ class RawIngestionResponse(BaseModel):
     object_key: str
     sha256_hex: str
     byte_size: int
+    balance_convention: str | None = None
     source_files: list[RawIngestionSourceFileResponse] = []
 
 
@@ -96,7 +105,6 @@ class ProcessingJobResponse(BaseModel):
     status_code=status.HTTP_201_CREATED,
 )
 async def create_ingestion(
-    tenant_id: Annotated[UUID, Form()],
     engagement_id: Annotated[UUID, Form()],
     imported_by: Annotated[UUID, Form()],
     source_channel: Annotated[SourceChannel, Form()],
@@ -104,8 +112,11 @@ async def create_ingestion(
     session: Annotated[Session, Depends(get_session)],
     storage: Annotated[ObjectStorage, Depends(get_object_storage)],
     current_user: Annotated[User, Depends(get_current_user)],
+    positive_values_represent: Annotated[BalanceConvention | None, Form()] = None,
+    preprocessing_acknowledged: Annotated[bool, Form()] = False,
+    tenant_id: Annotated[UUID | None, Form()] = None,
 ) -> RawIngestionResponse:
-    require_same_tenant(current_user, tenant_id)
+    tenant_id = resolve_tenant_id(current_user, tenant_id)
     require_preparer_action(
         session,
         tenant_id=tenant_id,
@@ -123,6 +134,10 @@ async def create_ingestion(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Authenticated user must match imported_by.",
         )
+    try:
+        require_preprocessing_acknowledgement(preprocessing_acknowledged)
+    except ImportHardBlock as exc:
+        raise _import_hard_block_http_error(exc) from exc
     validate_source_channel_extension(source_channel, file.filename)
     try:
         ingestion = receive_raw_ingestion(
@@ -134,9 +149,15 @@ async def create_ingestion(
             source_channel=source_channel,
             filename=file.filename or "raw-upload.bin",
             content=await read_limited_upload(file),
+            positive_values_represent=positive_values_represent,
         )
+    except DomainError as exc:
+        raise http_error_for(exc) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
     return RawIngestionResponse(
         ingestion_id=ingestion.ingestion_id,
         tenant_id=ingestion.tenant_id,
@@ -147,6 +168,7 @@ async def create_ingestion(
         object_key=ingestion.object_key,
         sha256_hex=ingestion.sha256_hex,
         byte_size=ingestion.byte_size,
+        balance_convention=ingestion.balance_convention,
         source_files=[],
     )
 
@@ -157,7 +179,6 @@ async def create_ingestion(
     status_code=status.HTTP_201_CREATED,
 )
 async def create_tally_package_ingestion(
-    tenant_id: Annotated[UUID, Form()],
     engagement_id: Annotated[UUID, Form()],
     imported_by: Annotated[UUID, Form()],
     session: Annotated[Session, Depends(get_session)],
@@ -169,8 +190,10 @@ async def create_tally_package_ingestion(
     bills_receivable: Annotated[UploadFile | None, File()] = None,
     bills_payable: Annotated[UploadFile | None, File()] = None,
     stock_summary: Annotated[UploadFile | None, File()] = None,
+    preprocessing_acknowledged: Annotated[bool, Form()] = False,
+    tenant_id: Annotated[UUID | None, Form()] = None,
 ) -> RawIngestionResponse:
-    require_same_tenant(current_user, tenant_id)
+    tenant_id = resolve_tenant_id(current_user, tenant_id)
     require_preparer_action(
         session,
         tenant_id=tenant_id,
@@ -183,6 +206,10 @@ async def create_tally_package_ingestion(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Authenticated user must match imported_by.",
         )
+    try:
+        require_preprocessing_acknowledgement(preprocessing_acknowledged)
+    except ImportHardBlock as exc:
+        raise _import_hard_block_http_error(exc) from exc
     files: dict[str, tuple[str, bytes]] = {}
     for role, upload in {
         "TRIAL_BALANCE": trial_balance,
@@ -210,6 +237,8 @@ async def create_tally_package_ingestion(
             imported_by=imported_by,
             files=files,
         )
+    except DomainError as exc:
+        raise http_error_for(exc) from exc
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -221,13 +250,13 @@ async def create_tally_package_ingestion(
 @router.get("/ingestions/{ingestion_id}", response_model=RawIngestionResponse)
 def get_ingestion(
     ingestion_id: UUID,
-    tenant_id: UUID,
     engagement_id: UUID,
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
+    tenant_id: UUID | None = None,
 ) -> RawIngestionResponse:
-    require_same_tenant(current_user, tenant_id)
-    require_preparer_action(
+    tenant_id = resolve_tenant_id(current_user, tenant_id)
+    require_engagement_participant(
         session,
         tenant_id=tenant_id,
         engagement_id=engagement_id,
@@ -240,13 +269,13 @@ def get_ingestion(
 @router.post("/ingestions/{ingestion_id}/process", response_model=ProcessIngestionResponse)
 def process_ingestion(
     ingestion_id: UUID,
-    tenant_id: Annotated[UUID, Form()],
     engagement_id: Annotated[UUID, Form()],
     session: Annotated[Session, Depends(get_session)],
     storage: Annotated[ObjectStorage, Depends(get_object_storage)],
     current_user: Annotated[User, Depends(get_current_user)],
+    tenant_id: Annotated[UUID | None, Form()] = None,
 ) -> ProcessIngestionResponse:
-    require_same_tenant(current_user, tenant_id)
+    tenant_id = resolve_tenant_id(current_user, tenant_id)
     require_preparer_action(
         session,
         tenant_id=tenant_id,
@@ -262,6 +291,8 @@ def process_ingestion(
             engagement_id=engagement_id,
             ingestion_id=ingestion_id,
         )
+    except DomainError as exc:
+        raise http_error_for(exc) from exc
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -283,12 +314,12 @@ def process_ingestion(
 )
 def create_processing_job(
     ingestion_id: UUID,
-    tenant_id: Annotated[UUID, Form()],
     engagement_id: Annotated[UUID, Form()],
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
+    tenant_id: Annotated[UUID | None, Form()] = None,
 ) -> ProcessingJobResponse:
-    require_same_tenant(current_user, tenant_id)
+    tenant_id = resolve_tenant_id(current_user, tenant_id)
     require_preparer_action(
         session,
         tenant_id=tenant_id,
@@ -303,8 +334,13 @@ def create_processing_job(
             engagement_id=engagement_id,
             ingestion_id=ingestion_id,
         )
+    except DomainError as exc:
+        raise http_error_for(exc) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
     return _processing_job_response(job)
 
 
@@ -345,7 +381,20 @@ def _raw_ingestion_response(
         object_key=ingestion.object_key,
         sha256_hex=ingestion.sha256_hex,
         byte_size=ingestion.byte_size,
+        balance_convention=ingestion.balance_convention,
         source_files=source_files,
+    )
+
+
+def _import_hard_block_http_error(exc: ImportHardBlock) -> HTTPException:
+    return HTTPException(
+        status_code=422,
+        detail={
+            "code": exc.issue.code,
+            "severity": exc.issue.severity,
+            "message": exc.issue.message,
+            "difference": exc.issue.difference,
+        },
     )
 
 

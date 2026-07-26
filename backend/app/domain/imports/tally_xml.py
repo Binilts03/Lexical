@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import replace
 from datetime import date
@@ -99,6 +100,38 @@ def parse_tally_import(
                     ),
                 )
             )
+    elif trial_balance_xml is not None:
+        ledgers = _parse_ledgers(
+            trial_balance_xml,
+            opening_required=False,
+            allow_empty=True,
+            source_channel=source_channel,
+        )
+        if not ledgers:
+            ledgers = _parse_trial_balance_report(trial_balance_xml)
+        master_ledgers: list[NormalizedLedger] = []
+        if ledger_master_xml is not None:
+            master_ledgers = _parse_ledgers(
+                ledger_master_xml,
+                opening_required=False,
+                allow_empty=True,
+                source_channel=source_channel,
+            )
+            if not master_ledgers:
+                master_ledgers = _parse_trial_balance_report(ledger_master_xml)
+        master_by_name = {
+            _normalized_ledger_name(ledger.ledger_name): ledger for ledger in master_ledgers
+        }
+        # The trial balance is the balance authority; the ledger master only
+        # enriches matching rows with parent groups and opening balances.
+        ledgers = [
+            _merge_trial_balance_ledger(
+                ledger, master_by_name.get(_normalized_ledger_name(ledger.ledger_name))
+            )
+            for ledger in ledgers
+        ]
+        if not master_ledgers:
+            issues.append(_trial_balance_opening_balance_issue())
     elif ledger_master_xml is not None:
         ledgers = _parse_ledgers(
             ledger_master_xml,
@@ -109,28 +142,6 @@ def parse_tally_import(
         if not ledgers:
             ledgers = _parse_trial_balance_report(ledger_master_xml)
             issues.append(_trial_balance_opening_balance_issue())
-    elif trial_balance_xml is not None:
-        ledgers = _parse_ledgers(
-            trial_balance_xml,
-            opening_required=False,
-            allow_empty=True,
-            source_channel=source_channel,
-        )
-        if not ledgers:
-            ledgers = _parse_trial_balance_report(trial_balance_xml)
-        ledgers = [
-            NormalizedLedger(
-                ledger_name=ledger.ledger_name,
-                source_parent_group=ledger.source_parent_group,
-                source_account_type=ledger.source_account_type,
-                opening_balance=None,
-                closing_balance=ledger.closing_balance,
-                source_channel=ledger.source_channel,
-                import_id=ledger.import_id,
-            )
-            for ledger in ledgers
-        ]
-        issues.append(_trial_balance_opening_balance_issue())
     else:
         hard_block(
             "TALLY_LEDGER_MASTER_REQUIRED",
@@ -141,20 +152,26 @@ def parse_tally_import(
     validate_trial_balance_total(merged_ledgers)
     issues.extend(duplicate_issues)
 
+    trade_receivables = _parse_bills(
+        receivables_source,
+        engagement_period_end,
+        source_channel=source_channel,
+        debit_nature=True,
+        issues=issues,
+    )
+    trade_payables = _parse_bills(
+        payables_source,
+        engagement_period_end,
+        source_channel=source_channel,
+        debit_nature=False,
+        issues=issues,
+    )
     return ImportResult(
         source_channel=source_channel,
         ledgers=merged_ledgers,
         issues=issues,
-        trade_receivables=_parse_bills(
-            receivables_source,
-            engagement_period_end,
-            source_channel=source_channel,
-        ),
-        trade_payables=_parse_bills(
-            payables_source,
-            engagement_period_end,
-            source_channel=source_channel,
-        ),
+        trade_receivables=trade_receivables,
+        trade_payables=trade_payables,
         stock_summary=_parse_stock_summary(stock_source),
     )
 
@@ -206,8 +223,8 @@ def _parse_trial_balance_report(file_bytes: bytes) -> list[NormalizedLedger]:
         if local_name != "DSPACCINFO" or pending_name is None:
             continue
 
-        debit = parse_amount(_descendant_text(element, "DSPCLDRAMTA"))
-        credit = parse_amount(_descendant_text(element, "DSPCLCRAMTA"))
+        debit = parse_amount(_trial_balance_amount(element, "DSPCLDRAMTA"))
+        credit = parse_amount(_trial_balance_amount(element, "DSPCLCRAMTA"))
         if debit is None and credit is None:
             pending_name = None
             continue
@@ -217,6 +234,31 @@ def _parse_trial_balance_report(file_bytes: bytes) -> list[NormalizedLedger]:
     if not rows:
         hard_block("ZERO_ROW_IMPORT", "Tally XML contains no ledger rows.")
     return _best_trial_balance_candidate(rows)
+
+
+def _trial_balance_amount(element: etree._Element, outer_name: str) -> str | None:
+    """Read a trial-balance closing amount from a DSP* wrapper element.
+
+    TallyPrime nests the value one level deeper than the wrapper, e.g.
+    ``<DSPCLDRAMTA><DSPCLDRAMT>1000.00</DSPCLDRAMT></DSPCLDRAMTA>``, while
+    some exports invert the nesting. Accept both shapes.
+    """
+    for descendant in element.iter():
+        if descendant is element:
+            continue
+        if _local_name(descendant) != outer_name:
+            continue
+        text = descendant.text.strip() if descendant.text else ""
+        if text:
+            return text
+        for child in descendant.iter():
+            if child is descendant:
+                continue
+            child_text = child.text.strip() if child.text else ""
+            if child_text:
+                return child_text
+        return None
+    return None
 
 
 def _best_trial_balance_candidate(
@@ -265,28 +307,70 @@ def _prune_trial_balance_subtotals(ledgers: list[NormalizedLedger]) -> list[Norm
     while changed:
         changed = False
         for index in range(len(result) - 2, -1, -1):
+            ledger_name = result[index].ledger_name
+            # "PROFIT & LOSS A/C" is a real ledger row in a Tally trial
+            # balance; it must never be pruned, even when its balance
+            # coincidentally matches the sum of the rows that follow it.
+            if _is_protected_trial_balance_row(ledger_name):
+                continue
+            is_known_group = ledger_name.upper() in TALLY_TRIAL_BALANCE_GROUP_NAMES
             total = Decimal("0.00")
             for child_index in range(index + 1, len(result)):
                 total += Decimal(str(result[child_index].closing_balance))
-                child_count = child_index - index
                 subtotal = Decimal(str(result[index].closing_balance))
-                if abs((total - subtotal).quantize(Decimal("0.01"))) <= Decimal("0.01") and (
-                    child_count >= 2
-                    or result[index].ledger_name.upper() in TALLY_TRIAL_BALANCE_GROUP_NAMES
-                ):
-                    parent_group = result[index].ledger_name
-                    for child_position in range(index + 1, child_index + 1):
-                        if result[child_position].source_parent_group is None:
-                            result[child_position] = replace(
-                                result[child_position],
-                                source_parent_group=parent_group,
-                            )
-                    del result[index]
-                    changed = True
-                    break
+                if abs((total - subtotal).quantize(Decimal("0.01"))) > Decimal("0.01"):
+                    continue
+                # A row whose balance equals the sum of the contiguous block
+                # that follows it is a Tally group subtotal row (Tally prints
+                # expanded groups immediately above their children). Custom
+                # groups (e.g. "Partners Current A/c") are not in the known
+                # set, so they are only pruned when the block has at least two
+                # rows: a single-row match is indistinguishable from duplicate
+                # ledger balances such as equal partner capital accounts.
+                if not is_known_group and child_index - index < 2:
+                    continue
+                parent_group = ledger_name
+                for child_position in range(index + 1, child_index + 1):
+                    if result[child_position].source_parent_group is None:
+                        result[child_position] = replace(
+                            result[child_position],
+                            source_parent_group=parent_group,
+                        )
+                del result[index]
+                changed = True
+                break
             if changed:
                 break
     return result
+
+
+def _is_protected_trial_balance_row(ledger_name: str) -> bool:
+    upper = ledger_name.upper()
+    return "PROFIT" in upper and "LOSS" in upper
+
+
+def _normalized_ledger_name(name: str) -> str:
+    return " ".join(name.lower().split())
+
+
+def _merge_trial_balance_ledger(
+    ledger: NormalizedLedger,
+    master: NormalizedLedger | None,
+) -> NormalizedLedger:
+    """Combine a trial-balance row with its ledger-master counterpart.
+
+    The trial balance owns the closing balance; the master supplies the
+    parent group, account type, and opening balance when the trial balance
+    row does not carry them.
+    """
+    if master is None:
+        return replace(ledger, opening_balance=None)
+    return replace(
+        ledger,
+        source_parent_group=ledger.source_parent_group or master.source_parent_group,
+        source_account_type=ledger.source_account_type or master.source_account_type,
+        opening_balance=master.opening_balance,
+    )
 
 
 def _trial_balance_opening_balance_issue() -> ImportIssue:
@@ -306,11 +390,14 @@ def _parse_bills(
     period_end: date,
     *,
     source_channel: SourceChannel,
+    debit_nature: bool,
+    issues: list[ImportIssue],
 ) -> list[BillOutstanding]:
     if file_bytes is None:
         return []
     root = _parse_xml(file_bytes)
     bills: list[BillOutstanding] = []
+    msme_flagged_parties: list[str] = []
     for element in _candidate_bill_elements(root):
         party_name = (
             _text(element, "LEDGERNAME")
@@ -318,12 +405,19 @@ def _parse_bills(
             or _ancestor_text(element, "LEDGERNAME")
             or _ancestor_text(element, "PARTYLEDGERNAME")
         )
-        amount = _first_amount(element, ("PENDINGAMOUNT", "OUTSTANDINGAMOUNT", "BALANCE", "AMOUNT"))
+        amount = _bill_outstanding_amount(
+            element,
+            ("PENDINGAMOUNT", "OUTSTANDINGAMOUNT", "BALANCE", "AMOUNT"),
+            debit_nature=debit_nature,
+        )
         if not party_name or amount is None:
             continue
         bill_date = (
             _text(element, "BILLDATE") or _text(element, "DATE") or _ancestor_text(element, "DATE")
         )
+        is_msme = _msme_flag(element)
+        if is_msme:
+            msme_flagged_parties.append(party_name)
         bills.append(
             make_bill_outstanding(
                 party_name=party_name,
@@ -336,13 +430,53 @@ def _parse_bills(
                 due_date=parse_source_date(
                     _text(element, "DUEDATE") or _text(element, "BILLCREDITPERIOD")
                 ),
-                outstanding_amount=abs(amount),
+                outstanding_amount=amount,
                 source_channel=source_channel,
                 period_end=period_end,
-                is_msme=_msme_flag(element),
+                is_msme=is_msme,
             )
         )
+    if msme_flagged_parties:
+        issues.append(_msme_suggestion_issue(msme_flagged_parties, debit_nature=debit_nature))
     return bills
+
+
+def _msme_suggestion_issue(party_names: list[str], *, debit_nature: bool) -> ImportIssue:
+    direction = "receivable" if debit_nature else "payable"
+    parties = ", ".join(sorted(set(party_names)))
+    return ImportIssue(
+        code="TALLY_BILLS_MSME_FLAG_SUGGESTION",
+        severity=Severity.INFO,
+        message=(
+            f"The {direction} bills file flags these parties as MSME-registered: {parties}. "
+            "Treat this as a suggestion only; confirm the MSME split manually in Note 9 "
+            "before relying on MSME disclosures."
+        ),
+    )
+
+
+def _bill_outstanding_amount(
+    element: etree._Element,
+    child_names: tuple[str, ...],
+    *,
+    debit_nature: bool,
+) -> float | None:
+    """Return a signed bill outstanding.
+
+    Tally marks normal receivable balances "Dr" and normal payable balances
+    "Cr"; the opposite marker (or an explicit negative value) indicates a
+    credit/debit note that reduces the party's outstanding, so the sign must
+    be preserved rather than forced positive.
+    """
+    for child_name in child_names:
+        text = _text(element, child_name)
+        amount = parse_amount(text)
+        if amount is None:
+            continue
+        if text is not None and re.search(r"\b(dr|cr)\b", text.lower()):
+            return -amount if debit_nature else amount
+        return amount
+    return None
 
 
 def _parse_stock_summary(file_bytes: bytes | None) -> list[StockSummaryRow]:

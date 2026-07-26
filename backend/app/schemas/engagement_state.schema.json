@@ -116,7 +116,7 @@
         "pan": { "type": ["string", "null"], "pattern": "[A-Z]{5}[0-9]{4}[A-Z]{1}" },
         "constitution": {
           "type": "string",
-          "enum": ["PROPRIETORSHIP", "PARTNERSHIP_REGISTERED", "PARTNERSHIP_UNREGISTERED", "HUF", "AOP", "BOI", "RESIDENT_WELFARE_ASSOC", "SOCIETY_REGISTERED", "TRUST_REGISTERED", "TRUST_UNREGISTERED", "STATUTORY_CORP", "OTHER", "LLP"],
+          "enum": ["PROPRIETORSHIP", "PARTNERSHIP_REGISTERED", "PARTNERSHIP_UNREGISTERED", "LLP", "LIMITED_LIABILITY_PARTNERSHIP", "HUF", "AOP", "BOI", "RESIDENT_WELFARE_ASSOC", "SOCIETY_REGISTERED", "TRUST_REGISTERED", "TRUST_UNREGISTERED", "STATUTORY_CORP", "OTHER"],
           "description": "Legal constitution of the entity"
         },
         "special_format_required": { "type": "boolean" },
@@ -368,7 +368,7 @@
               "ageing_days": { "type": "integer" },
               "ageing_bucket": { "$ref": "#/definitions/AgeingBucket" },
               "source_channel": { "$ref": "#/definitions/SourceEvidenceChannel" },
-              "is_msme": { "type": "boolean", "default": false, "description": "Must be set manually by user" }
+              "is_msme": { "type": "boolean", "default": false, "description": "Suggested from source data when available; the Note 9 MSME split must be confirmed manually by the user" }
             }
           }
         },
@@ -920,7 +920,7 @@
           "description": "Computed BS totals (not raw data — derived from notes)",
           "properties": {
             "owners_funds_total_cy": { "type": "number" },
-            "owners_funds_total_py": { "type": ["number", "null"] },
+            "owners_funds_total_py": { "type": ["number", "null"], "description": "Null when no prior-year comparatives exist; note 3/4 comparative balances (PY profit already appropriated)" },
             "non_current_liabilities_total_cy": { "type": "number" },
             "current_liabilities_total_cy": { "type": "number" },
             "total_liabilities_cy": { "type": "number" },
@@ -943,7 +943,8 @@
             "profit_before_tax_cy": { "type": "number" },
             "current_tax_cy": { "type": "number" },
             "deferred_tax_cy": { "type": "number", "default": 0 },
-            "profit_loss_for_year_cy": { "type": "number" }
+            "profit_loss_for_year_cy": { "type": "number" },
+            "profit_loss_for_year_py": { "type": ["number", "null"], "description": "Null when no prior-year comparatives exist; comparative income minus expenses, pre-tax (no PY tax split in comparatives)" }
           }
         },
         "cash_flow": {
@@ -953,7 +954,8 @@
             "operating_activities": { "type": "number" },
             "investing_activities": { "type": "number" },
             "financing_activities": { "type": "number" },
-            "net_change_in_cash": { "type": "number" }
+            "net_change_in_cash": { "type": "number" },
+            "net_change_in_cash_py": { "type": ["number", "null"], "description": "Always null for now: PY net cash movement is a flow figure, not derivable from comparative closing balances; needs a future PY cash-flow input channel (documented deferral)" }
           }
         }
       }

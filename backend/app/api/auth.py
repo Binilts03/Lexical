@@ -112,7 +112,9 @@ def refresh(
     if user is None or not user.is_active:
         _clear_auth_cookies(response)
         raise _invalid_credentials()
-    _require_token_tenant_matches_user(token_payload, user)
+    if token_payload.get("tenant_id") != str(user.tenant_id):
+        _clear_auth_cookies(response)
+        raise _invalid_credentials()
     token_record = _refresh_token_record(
         session,
         jti=jti,
@@ -280,6 +282,20 @@ def require_same_tenant(current_user: User, tenant_id: UUID) -> None:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Authenticated user does not belong to tenant.",
         )
+
+
+def resolve_tenant_id(current_user: User, tenant_id: UUID | None) -> UUID:
+    """Resolve the effective tenant for a request.
+
+    Tenant identity is derived from the authenticated user's token. A
+    client-supplied ``tenant_id`` (query/form/body) is a deprecated
+    compatibility shim: it is accepted only when it matches the token
+    tenant, and rejected with 403 otherwise.
+    """
+    if tenant_id is None:
+        return current_user.tenant_id
+    require_same_tenant(current_user, tenant_id)
+    return tenant_id
 
 
 def require_role(current_user: User, allowed_roles: set[UserRole]) -> None:

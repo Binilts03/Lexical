@@ -39,10 +39,18 @@ def run_forever(
     resolved_session_factory = session_factory or get_session_factory()
     resolved_storage = storage or build_object_storage()
     while True:
-        job = run_once(
-            session_factory=resolved_session_factory,
-            storage=resolved_storage,
-        )
+        try:
+            job = run_once(
+                session_factory=resolved_session_factory,
+                storage=resolved_storage,
+            )
+        except Exception:
+            logger.exception(
+                "Ingestion worker iteration failed; retrying in %.1f seconds",
+                poll_interval_seconds,
+            )
+            time.sleep(poll_interval_seconds)
+            continue
         if job is None:
             time.sleep(poll_interval_seconds)
         else:

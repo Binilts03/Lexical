@@ -7,6 +7,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.api.auth import create_access_token
 from app.api.ingestions import get_object_storage
 from app.application.ingestion import InMemoryObjectStorage
 from app.core.config import get_settings
@@ -45,6 +46,7 @@ def test_ingestion_api_receives_upload_and_returns_lineage_metadata() -> None:
                 "tenant_id": str(tenant_id),
                 "engagement_id": str(engagement_id),
                 "imported_by": str(user_id),
+                "preprocessing_acknowledged": "true",
                 "source_channel": "EXCEL",
             },
             files={"file": ("trial-balance.xlsx", b"workbook bytes")},
@@ -85,6 +87,7 @@ def test_ingestion_api_receives_multi_file_tally_package_with_source_file_lineag
                 "tenant_id": str(tenant_id),
                 "engagement_id": str(engagement_id),
                 "imported_by": str(user_id),
+                "preprocessing_acknowledged": "true",
             },
             files={
                 "ledger_master": ("ledger-master.xml", b"<ENVELOPE><LEDGER /></ENVELOPE>"),
@@ -147,6 +150,7 @@ def test_ingestion_api_processes_trial_balance_xml_as_primary_tally_package_file
                 "tenant_id": str(tenant_id),
                 "engagement_id": str(engagement_id),
                 "imported_by": str(user_id),
+                "preprocessing_acknowledged": "true",
             },
             files={"trial_balance": ("trial-balance.xml", trial_balance_xml)},
         )
@@ -216,6 +220,7 @@ def test_ingestion_api_process_creates_classifications_for_trial_balance_xml() -
                 "tenant_id": str(tenant_id),
                 "engagement_id": str(engagement_id),
                 "imported_by": str(user_id),
+                "preprocessing_acknowledged": "true",
             },
             files={"trial_balance": ("trial-balance.xml", trial_balance_xml)},
         )
@@ -273,6 +278,7 @@ def test_ingestion_api_persists_rejected_tally_processing_issue() -> None:
                 "tenant_id": str(tenant_id),
                 "engagement_id": str(engagement_id),
                 "imported_by": str(user_id),
+                "preprocessing_acknowledged": "true",
             },
             files={"ledger_master": ("trial-balance.xml", trial_balance_xml)},
         )
@@ -316,6 +322,7 @@ def test_ingestion_api_rejects_zoho_api_as_file_backed_upload() -> None:
                 "tenant_id": str(tenant_id),
                 "engagement_id": str(engagement_id),
                 "imported_by": str(user_id),
+                "preprocessing_acknowledged": "true",
                 "source_channel": "ZOHO_API",
             },
             files={"file": ("zoho.json", b"{}")},
@@ -348,6 +355,7 @@ def test_ingestion_api_rejects_unsupported_file_extension_before_storage() -> No
                 "tenant_id": str(tenant_id),
                 "engagement_id": str(engagement_id),
                 "imported_by": str(user_id),
+                "preprocessing_acknowledged": "true",
                 "source_channel": "EXCEL",
             },
             files={"file": ("trial-balance.ods", b"legacy bytes")},
@@ -381,6 +389,7 @@ def test_ingestion_api_rejects_oversized_upload_before_storage() -> None:
                 "tenant_id": str(tenant_id),
                 "engagement_id": str(engagement_id),
                 "imported_by": str(user_id),
+                "preprocessing_acknowledged": "true",
                 "source_channel": "CSV",
             },
             files={"file": ("trial-balance.csv", b"Ledger,Debit,Credit")},
@@ -414,6 +423,7 @@ def test_ingestion_api_rejects_cross_tenant_upload_with_404() -> None:
                 "tenant_id": str(tenant_id),
                 "engagement_id": str(engagement_id),
                 "imported_by": str(user_id),
+                "preprocessing_acknowledged": "true",
                 "source_channel": "CSV",
             },
             files={"file": ("trial-balance.csv", b"Ledger,Debit,Credit")},
@@ -556,7 +566,9 @@ def test_ingestion_api_rejects_unassigned_processor_status_read() -> None:
         app.dependency_overrides.clear()
 
     assert response.status_code == 403
-    assert response.json() == {"detail": "Only the assigned processor can perform this action."}
+    assert response.json() == {
+        "detail": "Only assigned engagement participants can access this engagement."
+    }
 
 
 def test_ingestion_api_processes_received_csv_and_returns_persisted_ledgers() -> None:
@@ -650,6 +662,75 @@ def test_ingestion_api_enqueues_processing_job_without_running_parser() -> None:
     assert payload["status"] == "QUEUED"
 
 
+def test_ingestion_api_rejects_tally_package_without_preprocessing_acknowledgement() -> None:
+    session = _session()
+    tenant_id, user_id, engagement_id = _seed_engagement(session)
+    storage = InMemoryObjectStorage()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    app.dependency_overrides[get_object_storage] = lambda: storage
+    try:
+        response = TestClient(app).post(
+            "/engine/ingestions/tally-package",
+            headers={"X-User-Id": str(user_id)},
+            data={
+                "tenant_id": str(tenant_id),
+                "engagement_id": str(engagement_id),
+                "imported_by": str(user_id),
+            },
+            files={"trial_balance": ("trial-balance.xml", b"<ENVELOPE />")},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert detail["code"] == "PREPROCESSING_NOTICE_NOT_ACKNOWLEDGED"
+    assert detail["severity"] == "HARD_BLOCK"
+    assert storage.objects == {}
+    assert session.scalars(select(RawIngestion)).all() == []
+
+
+def test_ingestion_api_tally_package_stores_primary_file_once() -> None:
+    session = _session()
+    tenant_id, user_id, engagement_id = _seed_engagement(session)
+    storage = InMemoryObjectStorage()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    app.dependency_overrides[get_object_storage] = lambda: storage
+    try:
+        response = TestClient(app).post(
+            "/engine/ingestions/tally-package",
+            headers={"X-User-Id": str(user_id)},
+            data={
+                "tenant_id": str(tenant_id),
+                "engagement_id": str(engagement_id),
+                "imported_by": str(user_id),
+                "preprocessing_acknowledged": "true",
+            },
+            files={
+                "trial_balance": ("trial-balance.xml", b"<ENVELOPE><DSPACCNAME /></ENVELOPE>"),
+                "bills_receivable": ("bills-receivable.xml", b"<ENVELOPE><BILL /></ENVELOPE>"),
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 201
+    payload = response.json()
+    assert len(storage.objects) == 2
+    assert payload["object_key"] in storage.objects
+    primary_source_file = next(row for row in payload["source_files"] if row["is_primary"])
+    assert primary_source_file["file_role"] == "TRIAL_BALANCE"
+    assert primary_source_file["object_key"] == payload["object_key"]
+
+
 def _seed_engagement(session: Session) -> tuple[UUID, UUID, UUID]:
     tenant_id = uuid4()
     user_id = uuid4()
@@ -695,3 +776,102 @@ def _session() -> Session:
     )
     Base.metadata.create_all(engine)
     return sessionmaker(bind=engine)()
+
+
+def test_ingestion_form_routes_derive_tenant_from_token_when_omitted() -> None:
+    session = _session()
+    tenant_id, user_id, engagement_id = _seed_engagement(session)
+    storage = InMemoryObjectStorage()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    app.dependency_overrides[get_object_storage] = lambda: storage
+    try:
+        client = TestClient(app)
+        created = client.post(
+            "/engine/ingestions",
+            headers={"X-User-Id": str(user_id)},
+            data={
+                "engagement_id": str(engagement_id),
+                "imported_by": str(user_id),
+                "preprocessing_acknowledged": "true",
+                "source_channel": "EXCEL",
+            },
+            files={"file": ("trial-balance.xlsx", b"workbook bytes")},
+        )
+        job = client.post(
+            f"/engine/ingestions/{created.json()['ingestion_id']}/processing-jobs",
+            headers={"X-User-Id": str(user_id)},
+            data={"engagement_id": str(engagement_id)},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert created.status_code == 201
+    assert created.json()["tenant_id"] == str(tenant_id)
+    assert job.status_code == 202
+    assert job.json()["status"] == "QUEUED"
+
+
+def test_ingestion_form_route_rejects_mismatched_tenant_id() -> None:
+    session = _session()
+    tenant_id, user_id, engagement_id = _seed_engagement(session)
+    storage = InMemoryObjectStorage()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    app.dependency_overrides[get_object_storage] = lambda: storage
+    try:
+        response = TestClient(app).post(
+            "/engine/ingestions",
+            headers={"X-User-Id": str(user_id)},
+            data={
+                "tenant_id": str(uuid4()),
+                "engagement_id": str(engagement_id),
+                "imported_by": str(user_id),
+                "preprocessing_acknowledged": "true",
+                "source_channel": "EXCEL",
+            },
+            files={"file": ("trial-balance.xlsx", b"workbook bytes")},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 403
+
+
+def test_ingestion_api_accepts_jwt_bearer_token_for_upload() -> None:
+    session = _session()
+    tenant_id, user_id, engagement_id = _seed_engagement(session)
+    storage = InMemoryObjectStorage()
+    user = session.get(User, user_id)
+    assert user is not None
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    app.dependency_overrides[get_object_storage] = lambda: storage
+    try:
+        response = TestClient(app).post(
+            "/engine/ingestions",
+            headers={"Authorization": f"Bearer {create_access_token(user)}"},
+            data={
+                "tenant_id": str(tenant_id),
+                "engagement_id": str(engagement_id),
+                "imported_by": str(user_id),
+                "preprocessing_acknowledged": "true",
+                "source_channel": "EXCEL",
+            },
+            files={"file": ("trial-balance.xlsx", b"workbook bytes")},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 201
+    assert response.json()["status"] == "RECEIVED"
+    assert response.json()["object_key"] in storage.objects

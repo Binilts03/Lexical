@@ -9,6 +9,8 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.domain.exceptions import EntityNotFoundError
+from app.domain.imports.models import BalanceConvention
 from app.persistence.models import (
     Engagement,
     IngestionStatus,
@@ -57,6 +59,7 @@ def receive_raw_ingestion(
     source_channel: SourceChannel,
     filename: str,
     content: bytes,
+    positive_values_represent: BalanceConvention | None = None,
 ) -> RawIngestion:
     engagement = session.scalar(
         select(Engagement).where(
@@ -65,7 +68,7 @@ def receive_raw_ingestion(
         )
     )
     if engagement is None:
-        raise ValueError("Engagement does not belong to tenant.")
+        raise EntityNotFoundError("Engagement does not belong to tenant.")
 
     ingestion_id = uuid4()
     safe_filename = Path(filename or "raw-upload.bin").name or "raw-upload.bin"
@@ -84,6 +87,9 @@ def receive_raw_ingestion(
         object_key=object_key,
         sha256_hex=hashlib.sha256(content).hexdigest(),
         byte_size=len(content),
+        balance_convention=(
+            positive_values_represent.value if positive_values_represent is not None else None
+        ),
         imported_by=imported_by,
     )
     session.add(ingestion)
@@ -108,7 +114,7 @@ def receive_tally_package_ingestion(
         )
     )
     if engagement is None:
-        raise ValueError("Engagement does not belong to tenant.")
+        raise EntityNotFoundError("Engagement does not belong to tenant.")
     if not ({"TRIAL_BALANCE", "NCE_XML", "LEDGER_MASTER"} & set(files)):
         raise ValueError(
             "Upload trial balance XML, Tally NCE XML, or ledger master XML as the "
@@ -149,6 +155,7 @@ def receive_tally_package_ingestion(
                 filename=filename,
                 content=content,
                 is_primary=role == primary_role,
+                object_key_override=(ingestion.object_key if role == primary_role else None),
             )
         )
     session.commit()
@@ -192,13 +199,19 @@ def _source_file_row(
     filename: str,
     content: bytes,
     is_primary: bool,
+    object_key_override: str | None = None,
 ) -> RawIngestionSourceFile:
     safe_filename = Path(filename or f"{file_role.lower()}.xml").name or f"{file_role.lower()}.xml"
-    object_key = (
-        f"tenants/{ingestion.tenant_id}/engagements/{ingestion.engagement_id}/"
-        f"ingestions/{ingestion.ingestion_id}/{file_role.lower()}/{safe_filename}"
-    )
-    storage.put_bytes(object_key, content)
+    if object_key_override is not None:
+        # The primary package file is already stored under the ingestion's
+        # object key; reference it instead of storing a duplicate copy.
+        object_key = object_key_override
+    else:
+        object_key = (
+            f"tenants/{ingestion.tenant_id}/engagements/{ingestion.engagement_id}/"
+            f"ingestions/{ingestion.ingestion_id}/{file_role.lower()}/{safe_filename}"
+        )
+        storage.put_bytes(object_key, content)
     return RawIngestionSourceFile(
         ingestion_id=ingestion.ingestion_id,
         tenant_id=ingestion.tenant_id,

@@ -72,7 +72,7 @@ export function SectionPage({
         <div className="panel">
           <h3>Next actions</h3>
           <div className="action-row">
-            <button onClick={() => onOpenWorkflow("Data Ingestion")} type="button">Open data ingestion</button>
+            <button className="primary" onClick={() => onOpenWorkflow("Data Ingestion")} type="button">Open data ingestion</button>
             <button onClick={() => onOpenWorkflow("User Data")} type="button">Open user data</button>
             <button onClick={() => onOpenWorkflow("Draft Preview")} type="button">Open draft preview</button>
           </div>
@@ -232,7 +232,7 @@ export function SectionPage({
             <textarea value={firmTemplates.grouping_preferences ?? ""} onChange={(event: TextAreaValueEvent) => updateFirmTemplate("grouping_preferences", event.currentTarget.value)} />
           </label>
         </div>
-        <button onClick={() => void onSaveFirmTemplates(firmTemplates)} type="button">Save firm templates</button>
+        <button className="primary" onClick={() => void onSaveFirmTemplates(firmTemplates)} type="button">Save firm templates</button>
       </div>
     </section>
   );
