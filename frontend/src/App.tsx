@@ -378,6 +378,7 @@ export function App() {
     localStorage.setItem("nce.selectedEngagementId", engagementId);
     setState(null);
     setLastExport(null);
+    setFiles({});
   }
 
   function pickFile(role: keyof TallyPackageFiles, fileList: FileList | null) {
@@ -398,6 +399,7 @@ export function App() {
         await api.generateClassifications();
       } finally {
         setState(await api.getState());
+        setFiles({});
       }
     });
   }

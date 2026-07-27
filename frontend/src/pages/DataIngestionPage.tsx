@@ -80,7 +80,7 @@ export function DataIngestionPage({
         {/* Conditional form area below tabs */}
         {importMethod === "xml" ? (
           <div className="import-form-area">
-            <FileField label="Choose XML file" onChange={(value) => onPickFile("ledger_master", value)} />
+            <FileField fileName={files.ledger_master?.name} label="Choose XML file" onChange={(value) => onPickFile("ledger_master", value)} />
             {hasXmlFile || hasSourceData ? (
               <button className="primary" disabled={busy || !canUseBackend || !hasXmlFile} onClick={onProcessXml} type="button">
                 <UploadCloud aria-hidden="true" size={16} />
@@ -174,10 +174,11 @@ function SourceCardStatus({ fileName, importedAt, title }: { fileName?: string |
 }
 
 function SourceSummary({ state }: { state: EngagementState | null }) {
-  const issues = state?.validations.import_issues ?? [];
-  const warnings = state?.validations.warnings ?? [];
+  const allIssues = state?.validations.import_issues ?? [];
+  const errors = allIssues.filter((issue) => issue.severity === "HARD_BLOCK" || issue.severity === "ERROR");
+  const warnings = allIssues.filter((issue) => issue.severity === "WARNING");
   const processed = sourceProcessed(state);
-  const hasErrors = issues.length > 0;
+  const hasErrors = errors.length > 0;
 
   const tileClass = hasErrors ? "status-tile error" : processed ? "status-tile success" : "status-tile neutral";
   const statusLabel = hasErrors ? "Import Failed" : processed ? "Import Successful" : "No import processed";
@@ -198,14 +199,14 @@ function SourceSummary({ state }: { state: EngagementState | null }) {
           </div>
         </div>
         <div className="count-tile">
-          <AlertCircle aria-hidden="true" size={20} /> <strong>{issues.length}</strong> Errors
+          <AlertCircle aria-hidden="true" size={20} /> <strong>{errors.length}</strong> Errors
         </div>
         <div className="count-tile">
           <TriangleAlert aria-hidden="true" size={20} /> <strong>{warnings.length}</strong> Warnings
         </div>
         <button type="button">View Import Log</button>
       </section>
-      {issues.length || warnings.length ? <IssueList empty="No import errors or warnings." issues={[...issues, ...warnings]} /> : null}
+      {allIssues.length ? <IssueList empty="No import errors or warnings." issues={allIssues} /> : null}
     </>
   );
 }

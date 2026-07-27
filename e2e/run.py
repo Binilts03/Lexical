@@ -19,25 +19,27 @@ def signup_provisional_engagement(page: Page) -> None:
 
     page.goto(f"{BASE_URL}/signup")
     page.wait_for_load_state("networkidle")
-    page.get_by_label("Firm", exact=True).fill(f"E2E Firm {suffix}")
-    page.get_by_label("Firm admin", exact=True).fill("E2E Administrator")
-    page.get_by_label("Admin email", exact=True).fill(email)
-    page.get_by_label("Admin password", exact=True).fill("LexicalTest!1234")
-    page.get_by_label("Client", exact=True).fill(client_name)
+    page.get_by_label("Firm Name", exact=True).fill(f"E2E Firm {suffix}")
+    page.get_by_label("Firm Admin", exact=True).fill("E2E Administrator")
+    page.get_by_label("Admin Email", exact=True).fill(email)
+    page.get_by_label("Admin Password", exact=True).fill("LexicalTest!1234")
+    page.get_by_role("button", name="Continue").click()
+
+    page.get_by_label("Client Name", exact=True).fill(client_name)
     page.locator("label", has_text="Statement basis").locator("select").select_option(
         "PROVISIONAL"
     )
+    page.get_by_role("button", name="Continue").click()
 
     with page.expect_response(
         lambda response: response.url.endswith("/auth/login")
         and response.request.method == "POST"
     ) as login:
-        page.get_by_role("button", name="Create engagement").click()
-
+        page.get_by_role("button", name="Complete Setup").click()
     token = login.value.json()["access_token"]
     page.wait_for_url(f"{BASE_URL}/upload")
     page.get_by_role("heading", name="Data Ingestion").wait_for()
-    page.get_by_text("Import reconciled provisional balances", exact=False).wait_for()
+    page.get_by_text("Before importing:", exact=False).wait_for()
 
     auth_headers = {"Authorization": f"Bearer {token}"}
     me = page.request.get(f"{API_URL}/auth/me", headers=auth_headers)
@@ -52,6 +54,18 @@ def signup_provisional_engagement(page: Page) -> None:
         row["entity_name"] == client_name and row["statement_basis"] == "PROVISIONAL"
         for row in engagements.json()
     ), "server did not persist the provisional engagement"
+
+    # Verify importing of trial-bal.xml
+    trial_bal_path = ROOT / "trial-bal.xml"
+    if trial_bal_path.exists():
+        page.locator("input[type='file']").set_input_files(str(trial_bal_path))
+        page.get_by_role("button", name="Process XML").click()
+        page.get_by_text("Import Successful", exact=False).wait_for(timeout=30000)
+        page.screenshot(path=ARTIFACTS / "trial-balance-imported.png", full_page=True)
+        print("Successfully verified trial-bal.xml import and UI state update.")
+    else:
+        print(f"Warning: {trial_bal_path} not found for ingestion verification.")
+
     page.screenshot(path=ARTIFACTS / "signup-provisional-success.png", full_page=True)
 
 
