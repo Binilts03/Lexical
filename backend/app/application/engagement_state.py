@@ -500,15 +500,21 @@ def build_engagement_state(
             .order_by(LedgerClassification.ledger_name)
         )
     )
-    issues = list(
-        session.scalars(
-            select(ImportIssueRecord)
-            .where(
-                ImportIssueRecord.tenant_id == tenant_id,
-                ImportIssueRecord.engagement_id == engagement_id,
+    latest_ingestion_id = ingestions[-1].ingestion_id if ingestions else None
+    issues = (
+        list(
+            session.scalars(
+                select(ImportIssueRecord)
+                .where(
+                    ImportIssueRecord.tenant_id == tenant_id,
+                    ImportIssueRecord.engagement_id == engagement_id,
+                    ImportIssueRecord.ingestion_id == latest_ingestion_id,
+                )
+                .order_by(ImportIssueRecord.created_at)
             )
-            .order_by(ImportIssueRecord.created_at)
         )
+        if latest_ingestion_id is not None
+        else []
     )
     receivable_bills = _bill_rows(
         session,

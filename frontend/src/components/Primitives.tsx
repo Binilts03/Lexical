@@ -18,12 +18,26 @@ export function Field({ label, onChange, type = "text", value }: { label: string
   );
 }
 
-export function FileField({ label, onChange }: { label: string; onChange: (files: FileList | null) => void }) {
+export function FileField({ label, fileName, onChange }: { label: string; fileName?: string; onChange: (files: FileList | null) => void }) {
   return (
-    <label className="file-button">
-      <span>{label}</span>
-      <input accept=".xml" type="file" onChange={(event: { target: { files: FileList | null } }) => onChange(event.target.files)} />
-    </label>
+    <div className="file-field-container" style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+      <label className="file-button">
+        <span>{label}</span>
+        <input
+          accept=".xml"
+          type="file"
+          onClick={(event: { target: { value: string } }) => {
+            event.target.value = "";
+          }}
+          onChange={(event: { target: { files: FileList | null } }) => onChange(event.target.files)}
+        />
+      </label>
+      {fileName ? (
+        <span className="selected-file-badge" style={{ fontSize: "0.85rem", opacity: 0.85, background: "var(--color-surface-hover, rgba(255,255,255,0.05))", padding: "0.25rem 0.6rem", borderRadius: "4px", border: "1px solid var(--color-border, rgba(255,255,255,0.1))" }}>
+          📄 {fileName}
+        </span>
+      ) : null}
+    </div>
   );
 }
 
