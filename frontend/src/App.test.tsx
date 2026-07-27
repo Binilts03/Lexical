@@ -712,6 +712,17 @@ describe("CA financial statement preparation workflow", () => {
     expect(screen.getByRole("dialog", { name: "Replace imported source data?" })).toBeInTheDocument();
     expect(screen.queryByText("Re-importing source data will replace the current trial balance and invalidate source-derived note approvals. Continue?")).not.toBeInTheDocument();
   });
+
+  it("preserves the current page on reload during a logged in session without duplicate token refreshes", async () => {
+    window.history.pushState(null, "", "/clients");
+    mockStateFetch(sampleState());
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { name: "Clients" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/clients");
+    const refreshCalls = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/auth/refresh"));
+    expect(refreshCalls).toHaveLength(1);
+  });
 });
 
 function mockStateFetch(state: EngagementState, options: { me?: Record<string, unknown> } = {}) {
