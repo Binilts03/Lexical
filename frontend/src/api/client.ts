@@ -33,6 +33,8 @@ export class ApiError extends Error {
   }
 }
 
+let sharedRefreshPromise: Promise<TokenResponse> | null = null;
+
 export class EngineApi {
   private accessToken = "";
   private csrfToken = "";
@@ -438,22 +440,33 @@ export class EngineApi {
   }
 
   private async refreshAccessToken(): Promise<TokenResponse> {
-    const response = await fetch(`${this.config.apiBaseUrl.replace(/\/$/, "")}/auth/refresh`, {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json", ...this.csrfHeaders() },
-      body: JSON.stringify({}),
-    });
-    if (!response.ok) {
-      this.config.onAuthCleared?.();
-      const detail = await responseBody(response);
-      throw new ApiError("Session expired", response.status, detail);
+    if (!sharedRefreshPromise) {
+      sharedRefreshPromise = (async () => {
+        const response = await fetch(`${this.config.apiBaseUrl.replace(/\/$/, "")}/auth/refresh`, {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json", ...this.csrfHeaders() },
+          body: JSON.stringify({}),
+        });
+        if (!response.ok) {
+          const detail = await responseBody(response);
+          throw new ApiError("Session expired", response.status, detail);
+        }
+        return (await responseBody(response)) as TokenResponse;
+      })().finally(() => {
+        sharedRefreshPromise = null;
+      });
     }
-    const tokens = (await responseBody(response)) as TokenResponse;
-    this.accessToken = tokens.access_token;
-    this.csrfToken = tokens.csrf_token;
-    this.config.onTokensRefreshed?.(tokens);
-    return tokens;
+    try {
+      const tokens = await sharedRefreshPromise;
+      this.accessToken = tokens.access_token;
+      this.csrfToken = tokens.csrf_token;
+      this.config.onTokensRefreshed?.(tokens);
+      return tokens;
+    } catch (caught) {
+      this.config.onAuthCleared?.();
+      throw caught;
+    }
   }
 
   private csrfHeaders(): Record<string, string> {

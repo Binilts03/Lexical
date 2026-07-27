@@ -129,7 +129,7 @@ export function App() {
   }, [accessToken, route.publicPage, sessionChecked]);
 
   useEffect(() => {
-    if (!firm.tenantId || !firm.userId) return;
+    if (!firm.tenantId || !firm.userId || !accessToken) return;
     void refreshEngagements(new EngineApi(clientConfig(null, firm, accessToken, csrfToken, onTokensRefreshed, clearSession)), firm.tenantId, firm.userId).catch(() => undefined);
   }, [accessToken, csrfToken, firm.tenantId, firm.userId]);
 
