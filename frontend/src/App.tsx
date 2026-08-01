@@ -20,7 +20,7 @@ import {
   type ClientEngagement,
   type Stage,
 } from "./workflow/model";
-import { manualFieldIssues, manualFields, noteUpdatePayload, visibleNotes } from "./workflow/notes";
+import { getNotePayload, manualFieldIssues, manualFields, noteUpdatePayload, visibleNotes } from "./workflow/notes";
 import { loadFirm, persistFirm } from "./workflow/storage";
 import { openRazorpayCheckout } from "./workflow/razorpay";
 
@@ -510,6 +510,12 @@ export function App() {
     });
   }
 
+  async function updateEngagementState(payload: Record<string, unknown>) {
+    await run(activeStage, "Update engagement state", async () => {
+      setState(await api.updateState(payload));
+    });
+  }
+
   async function startPayment(plan: BillingPlanCode) {
     await run("client", "Razorpay checkout", async () => {
       const order = await api.createBillingOrder(plan);
@@ -521,7 +527,15 @@ export function App() {
 
   function chooseNote(key: string) {
     setSelectedNoteKey(key);
-    setManualInputs(stringMap(manualFields(state?.notes[key])));
+    const noteNum = state?.note_review?.[key]?.note_number;
+    const payload = getNotePayload(state, key);
+    let initialInputs: Record<string, unknown> = {};
+    if (noteNum === 1 || noteNum === 2) {
+      initialInputs = { ...payload };
+    } else {
+      initialInputs = { ...manualFields(payload) };
+    }
+    setManualInputs(stringMap(initialInputs));
     setNoteReviewComment("");
   }
 
@@ -590,6 +604,7 @@ export function App() {
         onNavigateStage={navigateStage}
         onOverrideClassification={overrideClassification}
         onSaveFirmTemplates={saveFirmTemplates}
+        onUpdateState={updateEngagementState}
         onStartPayment={startPayment}
         onSelectClient={selectClient}
         onSignOut={() => void signOut()}
@@ -631,6 +646,7 @@ export function App() {
             onReturnNote={returnNoteForReview}
             onSave={saveManualData}
             onSubmitNote={submitNoteForReview}
+            onUpdateState={updateEngagementState}
             reviewComment={noteReviewComment}
             selectedNote={selectedNote}
             setReviewComment={setNoteReviewComment}
@@ -692,7 +708,12 @@ export function App() {
                 setState(await api.getState());
               })
             }
-            onSaveCompliance={() => run("Approval & Final", "Save final signing details", async () => void (await api.upsertComplianceProfile(cleanRecord(compliance))))}
+            onSaveCompliance={() =>
+              run("Approval & Final", "Save final signing details", async () => {
+                await api.upsertComplianceProfile(cleanRecord(compliance));
+                setState(await api.getState());
+              })
+            }
             reviewerComments={reviewerComments}
             setCompliance={setCompliance}
             setReviewerComments={setReviewerComments}

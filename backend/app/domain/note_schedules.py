@@ -141,7 +141,8 @@ def build_note_schedules(
         if number == 4:
             schedule_payload.update(_note_4_payload(manual_schedule, grouped[number]))
         if number == 5:
-            schedule_payload.update(_note_5_payload(manual_schedule, grouped[number]))
+            note_5 = _note_5_payload(manual_schedule, grouped[number])
+            schedule_payload.update(note_5)
         if number == 6:
             schedule_payload.update(_note_6_payload(manual_schedule, grouped[number]))
         if number == 7:
@@ -153,7 +154,8 @@ def build_note_schedules(
                 _note_9_payload(manual_schedule, grouped[number], payable_bills)
             )
         if number == 10:
-            schedule_payload.update(_note_10_payload(manual_schedule, grouped[number]))
+            note_5_schedule = note_5 if 'note_5' in locals() else {}
+            schedule_payload.update(_note_10_payload(manual_schedule, grouped[number], note_5_schedule=note_5_schedule))
         if number == 11:
             schedule_payload.update(
                 _note_11_payload(manual_schedule, grouped[number], asset_sources)
@@ -383,10 +385,15 @@ def _note_5_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> dic
                 ),
             }
         )
+    current_maturity_total_cy = sum(
+        (row["current_maturity_amount_cy"] for row in borrowings),
+        0.0,
+    )
     return {
         "borrowings": borrowings,
         "long_term_total_cy": float(long_term_total),
         "short_term_total_cy": float(short_term_total),
+        "current_maturity_total_cy": current_maturity_total_cy,
         "missing_manual_fields": missing_fields,
         "validation_errors": errors,
     }
@@ -419,6 +426,7 @@ def _borrowing_row(row: dict) -> dict:
         "security_terms": str(row.get("security_terms", "")).strip(),
         "repayment_terms": str(row.get("repayment_terms", "")).strip(),
         "guaranteed_by_owners_amount": float(_decimal(row.get("guaranteed_by_owners_amount"))),
+        "current_maturity_amount_cy": float(_decimal(row.get("current_maturity_amount_cy"))),
     }
 
 
@@ -794,7 +802,7 @@ NOTE_10_CATEGORIES = (
 )
 
 
-def _note_10_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> dict:
+def _note_10_payload(manual_schedule: dict, rows: list[NoteScheduleInput], note_5_schedule: dict = None) -> dict:
     manual_rows = manual_schedule.get("other_payables", [])
     categories, other_rows = _ledger_category_payload(
         rows,
@@ -803,15 +811,26 @@ def _note_10_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> di
         manual_rows=manual_rows,
         manual_category="other_payables",
     )
+    
+    if note_5_schedule and note_5_schedule.get("current_maturity_total_cy"):
+        categories["current_maturities_of_long_term_debt"] = categories.get("current_maturities_of_long_term_debt", 0.0) + note_5_schedule["current_maturity_total_cy"]
+        
     scheduled_total = _category_total(categories)
+    
+    # We must add current maturity to classified total to avoid reconciliation errors
+    # because it comes from Note 5 borrowings, not Note 10 ledgers.
+    classified_total = _sum_balances(rows)
+    if note_5_schedule and note_5_schedule.get("current_maturity_total_cy"):
+        classified_total += Decimal(str(note_5_schedule["current_maturity_total_cy"]))
+
     errors = _reconciliation_errors(
         code="NOTE_10_RECONCILIATION_FAILED",
         message=(
             "Note 10 other current liabilities must reconcile to classified "
-            "other current liability balances."
+            "other current liability balances (plus current maturity of long-term debt)."
         ),
         scheduled_total=scheduled_total,
-        classified_total=_sum_balances(rows),
+        classified_total=classified_total,
     )
     errors.extend(
         _manual_detail_description_errors(

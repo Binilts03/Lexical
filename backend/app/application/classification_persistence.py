@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.application.engagement_state import invalidate_note_review_approvals
-from app.domain.classification import LedgerRow, classify_trial_balance
+from app.domain.classification import ClassificationResult, LedgerRow, classify_trial_balance
 from app.domain.exceptions import DomainValidationError, EntityNotFoundError
 from app.domain.note_schedules import note_number_from_code
 from app.persistence.models import (
@@ -89,6 +89,39 @@ def classify_engagement_ledgers(
         ]
     )
     by_name = {mapping.ledger_name: mapping for mapping in summary.mappings}
+
+    # G4: Prior-year classification roll-forward
+    engagement = session.scalar(
+        select(Engagement).where(
+            Engagement.tenant_id == tenant_id,
+            Engagement.engagement_id == engagement_id,
+        )
+    )
+    if engagement and engagement.prior_engagement_id:
+        prior_classifications = session.scalars(
+            select(LedgerClassification).where(
+                LedgerClassification.tenant_id == tenant_id,
+                LedgerClassification.engagement_id == engagement.prior_engagement_id,
+                LedgerClassification.confirmed.is_(True),
+            )
+        )
+        prior_by_name = {
+            c.ledger_name.strip().lower(): c for c in prior_classifications
+        }
+        for ledger_name, current_mapping in by_name.items():
+            prior = prior_by_name.get(ledger_name.strip().lower())
+            if prior:
+                by_name[ledger_name] = ClassificationResult(
+                    ledger_name=ledger_name,
+                    icai_note=prior.icai_note,
+                    icai_subclassification=prior.icai_subclassification,
+                    confidence=prior.confidence.value,
+                    classification_source=ClassificationSource.PRIOR_YEAR.value,
+                    confirmed=True,
+                    closing_balance=current_mapping.closing_balance,
+                    balance_nature=current_mapping.balance_nature,
+                    reason="Carried forward from confirmed prior-year classification.",
+                )
 
     persisted: list[LedgerClassification] = []
     invalidated_notes: set[int] = set()

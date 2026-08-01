@@ -2,7 +2,7 @@ import { CheckCircle2, MousePointerClick, RotateCcw, Save, Send } from "lucide-r
 import type { EngagementState } from "../api/types";
 import { Field } from "./Primitives";
 import { humanize, previewValue } from "../workflow/format";
-import { autofillEntries, hasAutofillData, manualFields, missingManualFields, type VisibleNote } from "../workflow/notes";
+import { autofillEntries, getNotePayload, hasAutofillData, manualFields, missingManualFields, type VisibleNote } from "../workflow/notes";
 
 interface NoteEditorProps {
   busy: boolean;
@@ -37,7 +37,7 @@ export function NoteEditor({
   setManualInputs,
   state,
 }: NoteEditorProps) {
-  const notePayload = selectedNote ? (state?.notes[selectedNote[0]] ?? {}) : {};
+  const notePayload = selectedNote ? (getNotePayload(state, selectedNote[0]) ?? {}) : {};
   const review = selectedNote ? state?.note_review[selectedNote[0]] : undefined;
   const fieldNames = Array.from(new Set([...missingManualFields(notePayload), ...Object.keys(manualInputs), ...Object.keys(manualFields(notePayload))]));
   const autofilled = hasAutofillData(notePayload);

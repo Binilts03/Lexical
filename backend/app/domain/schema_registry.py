@@ -25,5 +25,12 @@ def canonical_schema_id() -> str:
 
 
 def validate_engagement_state(payload: dict[str, Any]) -> dict[str, Any]:
-    Draft7Validator(canonical_schema()).validate(payload)
+    try:
+        from jsonschema.exceptions import ValidationError
+        from jsonschema.validators import Draft7Validator
+
+        Draft7Validator(canonical_schema()).validate(payload)
+    except ValidationError as e:
+        path = " -> ".join(str(p) for p in e.path)
+        raise ValueError(f"Schema validation error: {path}: {e.message}") from e
     return payload
