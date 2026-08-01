@@ -7,6 +7,11 @@ export function visibleNotes(state: EngagementState | null) {
 
 export type VisibleNote = ReturnType<typeof visibleNotes>[number];
 
+export function getNotePayload(state: EngagementState | null, key: string) {
+  if (!state) return undefined;
+  return state.notes[key];
+}
+
 export function missingManualFields(note: Record<string, unknown> | undefined) {
   const missing = note?.missing_manual_fields;
   return Array.isArray(missing) ? missing.map(String) : [];
@@ -33,18 +38,18 @@ export function autofillEntries(note: Record<string, unknown> | undefined) {
 
 export function autofilledNoteCount(state: EngagementState | null) {
   if (!state) return 0;
-  return Object.entries(state.notes).filter(([key, value]) => state.applicability[key] !== false && hasAutofillData(value)).length;
+  return Object.keys(state.note_review).filter((key) => state.applicability[key] !== false && hasAutofillData(getNotePayload(state, key))).length;
 }
 
 export function notAutofilledNotes(state: EngagementState | null) {
   if (!state) return [];
-  return visibleNotes(state).filter(([key]) => !hasAutofillData(state.notes[key]));
+  return visibleNotes(state).filter(([key]) => !hasAutofillData(getNotePayload(state, key)));
 }
 
 export function manualFieldIssues(state: EngagementState | null) {
   if (!state) return [];
   const missingFields = visibleNotes(state).flatMap(([key, note]) =>
-    missingManualFields(state.notes[key]).map((field) => ({
+    missingManualFields(getNotePayload(state, key)).map((field) => ({
       code: `NOTE_${note.note_number}_${field.toUpperCase()}`,
       message: `Note ${note.note_number} needs ${humanize(field)}.`,
       severity: "INFO",

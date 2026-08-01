@@ -74,9 +74,19 @@ TALLY_GROUP_RULES: dict[str, MappingRule] = {
     "duties & taxes": MappingRule("NOTE_10_OTHER_CURRENT_LIABILITIES"),
     "provisions": MappingRule("NOTE_8_PROVISIONS"),
     "sundry creditors": MappingRule("NOTE_9_TRADE_PAYABLES"),
+    # G2: User-defined current liability group names common in Tally books
+    "expense payable": MappingRule("NOTE_10_OTHER_CURRENT_LIABILITIES", "EXPENSE_PAYABLE", "MEDIUM", True),
+    "expenses payable": MappingRule("NOTE_10_OTHER_CURRENT_LIABILITIES", "EXPENSE_PAYABLE", "MEDIUM", True),
+    "accrued liabilities": MappingRule("NOTE_10_OTHER_CURRENT_LIABILITIES", "ACCRUED_LIABILITIES", "MEDIUM", True),
+    "outstanding expenses": MappingRule("NOTE_10_OTHER_CURRENT_LIABILITIES", "EXPENSE_PAYABLE", "MEDIUM", True),
+    "current maturities": MappingRule("NOTE_10_OTHER_CURRENT_LIABILITIES", "CURRENT_MATURITIES", "MEDIUM", True),
+    "statutory liabilities": MappingRule("NOTE_10_OTHER_CURRENT_LIABILITIES", "STATUTORY_PAYABLE", "MEDIUM", True),
     "fixed assets": MappingRule("NOTE_11_PPE"),
     "accumulated depreciation": MappingRule("NOTE_11_PPE_ACCUMULATED_DEPRECIATION"),
     "capital work-in-progress": MappingRule("NOTE_11_CWIP"),
+    # G3: Construction Expenses is a user-defined asset group often used for CWIP in Tally
+    "construction expenses": MappingRule("NOTE_11_CWIP", None, "MEDIUM", True),
+    "construction work in progress": MappingRule("NOTE_11_CWIP", None, "MEDIUM", True),
     "investments": MappingRule("NOTE_12_INVESTMENTS"),
     "cash-in-hand": MappingRule("NOTE_17_CASH_AND_BANK", "CASH_ON_HAND"),
     "bank accounts": MappingRule("NOTE_17_CASH_AND_BANK", "CURRENT_ACCOUNTS"),
@@ -255,7 +265,7 @@ KEYWORD_RULES: tuple[tuple[tuple[str, ...], MappingRule], ...] = (
         ),
     ),
     (
-        ("creditor", "creditors", "payable", "payables"),
+        ("creditor", "creditors"),
         MappingRule("NOTE_9_TRADE_PAYABLES", confidence="MEDIUM", requires_review=True),
     ),
     (
@@ -265,6 +275,27 @@ KEYWORD_RULES: tuple[tuple[tuple[str, ...], MappingRule], ...] = (
     (
         ("fixed asset", "fixed assets", "plant", "machinery", "equipment", "vehicle", "vehicles"),
         MappingRule("NOTE_11_PPE", confidence="MEDIUM", requires_review=True),
+    ),
+    # G2: Accrued / outstanding expense sub-ledger names
+    (
+        ("accrued", "outstanding", "expense payable", "expenses payable"),
+        MappingRule("NOTE_10_OTHER_CURRENT_LIABILITIES", "EXPENSE_PAYABLE", "MEDIUM", True),
+    ),
+    # G3: Partner current account sub-ledger names (TB report shape has no PARENT tag)
+    # Match "(current)" inside a name or suffix "current a/c"
+    (
+        ("(current)", "current a/c"),
+        MappingRule("NOTE_3B_CURRENT", confidence="LOW", requires_review=True),
+    ),
+    # G3: Round Off — common single-cent rounding ledger in Indirect Expenses
+    (
+        ("round off", "rounding off", "rounding"),
+        MappingRule("NOTE_26_OTHER_EXPENSES", "ROUND_OFF", "HIGH", False),
+    ),
+    # G3: Construction / civil work expenses parked under Current Assets as CWIP
+    (
+        ("construction", "civil work", "work in progress", "wip"),
+        MappingRule("NOTE_11_CWIP", None, "MEDIUM", True),
     ),
 )
 
@@ -331,7 +362,7 @@ def classify_ledger(row: LedgerRow) -> ClassificationResult:
     if rule is None:
         keyword_rule = _keyword_rule(row.ledger_name)
         if keyword_rule is not None:
-            return ClassificationResult(
+            result = ClassificationResult(
                 ledger_name=row.ledger_name,
                 icai_note=keyword_rule.note,
                 icai_subclassification=keyword_rule.subclassification,
@@ -342,6 +373,7 @@ def classify_ledger(row: LedgerRow) -> ClassificationResult:
                 balance_nature=balance_nature(row.closing_balance),
                 reason="Mapped from ledger-name keyword fallback; user review is required.",
             )
+            return _reclassify_debit_balance_payable(result)
 
     if rule is None:
         return ClassificationResult(
@@ -355,7 +387,7 @@ def classify_ledger(row: LedgerRow) -> ClassificationResult:
             reason="No direct Tally group mapping found; user review is required.",
         )
 
-    return ClassificationResult(
+    result = ClassificationResult(
         ledger_name=row.ledger_name,
         icai_note=rule.note,
         icai_subclassification=rule.subclassification,
@@ -366,6 +398,7 @@ def classify_ledger(row: LedgerRow) -> ClassificationResult:
         balance_nature=balance_nature(row.closing_balance),
         reason="Mapped from Tally parent or primary group.",
     )
+    return _reclassify_debit_balance_payable(result)
 
 
 def classify_trial_balance(rows: list[LedgerRow]) -> ClassificationSummary:
@@ -405,3 +438,20 @@ def _keyword_rule(ledger_name: str) -> MappingRule | None:
         (rule for keywords, rule in KEYWORD_RULES if any(matches(keyword) for keyword in keywords)),
         None,
     )
+
+
+def _reclassify_debit_balance_payable(result: ClassificationResult) -> ClassificationResult:
+    """Reclassify a debit-balance trade payable as an advance to a supplier."""
+    if result.icai_note == "NOTE_9_TRADE_PAYABLES" and result.balance_nature == "DEBIT":
+        return ClassificationResult(
+            ledger_name=result.ledger_name,
+            icai_note="NOTE_13_LOANS_AND_ADVANCES",
+            icai_subclassification="ADVANCE_TO_SUPPLIER",
+            confidence="MEDIUM",
+            classification_source=result.classification_source,
+            confirmed=False,
+            closing_balance=result.closing_balance,
+            balance_nature=result.balance_nature,
+            reason="Debit-balance creditor reclassified as advance to supplier; review required.",
+        )
+    return result

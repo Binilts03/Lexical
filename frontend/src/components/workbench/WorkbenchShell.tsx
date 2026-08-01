@@ -28,6 +28,7 @@ interface WorkbenchShellProps {
   onNavigateStage: (stage: Stage) => void;
   onOverrideClassification: (ledgerId: string, payload: ClassificationOverridePayload) => Promise<void>;
   onSaveFirmTemplates: (templates: Record<string, string>) => Promise<void>;
+  onUpdateState: (payload: Record<string, unknown>) => Promise<void>;
   onStartPayment: (plan: BillingPlanCode) => Promise<void>;
   onSelectClient: (engagementId: string) => void;
   onSignOut: () => void;
@@ -63,6 +64,7 @@ export function WorkbenchShell({
   onNavigateStage,
   onOverrideClassification,
   onSaveFirmTemplates,
+  onUpdateState,
   onStartPayment,
   onSelectClient,
   onSignOut,

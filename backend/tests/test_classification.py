@@ -113,7 +113,7 @@ def test_specific_tally_group_name_beats_generic_report_parent_group() -> None:
 
 
 def test_unknown_ledger_without_tally_group_context_stays_unclassified_for_user() -> None:
-    result = classify_ledger(LedgerRow("CONSTRUCTION EXPENSES", None, None, -2525641.52))
+    result = classify_ledger(LedgerRow("SOME UNKNOWN EXPENSE", None, None, -2525641.52))
 
     assert result.icai_note == "UNCLASSIFIED"
     assert result.classification_source == "UNCLASSIFIED"

@@ -191,6 +191,8 @@ export interface EngagementState {
       label?: string;
       is_first_year?: boolean;
     };
+    cash_flow_included?: boolean;
+    cash_flow_decline_reason?: string | null;
   };
   period?: {
     start?: string;

@@ -1,5 +1,5 @@
 import pytest
-from jsonschema import Draft7Validator, ValidationError
+from jsonschema import Draft7Validator
 from test_exports_api import _seed_exportable_engagement, _session
 
 from app.application.engagement_state import build_engagement_state
@@ -17,7 +17,7 @@ def test_canonical_schema_is_valid_draft7() -> None:
 
 
 def test_validate_engagement_state_rejects_incomplete_payload() -> None:
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValueError):
         validate_engagement_state({"meta": {}})
 
 
@@ -61,7 +61,7 @@ def test_canonical_schema_requires_core_note_2_policy_keys(policy_key: str) -> N
 
     payload["notes"]["note_2"].pop(policy_key)
 
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValueError):
         validate_engagement_state(payload)
 
 
@@ -131,7 +131,7 @@ def test_canonical_schema_rejects_incomplete_source_file_lineage() -> None:
         }
     ]
 
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValueError):
         validate_engagement_state(payload)
 
 
@@ -146,7 +146,7 @@ def test_canonical_schema_requires_trial_balance_summary() -> None:
 
     del payload["source_data"]["trial_balance_summary"]
 
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValueError):
         validate_engagement_state(payload)
 
 
@@ -175,7 +175,7 @@ def test_canonical_schema_requires_source_evidence_lineage_fields() -> None:
 
     del payload["source_data"]["trade_payables_billwise"][0]["source_channel"]
 
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValueError):
         validate_engagement_state(payload)
 
 
@@ -202,7 +202,7 @@ def test_canonical_schema_rejects_unknown_bill_ageing_bucket() -> None:
         }
     ]
 
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValueError):
         validate_engagement_state(payload)
 
 
@@ -311,7 +311,7 @@ def test_canonical_schema_rejects_mapping_without_classification_source() -> Non
 
     del payload["classification"]["mappings"][0]["classification_source"]
 
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValueError):
         validate_engagement_state(payload)
 
 
@@ -348,7 +348,7 @@ def test_validate_engagement_state_rejects_missing_live_workflow_fields(
 
     del payload[section][field]
 
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValueError):
         validate_engagement_state(payload)
 
 
@@ -367,7 +367,7 @@ def test_canonical_schema_rejects_stale_applicability_note_keys() -> None:
     payload["applicability"]["note_5_lt"] = True
     payload["applicability"]["note_27_contingent"] = True
 
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValueError):
         validate_engagement_state(payload)
 
 
@@ -382,7 +382,7 @@ def test_canonical_schema_rejects_extra_legacy_applicability_note_keys() -> None
 
     payload["applicability"]["note_3a"] = True
 
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValueError):
         validate_engagement_state(payload)
 
 
@@ -397,7 +397,7 @@ def test_canonical_schema_rejects_malformed_prepared_note_envelope() -> None:
 
     del payload["notes"]["note_3"]["title"]
 
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValueError):
         validate_engagement_state(payload)
 
 
@@ -412,5 +412,5 @@ def test_canonical_schema_rejects_extra_legacy_top_level_note_keys() -> None:
 
     payload["notes"]["note_3a"] = {}
 
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValueError):
         validate_engagement_state(payload)
