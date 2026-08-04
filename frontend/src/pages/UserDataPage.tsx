@@ -3,7 +3,7 @@ import type { EngagementState } from "../api/types";
 import { Alert, IssueList, Page } from "../components/Primitives";
 import { NoteEditor } from "../components/NoteEditor";
 import { EngagementProfileForm } from "../components/EngagementProfileForm";
-import { manualFieldIssues, type VisibleNote } from "../workflow/notes";
+import { manualFieldIssues, type StructuredSchedule, type VisibleNote } from "../workflow/notes";
 import { CheckCircle2, AlertCircle } from "lucide-react";
 
 export function UserDataPage({
@@ -21,7 +21,9 @@ export function UserDataPage({
   selectedNote,
   setReviewComment,
   setManualInputs,
+  setStructuredSchedule,
   state,
+  structuredSchedule,
   onUpdateState,
 }: {
   busy: boolean;
@@ -38,7 +40,9 @@ export function UserDataPage({
   selectedNote: VisibleNote | undefined;
   setReviewComment: (value: string) => void;
   setManualInputs: (setter: (current: Record<string, string>) => Record<string, string>) => void;
+  setStructuredSchedule: (schedule: StructuredSchedule | undefined) => void;
   state: EngagementState | null;
+  structuredSchedule: StructuredSchedule | undefined;
   onUpdateState: (payload: Record<string, unknown>) => Promise<void>;
 }) {
   const missingIssues = manualFieldIssues(state);
@@ -127,7 +131,9 @@ export function UserDataPage({
         selectedNote={selectedNote}
         setReviewComment={setReviewComment}
         setManualInputs={setManualInputs}
+        setStructuredSchedule={setStructuredSchedule}
         state={state}
+        structuredSchedule={structuredSchedule}
       />
     </Page>
   );

@@ -20,7 +20,7 @@ import {
   type ClientEngagement,
   type Stage,
 } from "./workflow/model";
-import { getNotePayload, manualFieldIssues, manualFields, noteUpdatePayload, visibleNotes } from "./workflow/notes";
+import { emptyStructuredSchedule, getNotePayload, manualFieldIssues, manualFields, noteUpdatePayload, structuredScheduleFromPayload, type StructuredSchedule, visibleNotes } from "./workflow/notes";
 import { loadFirm, persistFirm } from "./workflow/storage";
 import { openRazorpayCheckout } from "./workflow/razorpay";
 
@@ -55,6 +55,7 @@ export function App() {
   const [lastExport, setLastExport] = useState<ExportResponse | null>(null);
   const [selectedNoteKey, setSelectedNoteKey] = useState("note_1");
   const [manualInputs, setManualInputs] = useState<Record<string, string>>({});
+  const [structuredSchedule, setStructuredSchedule] = useState<StructuredSchedule | undefined>(undefined);
   const [pendingReimport, setPendingReimport] = useState<PendingReimport>(null);
   const [reviewerComments, setReviewerComments] = useState("");
   const [noteReviewComment, setNoteReviewComment] = useState("");
@@ -443,7 +444,7 @@ export function App() {
   async function saveManualData() {
     if (!selectedNote) return;
     await run(activeStage, "Save user data", async () => {
-      setState(await api.updateState(noteUpdatePayload(selectedNote[0], selectedNote[1].note_number, manualInputs)));
+      setState(await api.updateState(noteUpdatePayload(selectedNote[0], selectedNote[1].note_number, manualInputs, structuredSchedule)));
     });
   }
 
@@ -536,6 +537,7 @@ export function App() {
       initialInputs = { ...manualFields(payload) };
     }
     setManualInputs(stringMap(initialInputs));
+    setStructuredSchedule(structuredScheduleFromPayload(key, payload) ?? emptyStructuredSchedule(key));
     setNoteReviewComment("");
   }
 
@@ -651,7 +653,9 @@ export function App() {
             selectedNote={selectedNote}
             setReviewComment={setNoteReviewComment}
             setManualInputs={setManualInputs}
+            setStructuredSchedule={setStructuredSchedule}
             state={state}
+            structuredSchedule={structuredSchedule}
           />
         ) : null}
 
@@ -679,7 +683,9 @@ export function App() {
             selectedNote={selectedNote}
             setReviewComment={setNoteReviewComment}
             setManualInputs={setManualInputs}
+            setStructuredSchedule={setStructuredSchedule}
             state={state}
+            structuredSchedule={structuredSchedule}
           />
         ) : null}
 

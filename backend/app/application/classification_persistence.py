@@ -105,9 +105,7 @@ def classify_engagement_ledgers(
                 LedgerClassification.confirmed.is_(True),
             )
         )
-        prior_by_name = {
-            c.ledger_name.strip().lower(): c for c in prior_classifications
-        }
+        prior_by_name = {c.ledger_name.strip().lower(): c for c in prior_classifications}
         for ledger_name, current_mapping in by_name.items():
             prior = prior_by_name.get(ledger_name.strip().lower())
             if prior:

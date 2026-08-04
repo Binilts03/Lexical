@@ -376,3 +376,215 @@ export interface TallyPackageFiles {
   bills_payable?: File;
   stock_summary?: File;
 }
+
+// Structured note-schedule payloads edited in NoteEditor and sent under
+// `schedules.note_{n}` in engagement-state PUT requests.
+
+export interface Note3Partner {
+  name: string;
+  profit_share_pct?: number | null;
+  opening_balance?: number | null;
+  capital_introduced?: number | null;
+  remuneration?: number | null;
+  interest?: number | null;
+  withdrawals?: number | null;
+  share_of_profit_loss?: number | null;
+  closing_balance?: number | null;
+  py_opening_balance?: number | null;
+  py_capital_introduced?: number | null;
+  py_remuneration?: number | null;
+  py_interest?: number | null;
+  py_withdrawals?: number | null;
+  py_share_of_profit_loss?: number | null;
+  py_closing_balance?: number | null;
+}
+
+export interface Note3OwnerAccount {
+  partners: Note3Partner[];
+  total_closing_cy?: number | null;
+  total_closing_py?: number | null;
+}
+
+export interface BorrowingRow {
+  lender_name: string;
+  classification: "long_term" | "short_term" | "";
+  security_status: "secured" | "unsecured" | "";
+  borrowing_kind?: string;
+  lender_type?: string;
+  amount_cy: number | "";
+  amount_py?: number | null;
+  security_terms?: string;
+  repayment_terms?: string;
+  guaranteed_by_owners_amount?: number | "";
+  current_maturity_amount_cy?: number | "";
+}
+
+export interface DeferredTaxCategoryRow {
+  opening_cy: number | "";
+  charge_benefit_cy: number | "";
+  closing_cy?: number | null;
+}
+
+export interface DeferredTaxSection {
+  expenses_allowable_on_payment?: DeferredTaxCategoryRow;
+  provision_for_doubtful_debts?: DeferredTaxCategoryRow;
+  depreciation_timing_difference?: DeferredTaxCategoryRow;
+  others?: DeferredTaxCategoryRow;
+}
+
+export interface DeferredTaxSchedule {
+  assets?: DeferredTaxSection;
+  liabilities?: DeferredTaxSection;
+}
+
+export interface PpeBlock {
+  gross_block_opening_cy: number | "";
+  gross_block_additions_cy: number | "";
+  gross_block_deductions_cy: number | "";
+  depn_opening_cy: number | "";
+  depn_charge_cy: number | "";
+  depn_deductions_cy: number | "";
+}
+
+export interface PpeSection {
+  freehold_land?: PpeBlock;
+  buildings?: PpeBlock;
+  plant_and_equipment?: PpeBlock;
+  office_equipment?: PpeBlock;
+  furniture_and_fixtures?: PpeBlock;
+  vehicles?: PpeBlock;
+  [key: string]: PpeBlock | undefined;
+}
+
+export interface CwipRow {
+  opening_cy: number | "";
+  additions_cy: number | "";
+  capitalized_cy: number | "";
+  closing_cy?: number | null;
+  opening_py?: number | null;
+  additions_py?: number | null;
+  capitalized_py?: number | null;
+  closing_py?: number | null;
+}
+
+export interface InventoryCategory {
+  current_year: number | "";
+  previous_year?: number | null;
+}
+
+export interface InventoryBreakup {
+  raw_materials?: InventoryCategory;
+  work_in_progress?: InventoryCategory;
+  finished_goods?: InventoryCategory;
+  stock_in_trade?: InventoryCategory;
+  stores_and_spares?: InventoryCategory;
+  loose_tools?: InventoryCategory;
+  others?: InventoryCategory;
+}
+
+export interface ReceivableSection {
+  secured_considered_good: number | "";
+  unsecured_considered_good: number | "";
+  doubtful: number | "";
+}
+
+export interface ReceivablesAgeing {
+  not_due_over_six_months?: ReceivableSection;
+  over_six_months?: ReceivableSection;
+}
+
+export interface AmountRow {
+  description: string;
+  amount_cy: number | "";
+  amount_py?: number | null;
+}
+
+export interface ContingentLiabilitiesDetails {
+  applicable: boolean;
+  no_items?: boolean;
+  claims_not_acknowledged?: AmountRow[];
+  guarantees_given?: AmountRow[];
+  other_contingent_liabilities?: AmountRow[];
+  capital_commitments?: AmountRow[];
+  other_commitments?: AmountRow[];
+}
+
+export interface RelatedParty {
+  name: string;
+  relationship: string;
+}
+
+export interface RelatedPartyTransaction {
+  party_name: string;
+  nature: string;
+  amount_cy: number | "";
+  amount_py?: number | null;
+}
+
+export interface RelatedPartyDetails {
+  applicable: boolean;
+  as18_exempt?: boolean;
+  as18_exemption_basis?: string;
+  no_transactions?: boolean;
+  parties?: RelatedParty[];
+  transactions?: RelatedPartyTransaction[];
+  outstanding_balances?: AmountRow[];
+  doubtful_debt_provisions?: AmountRow[];
+  write_offs?: AmountRow[];
+}
+
+export interface ReportingEvent {
+  description: string;
+  financial_effect: string;
+  amount_cy?: number | null;
+}
+
+export interface EventsAfterReportingPeriod {
+  applicable: boolean;
+  no_events?: boolean;
+  adjusting_events?: ReportingEvent[];
+  non_adjusting_events?: ReportingEvent[];
+}
+
+export interface SegmentRow {
+  name: string;
+  revenue_cy: number | "";
+  result_cy: number | "";
+  assets_cy: number | "";
+  liabilities_cy: number | "";
+}
+
+export interface SegmentInformation {
+  applicable: boolean;
+  as17_exempt?: boolean;
+  as17_exemption_basis?: string;
+  primary_basis?: string;
+  segments?: SegmentRow[];
+}
+
+export interface StructuredSchedule {
+  note_3a?: Note3OwnerAccount;
+  note_3b?: Note3OwnerAccount;
+  borrowings?: BorrowingRow[];
+  deferred_tax_schedule?: DeferredTaxSchedule;
+  msmed_details?: {
+    no_amounts_due: boolean;
+    principal_outstanding?: number | "";
+    interest_outstanding?: number | "";
+    interest_paid?: number | "";
+    payments_beyond_appointed_day?: number | "";
+    interest_accrued_unpaid?: number | "";
+    further_interest_due?: number | "";
+  };
+  tangible_assets?: PpeSection;
+  intangible_assets?: PpeSection;
+  cwip?: CwipRow;
+  intangible_assets_under_development?: CwipRow;
+  inventory_breakup?: InventoryBreakup;
+  ageing?: ReceivablesAgeing;
+  allowance_for_doubtful_receivables?: number | "";
+  contingent_liabilities_details?: ContingentLiabilitiesDetails;
+  related_party_details?: RelatedPartyDetails;
+  events_after_reporting_period?: EventsAfterReportingPeriod;
+  segment_information?: SegmentInformation;
+}
