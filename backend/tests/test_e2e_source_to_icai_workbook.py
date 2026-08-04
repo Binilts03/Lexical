@@ -235,6 +235,7 @@ def test_official_shape_tally_xml_package_produces_icai_xlsx_workbook() -> None:
         engagement_id=engagement_id,
     )
     blocker_codes = {blocker["code"] for blocker in canonical_state["validations"]["hard_blockers"]}
+    print("\n===NOTE17===\n", canonical_state["notes"]["note_17"], "\n==========\n")
     assert blocker_codes == set()
     assert canonical_state["export"]["ready_for_final"] is True
     assert canonical_state["source_data"]["import_log"][0]["format"] == "TALLY_XML"

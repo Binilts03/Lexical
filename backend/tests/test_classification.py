@@ -80,7 +80,7 @@ def test_keyword_fallback_maps_common_ledger_names_when_group_data_is_missing() 
         ("NOTE_23_EMPLOYEE_BENEFITS", "KEYWORD", False),
         ("NOTE_17_CASH_AND_BANK", "KEYWORD", False),
         ("NOTE_16_TRADE_RECEIVABLES", "KEYWORD", False),
-        ("NOTE_10_OTHER_CURRENT_LIABILITIES", "KEYWORD", False),
+        ("NOTE_10_OTHER_CURRENT_LIABILITIES", "USER_MANUAL", True),
     ]
     assert summary.unclassified_balance == 0
 

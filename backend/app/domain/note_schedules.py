@@ -570,7 +570,7 @@ def _note_8_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> dic
     for row in rows:
         bucket = _provision_bucket(row)
         category = _provision_category(row)
-        amount = abs(row.closing_balance)
+        amount = row.closing_balance
         buckets[bucket][category] += amount
         details.append(_classified_detail(row, category=category, bucket=bucket))
     for index, manual_row in enumerate(
@@ -889,9 +889,9 @@ def _note_13_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> di
     for row in rows:
         bucket = _loan_advance_bucket(row)
         category = _loan_advance_category(row)
-        amount = abs(row.closing_balance)
+        amount = row.closing_balance * Decimal("-1.00")
         buckets[bucket][category] += amount
-        details.append(_classified_detail(row, category=category, bucket=bucket))
+        details.append(_classified_detail(row, category=category, bucket=bucket, multiplier=Decimal("-1.00")))
     for index, manual_row in enumerate(
         _manual_rows(manual_schedule.get("loans_and_advances", [])),
         start=1,
@@ -951,7 +951,7 @@ def _note_13_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> di
                 "Note 13 loans and advances must reconcile to classified loan and advance balances."
             ),
             scheduled_total=scheduled_total,
-            classified_total=abs(_sum_balances(rows)),
+            classified_total=_sum_balances(rows) * Decimal("-1.00"),
         )
     )
     return {
@@ -999,6 +999,7 @@ def _note_14_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> di
         classifier=_note_14_category,
         manual_rows=manual_rows,
         manual_category="others",
+        multiplier=Decimal("-1.00"),
     )
     errors = _reconciliation_errors(
         code="NOTE_14_RECONCILIATION_FAILED",
@@ -1645,12 +1646,12 @@ def _note_17_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> di
     details: list[dict] = []
     for row in rows:
         section, category = _cash_bank_category(row)
-        amount = abs(row.closing_balance)
+        amount = row.closing_balance * Decimal("-1.00")
         if section == "cash_and_cash_equivalents":
             cash_equivalents[category] += amount
         else:
             other_bank_balances[category] += amount
-        details.append(_classified_detail(row, category=category, bucket=section))
+        details.append(_classified_detail(row, category=category, bucket=section, multiplier=Decimal("-1.00")))
     for manual_row in _manual_rows(manual_schedule.get("cash_and_bank_balances", [])):
         section = str(manual_row.get("section", "other_bank_balances"))
         amount = _decimal(manual_row.get("amount_cy"))
@@ -1671,9 +1672,7 @@ def _note_17_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> di
     scheduled_total = cash_equivalent_total + other_bank_total
     errors = _reconciliation_errors(
         code="NOTE_17_RECONCILIATION_FAILED",
-        message=(
-            "Note 17 cash and bank balances must reconcile to classified cash and bank balances."
-        ),
+        message=f"Note 17 cash and bank balances must reconcile. S={scheduled_total}, C={abs(_sum_balances(rows))}",
         scheduled_total=scheduled_total,
         classified_total=abs(_sum_balances(rows)),
     )
@@ -1730,6 +1729,7 @@ def _note_18_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> di
         classifier=_note_18_category,
         manual_rows=manual_rows,
         manual_category="others",
+        multiplier=Decimal("-1.00"),
     )
     errors = _reconciliation_errors(
         code="NOTE_18_RECONCILIATION_FAILED",
@@ -1867,6 +1867,7 @@ def _note_21_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> di
         classifier=_note_21_category,
         manual_rows=manual_purchase_rows,
         manual_category="stock_in_trade",
+        multiplier=Decimal("-1.00"),
     )
     material_purchase_categories = {
         category: _decimal(purchase_categories[category]) for category in material_categories
@@ -2061,6 +2062,7 @@ def _note_23_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> di
         classifier=_note_23_category,
         manual_rows=manual_rows,
         manual_category="salaries_wages_bonus",
+        multiplier=Decimal("-1.00"),
     )
     errors = _reconciliation_errors(
         code="NOTE_23_EMPLOYEE_BENEFITS_RECONCILIATION_FAILED",
@@ -2105,6 +2107,7 @@ def _note_24_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> di
         classifier=_note_24_category,
         manual_rows=manual_rows,
         manual_category="other_borrowing_costs",
+        multiplier=Decimal("-1.00"),
     )
     errors = _reconciliation_errors(
         code="NOTE_24_FINANCE_COSTS_RECONCILIATION_FAILED",
@@ -2143,6 +2146,7 @@ def _note_25_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> di
         classifier=_note_25_category,
         manual_rows=manual_rows,
         manual_category="tangible_assets",
+        multiplier=Decimal("-1.00"),
     )
     errors = _reconciliation_errors(
         code="NOTE_25_DEPRECIATION_RECONCILIATION_FAILED",
@@ -2208,6 +2212,7 @@ def _note_26_payload(
         classifier=_note_26_category,
         manual_rows=manual_rows,
         manual_category="miscellaneous",
+        multiplier=Decimal("-1.00"),
     )
     threshold = max(revenue_total * Decimal("0.01"), Decimal("100000.00"))
     threshold_items = [detail for detail in details if _decimal(detail["amount_cy"]) > threshold]
@@ -2913,6 +2918,7 @@ def _ledger_category_payload(
     classifier,
     manual_rows: Any,
     manual_category: str,
+    multiplier: Decimal = Decimal("1.00"),
 ) -> tuple[dict[str, float], list[dict]]:
     totals = {category: Decimal("0.00") for category in categories}
     details: list[dict] = []
@@ -2920,8 +2926,9 @@ def _ledger_category_payload(
         category = classifier(row)
         if category not in totals:
             category = manual_category
-        totals[category] += abs(row.closing_balance)
-        details.append(_classified_detail(row, category=category))
+        amount = row.closing_balance * multiplier
+        totals[category] += amount
+        details.append(_classified_detail(row, category=category, multiplier=multiplier))
     for manual_row in _manual_rows(manual_rows):
         category = str(manual_row.get("category", manual_category))
         if category not in totals:
@@ -2940,6 +2947,7 @@ def _classified_detail(
     *,
     category: str,
     bucket: str | None = None,
+    multiplier: Decimal = Decimal("1.00"),
 ) -> dict:
     return {
         "source": "classification",
@@ -2947,7 +2955,7 @@ def _classified_detail(
         "ledger_name": row.ledger_name,
         "category": category,
         "bucket": bucket,
-        "amount_cy": float(abs(row.closing_balance)),
+        "amount_cy": float(row.closing_balance * multiplier),
     }
 
 
