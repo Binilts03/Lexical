@@ -68,13 +68,14 @@ def test_classification_api_generates_review_rows_and_persists_manual_override()
     assert generate_response.json()["classifications"][0]["icai_note"] == "UNCLASSIFIED"
     assert override_response.status_code == 200
     assert override_response.json()["classification_source"] == "USER_MANUAL"
-    assert override_response.json()["confirmed"] is True
+    assert override_response.json()["confirmed"] is False
+    assert override_response.json()["requires_review"] is True
     persisted = session.scalar(select(LedgerClassification))
     assert persisted is not None
-    assert persisted.reviewed_by == user_id
+    assert persisted.reviewed_by is None
 
 
-def test_classification_api_rejects_manual_override_by_processor() -> None:
+def test_classification_api_rejects_manual_override_by_unassigned_processor() -> None:
     session = _session()
     tenant_id, _user_id, engagement_id, ingestion_id = _seed_engagement_with_ingestion(session)
     processor_id = uuid4()
@@ -123,7 +124,7 @@ def test_classification_api_rejects_manual_override_by_processor() -> None:
         app.dependency_overrides.clear()
 
     assert response.status_code == 403
-    assert "reviewer" in response.json()["detail"]
+    assert "assigned processor" in response.json()["detail"]
 
 
 def test_classification_api_rejects_unknown_manual_note_code() -> None:
@@ -171,6 +172,7 @@ def test_classification_api_rejects_unknown_manual_note_code() -> None:
 def test_classification_review_queue_and_approval_resolve_suggested_mapping() -> None:
     session = _session()
     tenant_id, user_id, engagement_id, ingestion_id = _seed_engagement_with_ingestion(session)
+    reviewer_id = _assign_reviewer(session, tenant_id=tenant_id, engagement_id=engagement_id)
     ledger_id = _add_ledger(
         session,
         tenant_id=tenant_id,
@@ -200,7 +202,7 @@ def test_classification_review_queue_and_approval_resolve_suggested_mapping() ->
         )
         approve_response = client.post(
             f"/engine/engagements/{engagement_id}/classifications/{ledger_id}/approve",
-            headers={"X-User-Id": str(user_id)},
+            headers={"X-User-Id": str(reviewer_id)},
             json={
                 "tenant_id": str(tenant_id),
                 "reason": "Reviewer checked cash ledger grouping against source package.",
@@ -221,7 +223,7 @@ def test_classification_review_queue_and_approval_resolve_suggested_mapping() ->
     assert approve_response.status_code == 200
     assert approve_response.json()["confirmed"] is True
     assert approve_response.json()["requires_review"] is False
-    assert approve_response.json()["reviewed_by"] == str(user_id)
+    assert approve_response.json()["reviewed_by"] == str(reviewer_id)
     assert cleared_queue_response.json() == []
     persisted = session.scalar(select(LedgerClassification))
     assert persisted is not None
@@ -232,6 +234,7 @@ def test_classification_review_queue_and_approval_resolve_suggested_mapping() ->
 def test_classification_approval_rejects_unclassified_mapping() -> None:
     session = _session()
     tenant_id, user_id, engagement_id, ingestion_id = _seed_engagement_with_ingestion(session)
+    reviewer_id = _assign_reviewer(session, tenant_id=tenant_id, engagement_id=engagement_id)
     ledger_id = _add_ledger(
         session,
         tenant_id=tenant_id,
@@ -256,7 +259,7 @@ def test_classification_approval_rejects_unclassified_mapping() -> None:
         )
         response = client.post(
             f"/engine/engagements/{engagement_id}/classifications/{ledger_id}/approve",
-            headers={"X-User-Id": str(user_id)},
+            headers={"X-User-Id": str(reviewer_id)},
             json={
                 "tenant_id": str(tenant_id),
                 "reason": "Cannot approve an unclassified row.",
@@ -272,6 +275,7 @@ def test_classification_approval_rejects_unclassified_mapping() -> None:
 def test_classification_review_mutations_reject_approved_engagement() -> None:
     session = _session()
     tenant_id, user_id, engagement_id, ingestion_id = _seed_engagement_with_ingestion(session)
+    reviewer_id = _assign_reviewer(session, tenant_id=tenant_id, engagement_id=engagement_id)
     ledger_id = _add_ledger(
         session,
         tenant_id=tenant_id,
@@ -301,7 +305,7 @@ def test_classification_review_mutations_reject_approved_engagement() -> None:
         session.commit()
         approve_response = client.post(
             f"/engine/engagements/{engagement_id}/classifications/{ledger_id}/approve",
-            headers={"X-User-Id": str(user_id)},
+            headers={"X-User-Id": str(reviewer_id)},
             json={
                 "tenant_id": str(tenant_id),
                 "reason": "Reviewer checked source package.",
@@ -356,6 +360,7 @@ def _seed_engagement_with_ingestion(session: Session) -> tuple[UUID, UUID, UUID,
             period_start=date(2025, 4, 1),
             period_end=date(2026, 3, 31),
             created_by=user_id,
+            assigned_processor_id=user_id,
         )
     )
     session.add(
@@ -374,6 +379,24 @@ def _seed_engagement_with_ingestion(session: Session) -> tuple[UUID, UUID, UUID,
     )
     session.commit()
     return tenant_id, user_id, engagement_id, ingestion_id
+
+
+def _assign_reviewer(session: Session, *, tenant_id: UUID, engagement_id: UUID) -> UUID:
+    reviewer_id = uuid4()
+    session.add(
+        User(
+            user_id=reviewer_id,
+            tenant_id=tenant_id,
+            email=f"{reviewer_id}@example.test",
+            name="Reviewer",
+            role="reviewer",
+        )
+    )
+    engagement = session.get(Engagement, engagement_id)
+    assert engagement is not None
+    engagement.assigned_reviewer_id = reviewer_id
+    session.flush()
+    return reviewer_id
 
 
 def _add_ledger(

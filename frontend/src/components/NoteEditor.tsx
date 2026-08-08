@@ -1,18 +1,22 @@
 import { CheckCircle2, MousePointerClick, RotateCcw, Save, Send } from "lucide-react";
+import { useEffect, useState } from "react";
 import type { EngagementState } from "../api/types";
 import { Field } from "./Primitives";
+import { FinancialNotePreview } from "./FinancialNotePreview";
 import { ScheduleEditor } from "./ScheduleEditor";
-import { humanize, previewValue } from "../workflow/format";
-import { autofillEntries, getNotePayload, hasAutofillData, hasStructuredSchedule, manualFields, missingManualFields, type StructuredSchedule, type VisibleNote } from "../workflow/notes";
+import { humanize } from "../workflow/format";
+import { getNotePayload, hasAutofillData, hasStructuredSchedule, manualFields, missingManualFields, structuredScheduleKeys, type StructuredSchedule, type VisibleNote } from "../workflow/notes";
 
 interface NoteEditorProps {
   busy: boolean;
+  canPrepare: boolean;
+  canReview: boolean;
   manualInputs: Record<string, string>;
   notes: VisibleNote[];
   onChooseNote: (key: string) => void;
   onApproveNote: (noteNumber: number) => void;
   onReturnNote: (noteNumber: number, reason: string) => void;
-  onSave: () => void;
+  onSave: () => Promise<void>;
   onSubmitNote: (noteNumber: number) => void;
   reviewComment: string;
   saveLabel: string;
@@ -26,6 +30,8 @@ interface NoteEditorProps {
 
 export function NoteEditor({
   busy,
+  canPrepare,
+  canReview,
   manualInputs,
   notes,
   onChooseNote,
@@ -44,9 +50,24 @@ export function NoteEditor({
 }: NoteEditorProps) {
   const notePayload = selectedNote ? (getNotePayload(state, selectedNote[0]) ?? {}) : {};
   const review = selectedNote ? state?.note_review[selectedNote[0]] : undefined;
-  const fieldNames = Array.from(new Set([...missingManualFields(notePayload), ...Object.keys(manualInputs), ...Object.keys(manualFields(notePayload))]));
+  const structuredFields = new Set([
+    ...structuredScheduleKeys(selectedNote?.[0] ?? ""),
+    "ppe_schedule",
+    "receivables_ageing",
+  ]);
+  const fieldNames = Array.from(new Set([...missingManualFields(notePayload), ...Object.keys(manualInputs), ...Object.keys(manualFields(notePayload))]))
+    .filter((field) => !Array.from(structuredFields).some((structuredField) => field === structuredField || field.startsWith(`${structuredField}.`)));
   const autofilled = hasAutofillData(notePayload);
   const selectedNoteNumber = selectedNote?.[1].note_number;
+  const [saveMessage, setSaveMessage] = useState("");
+
+  useEffect(() => setSaveMessage(""), [selectedNote?.[0]]);
+
+  const saveNote = async () => {
+    setSaveMessage("");
+    await onSave();
+    setSaveMessage("Note and working saved.");
+  };
 
   return (
     <div className="note-editor">
@@ -93,17 +114,20 @@ export function NoteEditor({
         ) : (
           <>
             <h4>{`Note ${selectedNote[1].note_number}: ${selectedNote[1].title}`}</h4>
-            <div className={autofilled ? "autofill-box" : "autofill-box warning"}>
-              <strong>{autofilled ? "Autofilled data" : "Not autofilled from source"}</strong>
-              {autofilled ? <KeyValueList value={notePayload} /> : <p>No imported data mapped to this note. Add the disclosure manually.</p>}
+            <p className="role-notice">{canPrepare ? "You are the assigned processor. Enter information, save the note, and submit it for review." : canReview ? "You are the assigned reviewer. Inspect the prepared information, then approve or return the note." : "This note is read-only because the engagement is not assigned to you."}</p>
+            <div className={autofilled ? "autofill-box note-proof-box" : "autofill-box warning"}>
+              {autofilled ? <FinancialNotePreview noteKey={selectedNote[0]} payload={notePayload} periodEnd={state?.period?.end} title={selectedNote[1].title} /> : <><strong>Note not yet prepared</strong><p>No imported or user-provided information is available. Complete the applicable fields below.</p></>}
             </div>
-            <div aria-label="User-provided information" className="manual-box">
+            <fieldset aria-label="User-provided information" className="role-fieldset" disabled={!canPrepare}>
+            <div className="manual-box">
               <strong>User-provided information</strong>
               {fieldNames.length ? (
                 fieldNames.map((field) => (
                   <Field
+                    id={`manual-field-${selectedNote[0]}-${field}`}
                     key={field}
                     label={humanize(field)}
+                    placeholder={manualFieldPlaceholder(field)}
                     value={manualInputs[field] ?? ""}
                     onChange={(value) => setManualInputs((current) => ({ ...current, [field]: value }))}
                   />
@@ -114,38 +138,45 @@ export function NoteEditor({
               {selectedNote && hasStructuredSchedule(selectedNote[0]) ? (
                 <div className="structured-schedule-box" style={{ marginTop: 16 }}>
                   <strong>Structured schedule</strong>
-                  <ScheduleEditor noteKey={selectedNote[0]} schedule={structuredSchedule} onChange={setStructuredSchedule} />
+                  <ScheduleEditor
+                    noteKey={selectedNote[0]}
+                    schedule={structuredSchedule}
+                    onChange={setStructuredSchedule}
+                    periodEnd={state?.period?.end}
+                    periodStart={state?.period?.start}
+                  />
                 </div>
               ) : null}
             </div>
+            </fieldset>
             <div aria-label="Review response" className="manual-box">
               <strong>Review status</strong>
               <p>{review?.status ? humanize(review.status) : "Not submitted"}</p>
               {review?.comment ? <p className="muted">{review.comment}</p> : null}
-              <Field label="Review comment" value={reviewComment} onChange={setReviewComment} />
+              {canReview ? <Field label="Review comment" help="Required when returning the note to the processor." value={reviewComment} onChange={setReviewComment} /> : null}
               <div className="action-row">
-                <button disabled={busy || !selectedNoteNumber} onClick={() => selectedNoteNumber && onSubmitNote(selectedNoteNumber)} type="button">
+                {canPrepare ? <button disabled={busy || !selectedNoteNumber} onClick={() => selectedNoteNumber && onSubmitNote(selectedNoteNumber)} type="button">
                   <Send aria-hidden="true" size={16} />
                   Submit for review
-                </button>
-                <button disabled={busy || !selectedNoteNumber} onClick={() => selectedNoteNumber && onApproveNote(selectedNoteNumber)} type="button">
+                </button> : null}
+                {canReview ? <button disabled={busy || !selectedNoteNumber} onClick={() => selectedNoteNumber && onApproveNote(selectedNoteNumber)} type="button">
                   <CheckCircle2 aria-hidden="true" size={16} />
                   Approve note
-                </button>
-                <button
+                </button> : null}
+                {canReview ? <button
                   disabled={busy || !selectedNoteNumber || !reviewComment.trim()}
                   onClick={() => selectedNoteNumber && onReturnNote(selectedNoteNumber, reviewComment)}
                   type="button"
                 >
                   <RotateCcw aria-hidden="true" size={16} />
                   Return note
-                </button>
+                </button> : null}
               </div>
             </div>
-            <button className="primary" disabled={busy || !selectedNote} onClick={onSave} type="button">
+            {canPrepare ? <div className="save-row"><button className="primary" disabled={busy || !selectedNote} onClick={() => void saveNote()} type="button">
               <Save aria-hidden="true" size={16} />
               {saveLabel}
-            </button>
+            </button>{saveMessage ? <span className="inline-save-confirmation" role="status"><CheckCircle2 aria-hidden="true" size={15} />{saveMessage}</span> : null}</div> : null}
           </>
         )}
       </div>
@@ -153,17 +184,18 @@ export function NoteEditor({
   );
 }
 
-function KeyValueList({ value }: { value: Record<string, unknown> }) {
-  const rows = autofillEntries(value);
-  if (!rows.length) return <p className="muted">No autofilled values loaded for this note.</p>;
-  return (
-    <dl className="key-values">
-      {rows.slice(0, 12).map(([key, rowValue]) => (
-        <div key={key}>
-          <dt>{humanize(key)}</dt>
-          <dd>{previewValue(rowValue)}</dd>
-        </div>
-      ))}
-    </dl>
-  );
+function manualFieldPlaceholder(field: string) {
+  const examples: Record<string, string> = {
+    address: "Example: 24 MG Road, Kochi, Kerala - 682016",
+    depreciation_policy: "Example: Depreciation is provided on WDV over the assets' useful lives at the rates stated in Note 11.",
+    inventory_policy: "Example: Inventories are valued at the lower of cost and net realisable value; cost is determined using weighted average.",
+    principal_activity: "Example: Manufacture and sale of engineering components",
+    provisions_policy: "Example: A provision is recognised for a present obligation when an outflow is probable and can be reliably estimated.",
+    registration_details_narrative: "Example: Registered partnership under number 1234/2021 dated 15/06/2021.",
+    repayment_terms: "Example: Repayable in 36 monthly instalments from 01/04/2026.",
+    revenue_recognition: "Example: Revenue from sale of goods is recognised when significant risks and rewards are transferred to the customer.",
+    security_terms: "Example: Secured by first charge over plant and machinery and collateral property.",
+    use_of_estimates: "Example: Estimates are reviewed at each reporting date and revisions are recognised prospectively.",
+  };
+  return examples[field] ?? `Enter ${humanize(field).toLowerCase()} required for this disclosure`;
 }

@@ -9,11 +9,12 @@ export function Page({ children, title }: { children: ReactNode; title: string }
   );
 }
 
-export function Field({ label, onChange, type = "text", value }: { label: string; onChange: (value: string) => void; type?: string; value: string }) {
+export function Field({ help, id, label, onChange, placeholder, type = "text", value }: { help?: string; id?: string; label: string; onChange: (value: string) => void; placeholder?: string; type?: string; value: string }) {
   return (
     <label className="field">
       <span>{label}</span>
-      <input type={type} value={value} onChange={(event: { target: { value: string } }) => onChange(event.target.value)} />
+      <input id={id} placeholder={placeholder} type={type} value={value} onChange={(event: { target: { value: string } }) => onChange(event.target.value)} />
+      {help ? <small>{help}</small> : null}
     </label>
   );
 }

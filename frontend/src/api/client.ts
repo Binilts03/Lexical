@@ -5,7 +5,9 @@ import type {
   BillingStatusResponse,
   BillingVerificationResponse,
   EngagementListItemResponse,
+  EngagementCreatePayload,
   EngagementResponse,
+  EngagementStateUpdatePayload,
   ClassificationMapping,
   ClassificationOverridePayload,
   CurrentUserResponse,
@@ -17,10 +19,15 @@ import type {
   TenantResponse,
   TokenResponse,
   TrialBalanceValidateResponse,
+  UserRole,
   UserResponse,
+  UserCreatePayload,
   WorkbenchConfig,
+  WorkflowEventResponse,
+  ZohoImportPayload,
   ZohoAuthorizeUrlResponse,
   ZohoConnectedImportResponse,
+  PriorEngagementCandidate,
 } from "./types";
 
 export class ApiError extends Error {
@@ -87,7 +94,7 @@ export class EngineApi {
     });
   }
 
-  async createUser(payload: Record<string, unknown>): Promise<UserResponse> {
+  async createUser(payload: UserCreatePayload): Promise<UserResponse> {
     return this.request<UserResponse>("/engine/users", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -95,14 +102,15 @@ export class EngineApi {
     });
   }
 
-  async listUsers(role?: "processor" | "reviewer" | "firm_admin"): Promise<UserResponse[]> {
+  async listUsers(role?: "processor" | "reviewer" | "firm_admin", includeInactive = false): Promise<UserResponse[]> {
     const params = new URLSearchParams();
     if (role) params.set("role", role);
+    if (includeInactive) params.set("include_inactive", "true");
     const suffix = params.toString() ? `?${params.toString()}` : "";
     return this.request<UserResponse[]>(`/engine/tenants/${encodeURIComponent(this.config.tenantId)}/users${suffix}`);
   }
 
-  async createEntity(payload: { name: string; constitution: string; nature_of_business?: string }): Promise<EntityResponse> {
+  async createEntity(payload: { name: string; constitution: string; nature_of_business?: string; pan?: string; address?: string }): Promise<EntityResponse> {
     return this.request<EntityResponse>("/engine/entities", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -110,8 +118,24 @@ export class EngineApi {
     });
   }
 
-  async listEntities(): Promise<EntityResponse[]> {
-    return this.request<EntityResponse[]>("/engine/entities");
+  async listEntities(includeArchived = false): Promise<EntityResponse[]> {
+    return this.request<EntityResponse[]>(`/engine/entities${includeArchived ? "?include_archived=true" : ""}`);
+  }
+
+  async updateEntity(entityId: string, payload: Partial<Pick<EntityResponse, "name" | "constitution" | "nature_of_business" | "pan" | "address" | "is_active">>): Promise<EntityResponse> {
+    return this.request<EntityResponse>(`/engine/entities/${encodeURIComponent(entityId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async updateUser(userId: string, payload: { name?: string; role?: UserRole; is_active?: boolean }): Promise<UserResponse> {
+    return this.request<UserResponse>(`/engine/tenants/${encodeURIComponent(this.config.tenantId)}/users/${encodeURIComponent(userId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
   }
 
   async getBillingStatus(): Promise<BillingStatusResponse> {
@@ -138,7 +162,7 @@ export class EngineApi {
     });
   }
 
-  async createEngagement(payload: Record<string, unknown>): Promise<EngagementResponse> {
+  async createEngagement(payload: EngagementCreatePayload): Promise<EngagementResponse> {
     return this.request<EngagementResponse>("/engine/engagements", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -146,11 +170,19 @@ export class EngineApi {
     });
   }
 
-  async listEngagements(): Promise<EngagementListItemResponse[]> {
-    return this.request<EngagementListItemResponse[]>("/engine/engagements");
+  async listEngagements(includeArchived = false): Promise<EngagementListItemResponse[]> {
+    return this.request<EngagementListItemResponse[]>(`/engine/engagements${includeArchived ? "?include_archived=true" : ""}`);
   }
 
-  async assignEngagement(payload: { processor_id?: string; reviewer_id?: string; comment?: string }): Promise<EngagementResponse> {
+  async updateEngagement(engagementId: string, payload: { period_start?: string; period_end?: string; statement_basis?: "ACTUAL" | "PROVISIONAL" | "PROJECTED"; is_active?: boolean }): Promise<EngagementResponse> {
+    return this.request<EngagementResponse>(`/engine/engagements/${encodeURIComponent(engagementId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async assignEngagement(payload: { processor_id?: string | null; reviewer_id?: string | null; comment?: string }): Promise<EngagementResponse> {
     return this.request<EngagementResponse>(`/engine/engagements/${encodeURIComponent(this.config.engagementId)}/assign`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -164,8 +196,7 @@ export class EngineApi {
     );
   }
 
-  async updateState(payload: Record<string, unknown>): Promise<EngagementState> {
-    console.log("PUT PAYLOAD:", JSON.stringify(payload));
+  async updateState(payload: EngagementStateUpdatePayload): Promise<EngagementState> {
     return this.request<EngagementState>(`/engine/engagements/${encodeURIComponent(this.config.engagementId)}/state`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -292,7 +323,7 @@ export class EngineApi {
     return this.request<ZohoAuthorizeUrlResponse>("/engine/zoho/oauth/authorize-url", { method: "GET" });
   }
 
-  async importZoho(payload: Record<string, unknown>): Promise<ZohoConnectedImportResponse> {
+  async importZoho(payload: ZohoImportPayload): Promise<ZohoConnectedImportResponse> {
     return this.request<ZohoConnectedImportResponse>("/engine/zoho/oauth/callback-import", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -332,9 +363,16 @@ export class EngineApi {
     );
   }
 
-  async getWorkflowEvents(): Promise<unknown> {
-    return this.request(
+  async getWorkflowEvents(): Promise<WorkflowEventResponse[]> {
+    return this.request<WorkflowEventResponse[]>(
       `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/workflow`,
+    );
+  }
+
+  async reopenEngagement(): Promise<unknown> {
+    return this.request(
+      `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/reopen`,
+      { method: "POST" },
     );
   }
 
@@ -360,6 +398,13 @@ export class EngineApi {
         }),
       },
     );
+  }
+
+  async getPriorEngagementCandidates(): Promise<PriorEngagementCandidate[]> {
+    const response = await this.request<{ candidates: PriorEngagementCandidate[] }>(
+      `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/roll-forward/candidates`,
+    );
+    return response.candidates;
   }
 
   async executeRollForward(priorEngagementId: string): Promise<Record<string, unknown>> {

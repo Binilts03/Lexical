@@ -1,6 +1,75 @@
 export type UserRole = "firm_admin" | "processor" | "reviewer" | string;
 export type StatementBasis = "ACTUAL" | "PROVISIONAL" | "PROJECTED";
 
+export interface UserCreatePayload {
+  email: string;
+  name: string;
+  password?: string;
+  role: UserRole;
+  tenant_id?: string;
+}
+
+export interface EngagementCreatePayload {
+  entity_id: string;
+  period_start: string;
+  period_end: string;
+  statement_basis: StatementBasis;
+}
+
+export interface ComparativeBalancesPayload {
+  by_ledger_id?: Record<string, number | null>;
+  by_ledger_name?: Record<string, number | null>;
+}
+
+export interface EngagementStateUpdatePayload {
+  comparative_source?: "NONE" | "PRIOR_ENGAGEMENT" | "MANUAL_ENTRY" | "ZERO_FIRST_YEAR";
+  comparative_balances?: ComparativeBalancesPayload;
+  rounding_basis?: string;
+  is_first_year?: boolean;
+  is_msme?: boolean;
+  as18_as28_exempt?: boolean;
+  as22_deferred_tax_exemption_availed?: boolean;
+  cash_flow_included?: boolean;
+  cash_flow_decline_reason?: string | null;
+  cash_flow_statement?: Record<string, unknown>;
+  nce_format_confirmed?: boolean;
+  msme_exemptions_availed?: string[];
+  preparation_profile?: {
+    ownership?: {
+      model?: "PROPRIETOR" | "PARTNERS" | "KARTA" | "TRUSTEES" | "MEMBERS" | "OWNERS";
+      has_current_accounts?: boolean;
+    };
+    operations?: {
+      sells_goods?: boolean;
+      provides_services?: boolean;
+      has_inventory?: boolean;
+      manufactures_goods?: boolean;
+    };
+  };
+  firm_templates?: Record<string, string>;
+  basis_details?: Record<string, Record<string, unknown>>;
+  note_1?: Record<string, unknown>;
+  note_2?: Record<string, unknown>;
+  schedules?: Record<string, unknown>;
+}
+
+export interface ZohoImportPayload {
+  code: string;
+  organization_id: string;
+  period_start: string;
+  period_end: string;
+  state: string;
+}
+
+export interface PriorEngagementCandidate {
+  engagement_id: string;
+  period_start: string;
+  period_end: string;
+  statement_basis: StatementBasis;
+  status: string;
+  is_recommended: boolean;
+}
+
 export interface TrialBalanceSummary {
   debit_total_cy: number;
   credit_total_cy: number;
@@ -32,7 +101,10 @@ export interface ImportIssue {
 }
 
 export interface ValidationCheck {
-  code: string;
+  code?: string;
+  check_id?: string;
+  check_name?: string;
+  severity?: string;
   status: string;
   message?: string;
   override_reason?: string | null;
@@ -121,7 +193,7 @@ export interface GeneratedExportState {
 }
 
 export interface ClassificationMapping {
-  ledger_id: string | null;
+  ledger_id: string;
   ledger_name: string;
   icai_note: string;
   icai_subclassification?: string | null;
@@ -238,6 +310,7 @@ export interface EngagementState {
   statements: Record<string, unknown>;
   export: ExportState;
   firm_templates?: Record<string, string>;
+  basis_details?: Record<string, Record<string, unknown>>;
 }
 
 export interface ZohoAuthorizeUrlResponse {
@@ -289,6 +362,7 @@ export interface UserResponse {
   email: string;
   name: string;
   role: UserRole;
+  is_active: boolean;
 }
 
 export interface EntityResponse {
@@ -297,6 +371,9 @@ export interface EntityResponse {
   name: string;
   constitution: string;
   nature_of_business?: string | null;
+  pan?: string | null;
+  address?: string | null;
+  is_active: boolean;
 }
 
 export interface EngagementResponse {
@@ -312,6 +389,7 @@ export interface EngagementResponse {
   assigned_reviewer_id?: string | null;
   approved_by?: string | null;
   approved_at?: string | null;
+  is_active: boolean;
 }
 
 export interface EngagementListItemResponse extends EngagementResponse {
@@ -319,6 +397,17 @@ export interface EngagementListItemResponse extends EngagementResponse {
   constitution: string;
   assigned_processor_name?: string | null;
   assigned_reviewer_name?: string | null;
+}
+
+export interface WorkflowEventResponse {
+  event_id: string;
+  engagement_id: string;
+  action: string;
+  actor_id: string;
+  processor_id?: string | null;
+  reviewer_id?: string | null;
+  comment?: string | null;
+  created_at?: string | null;
 }
 
 export interface WorkbenchConfig {
@@ -370,6 +459,7 @@ export interface ProcessIngestionResponse {
 }
 
 export interface TallyPackageFiles {
+  trial_balance?: File;
   ledger_master?: File;
   nce_xml?: File;
   bills_receivable?: File;
@@ -473,13 +563,17 @@ export interface InventoryCategory {
 }
 
 export interface InventoryBreakup {
-  raw_materials?: InventoryCategory;
-  work_in_progress?: InventoryCategory;
-  finished_goods?: InventoryCategory;
-  stock_in_trade?: InventoryCategory;
-  stores_and_spares?: InventoryCategory;
-  loose_tools?: InventoryCategory;
-  others?: InventoryCategory;
+  categories: Record<string, InventoryCategory>;
+  items?: Array<{
+    item_name: string;
+    stock_group?: string | null;
+    category: string;
+    closing_value?: number;
+    opening_value?: number | null;
+  }>;
+  other_description?: string;
+  total_cy?: number;
+  total_py?: number | null;
 }
 
 export interface ReceivableSection {

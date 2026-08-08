@@ -726,12 +726,21 @@ def _roll_forward_note_26(note_26: dict) -> dict:
 
 
 def _roll_forward_inventory_breakup(raw_breakup: dict) -> dict:
-    rolled = deepcopy(raw_breakup)
-    for category, amount in raw_breakup.items():
-        if category.endswith("_py"):
-            continue
-        rolled[f"{category}_py"] = amount
-    return rolled
+    raw_categories = raw_breakup.get("categories", {})
+    categories = {}
+    if isinstance(raw_categories, dict):
+        for category, amounts in raw_categories.items():
+            if not isinstance(amounts, dict):
+                continue
+            current_year = amounts.get("current_year")
+            categories[category] = {
+                "current_year": current_year,
+                "previous_year": current_year,
+            }
+    return {
+        "categories": categories,
+        "other_description": str(raw_breakup.get("other_description") or "").strip(),
+    }
 
 
 def _roll_forward_current_to_prior_schedule(value: object) -> object:

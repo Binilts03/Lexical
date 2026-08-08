@@ -1,22 +1,26 @@
 import type { ReactNode } from "react";
-import type { EngagementState } from "../api/types";
+import type { EngagementState, EngagementStateUpdatePayload } from "../api/types";
 import { Alert, IssueList, Page } from "../components/Primitives";
 import { NoteEditor } from "../components/NoteEditor";
 import { EngagementProfileForm } from "../components/EngagementProfileForm";
 import { manualFieldIssues, type StructuredSchedule, type VisibleNote } from "../workflow/notes";
-import { CheckCircle2, AlertCircle } from "lucide-react";
+import { AlertCircle, CheckCircle2 } from "lucide-react";
 
 export function UserDataPage({
   busy,
+  canPrepare,
+  canReview,
   canUseBackend,
   error,
   manualInputs,
   notes,
   onChooseNote,
+  onOpenIssue,
   onApproveNote,
   onReturnNote,
   onSave,
   onSubmitNote,
+  onUpdateState,
   reviewComment,
   selectedNote,
   setReviewComment,
@@ -24,18 +28,21 @@ export function UserDataPage({
   setStructuredSchedule,
   state,
   structuredSchedule,
-  onUpdateState,
 }: {
   busy: boolean;
+  canPrepare: boolean;
+  canReview: boolean;
   canUseBackend: boolean;
   error: string | null;
   manualInputs: Record<string, string>;
   notes: VisibleNote[];
   onChooseNote: (key: string) => void;
+  onOpenIssue: (noteKey: string, field?: string) => void;
   onApproveNote: (noteNumber: number) => void;
   onReturnNote: (noteNumber: number, reason: string) => void;
-  onSave: () => void;
+  onSave: () => Promise<void>;
   onSubmitNote: (noteNumber: number) => void;
+  onUpdateState: (payload: EngagementStateUpdatePayload) => Promise<void>;
   reviewComment: string;
   selectedNote: VisibleNote | undefined;
   setReviewComment: (value: string) => void;
@@ -43,98 +50,65 @@ export function UserDataPage({
   setStructuredSchedule: (schedule: StructuredSchedule | undefined) => void;
   state: EngagementState | null;
   structuredSchedule: StructuredSchedule | undefined;
-  onUpdateState: (payload: Record<string, unknown>) => Promise<void>;
 }) {
   const missingIssues = manualFieldIssues(state);
-  const capitalFindings = (state?.validations.review_findings ?? []).filter((f) => f.source === "note_3");
-
-  const priorSource = state?.entity.comparative_period?.source ?? null;
-  const priorLinked = Boolean(state?.meta.prior_engagement_id);
+  const capitalFindings = (state?.validations.review_findings ?? []).filter((finding) => finding.source === "note_3");
 
   return (
-    <Page title="User Data">
+    <Page title="Preparation">
       {error ? <Alert tone="error">{error}</Alert> : null}
-      {!canUseBackend ? <Alert>Select or create a client engagement before saving user data.</Alert> : null}
+      {!canUseBackend ? <Alert>Select or create a client engagement before saving preparation data.</Alert> : null}
+      {canUseBackend && !canPrepare && !canReview ? <Alert>This engagement is not assigned to your account. Preparation data is read-only.</Alert> : null}
 
-      {/* Status cards row */}
-      <div className="ud-status-grid">
+      <div className="ud-status-grid two-up">
         <StatusCard
-          title="Missing Information"
+          title="Outstanding information"
           ok={missingIssues.length === 0}
-          okLabel="All required information provided"
+          okLabel="Required information complete"
           issueLabel={`${missingIssues.length} field${missingIssues.length !== 1 ? "s" : ""} need input`}
-          body={missingIssues.length === 0
-            ? null
-            : <IssueList empty="" issues={missingIssues} />}
+          body={missingIssues.length ? <ul className="action-issue-list">{missingIssues.map((issue) => <li key={issue.code}><span>{issue.message}</span><button onClick={() => onOpenIssue(issue.noteKey, issue.field)} type="button">Enter information</button></li>)}</ul> : null}
         />
         <StatusCard
-          title="Prior-year Comparatives"
-          ok={priorLinked}
-          okLabel="Prior engagement linked"
-          issueLabel="Prior engagement not linked"
-          body={
-            <div className="ud-prior-grid">
-              <span className="ud-prior-label">Source</span>
-              <span className="ud-prior-val">{priorSource ?? <em className="muted">Not selected</em>}</span>
-              <span className="ud-prior-label">Prior engagement</span>
-              <span className="ud-prior-val">{priorLinked ? "Linked" : <em className="muted">Not linked</em>}</span>
-              {!priorLinked && (
-                <div style={{ gridColumn: "1 / -1", marginTop: 8 }}>
-                  <select
-                    className="field"
-                    disabled={busy}
-                    value={priorSource ?? ""}
-                    onChange={(e: React.ChangeEvent<HTMLSelectElement>) => {
-                      const val = e.target.value;
-                      if (!val) return;
-                      if (val === "ZERO_FIRST_YEAR") {
-                        onUpdateState({ is_first_year: true, comparative_source: val });
-                      } else {
-                        onUpdateState({ is_first_year: false, comparative_source: val });
-                      }
-                    }}
-                  >
-                    <option value="">— Select comparative source —</option>
-                    <option value="ZERO_FIRST_YEAR">First year entity (zero comparatives)</option>
-                    <option value="MANUAL_ENTRY">Manual comparative entry</option>
-                  </select>
-                </div>
-              )}
-            </div>
-          }
-        />
-        <StatusCard
-          title="Capital Movement"
+          title="Capital movement"
           ok={capitalFindings.length === 0}
           okLabel="No capital movement review cues"
           issueLabel={`${capitalFindings.length} review cue${capitalFindings.length !== 1 ? "s" : ""}`}
-          body={capitalFindings.length > 0
-            ? <IssueList empty="" issues={capitalFindings.map((f) => ({ code: f.code, message: f.message, severity: f.severity }))} />
+          body={capitalFindings.length
+            ? <IssueList empty="" issues={capitalFindings.map((finding) => ({ code: finding.code, message: finding.message, severity: finding.severity }))} />
             : null}
         />
       </div>
 
-      <EngagementProfileForm state={state} onUpdateState={onUpdateState} busy={busy} />
+      <EngagementProfileForm state={state} onUpdateState={onUpdateState} busy={busy} canPrepare={canPrepare} />
 
-      {/* Note editor */}
-      <NoteEditor
-        busy={busy}
-        manualInputs={manualInputs}
-        notes={notes}
-        onChooseNote={onChooseNote}
-        onApproveNote={onApproveNote}
-        onReturnNote={onReturnNote}
-        onSave={onSave}
-        onSubmitNote={onSubmitNote}
-        reviewComment={reviewComment}
-        saveLabel="Save user data"
-        selectedNote={selectedNote}
-        setReviewComment={setReviewComment}
-        setManualInputs={setManualInputs}
-        setStructuredSchedule={setStructuredSchedule}
-        state={state}
-        structuredSchedule={structuredSchedule}
-      />
+      <section className="panel preparation-notes">
+        <div className="section-heading-row">
+          <div>
+            <h3>Notes and workings</h3>
+            <p className="muted">Review imported values, provide only missing information, and complete the applicable structured schedules.</p>
+          </div>
+        </div>
+        <NoteEditor
+          busy={busy}
+          canPrepare={canPrepare}
+          canReview={canReview}
+          manualInputs={manualInputs}
+          notes={notes}
+          onChooseNote={onChooseNote}
+          onApproveNote={onApproveNote}
+          onReturnNote={onReturnNote}
+          onSave={onSave}
+          onSubmitNote={onSubmitNote}
+          reviewComment={reviewComment}
+          saveLabel="Save note and working"
+          selectedNote={selectedNote}
+          setReviewComment={setReviewComment}
+          setManualInputs={setManualInputs}
+          setStructuredSchedule={setStructuredSchedule}
+          state={state}
+          structuredSchedule={structuredSchedule}
+        />
+      </section>
     </Page>
   );
 }
@@ -151,7 +125,6 @@ function StatusCard({
   okLabel: string;
   issueLabel: string;
   body: ReactNode;
-
 }) {
   return (
     <section className={`panel ud-status-card ${ok ? "ud-status-ok" : "ud-status-warn"}`}>

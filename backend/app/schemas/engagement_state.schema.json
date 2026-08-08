@@ -105,6 +105,37 @@
       }
     },
 
+    "basis_details": {
+      "type": "object",
+      "description": "User-supplied evidence supporting the selected actual, provisional, or projected statement basis.",
+      "properties": {
+        "actual": {
+          "type": "object",
+          "properties": {
+            "balances_finalised": { "type": "boolean" },
+            "reconciliation_reference": { "type": "string" }
+          }
+        },
+        "provisional": {
+          "type": "object",
+          "properties": {
+            "adjustment_status": { "type": "string", "enum": ["NONE", "OUTSTANDING"] },
+            "outstanding_adjustments": { "type": "array", "items": { "type": "string" } },
+            "limitation_statement": { "type": "string" }
+          }
+        },
+        "projected": {
+          "type": "object",
+          "properties": {
+            "projection_horizon": { "type": "string" },
+            "methodology": { "type": "string" },
+            "assumptions": { "type": "array", "items": { "type": "string" } },
+            "limitation_statement": { "type": "string" }
+          }
+        }
+      }
+    },
+
     "entity": {
       "type": "object",
       "description": "Entity profile and identity",
@@ -147,7 +178,6 @@
                 "sells_goods": { "type": "boolean" },
                 "provides_services": { "type": "boolean" },
                 "has_inventory": { "type": "boolean" },
-                "trades_goods": { "type": "boolean" },
                 "manufactures_goods": { "type": "boolean" }
               }
             }
@@ -486,7 +516,11 @@
               "icai_note",
               "confidence",
               "classification_source",
-              "confirmed"
+              "confirmed",
+              "requires_review",
+              "reason",
+              "closing_balance",
+              "balance_nature"
             ],
             "properties": {
               "ledger_id": { "type": "string" },
@@ -506,6 +540,13 @@
                 ]
               },
               "confirmed": { "type": "boolean" },
+              "requires_review": { "type": "boolean" },
+              "reason": { "type": "string" },
+              "closing_balance": { "type": "number" },
+              "balance_nature": {
+                "type": "string",
+                "enum": ["DEBIT", "CREDIT", "ZERO", "debit", "credit", "zero"]
+              },
               "confirmed_by": { "type": ["string", "null"] },
               "confirmed_at": { "type": ["string", "null"], "format": "date-time" },
               "override_reason": { "type": ["string", "null"] },
@@ -717,6 +758,10 @@
               "type": "array",
               "items": { "$ref": "#/definitions/BorrowingRow" }
             },
+            "lease_workings": {
+              "type": "array",
+              "items": { "$ref": "#/definitions/LeaseWorking" }
+            },
             "long_term_total_cy": { "type": "number" },
             "short_term_total_cy": { "type": "number" },
             "missing_manual_fields": {
@@ -806,6 +851,11 @@
                 "total": { "$ref": "#/definitions/AssetClassBlock" }
               }
             },
+            "asset_workings": {
+              "type": "array",
+              "description": "Asset-level calculation evidence that drives the ICAI Note 11 class matrix.",
+              "items": { "$ref": "#/definitions/AssetWorking" }
+            },
             "cwip": {
               "type": "object",
               "properties": {
@@ -826,6 +876,10 @@
             "source_asset_count": {
               "type": "integer",
               "description": "Number of imported fixed-asset source rows attached to Note 11."
+            },
+            "source_ledger_count": {
+              "type": "integer",
+              "description": "Number of Note 11-classified trial-balance ledgers used to prefill workings when no asset register exists."
             },
             "source_assets": {
               "type": "array",
@@ -1074,9 +1128,67 @@
           "type": "array",
           "items": { "type": "object" }
         },
+        "payable_workings": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/PayableWorking" }
+        },
+        "receivable_workings": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/ReceivableWorking" }
+        },
+        "inventory_breakup": { "$ref": "#/definitions/InventoryBreakup" },
         "total_cy": { "type": "number" },
         "total_py": { "type": ["number", "null"] }
       }
+    },
+
+    "InventoryCategory": {
+      "type": "object",
+      "required": ["current_year", "previous_year"],
+      "properties": {
+        "current_year": { "type": "number" },
+        "previous_year": { "type": ["number", "null"] }
+      },
+      "additionalProperties": false
+    },
+
+    "InventoryItem": {
+      "type": "object",
+      "required": ["item_name", "stock_group", "category", "closing_value", "opening_value"],
+      "properties": {
+        "item_name": { "type": "string" },
+        "stock_group": { "type": ["string", "null"] },
+        "category": { "type": "string", "enum": ["raw_materials", "work_in_progress", "finished_goods", "stock_in_trade", "stores_and_spares", "loose_tools", "others"] },
+        "closing_value": { "type": "number" },
+        "opening_value": { "type": ["number", "null"] }
+      },
+      "additionalProperties": false
+    },
+
+    "InventoryBreakup": {
+      "type": "object",
+      "required": ["categories", "items", "other_description", "total_cy", "total_py"],
+      "properties": {
+        "categories": {
+          "type": "object",
+          "required": ["raw_materials", "work_in_progress", "finished_goods", "stock_in_trade", "stores_and_spares", "loose_tools", "others"],
+          "properties": {
+            "raw_materials": { "$ref": "#/definitions/InventoryCategory" },
+            "work_in_progress": { "$ref": "#/definitions/InventoryCategory" },
+            "finished_goods": { "$ref": "#/definitions/InventoryCategory" },
+            "stock_in_trade": { "$ref": "#/definitions/InventoryCategory" },
+            "stores_and_spares": { "$ref": "#/definitions/InventoryCategory" },
+            "loose_tools": { "$ref": "#/definitions/InventoryCategory" },
+            "others": { "$ref": "#/definitions/InventoryCategory" }
+          },
+          "additionalProperties": false
+        },
+        "items": { "type": "array", "items": { "$ref": "#/definitions/InventoryItem" } },
+        "other_description": { "type": "string" },
+        "total_cy": { "type": "number" },
+        "total_py": { "type": ["number", "null"] }
+      },
+      "additionalProperties": false
     },
 
     "SourceEvidenceChannel": {
@@ -1210,6 +1322,94 @@
         "other_loans_cy": { "type": "number", "default": 0 },
         "total_cy": { "type": "number" },
         "total_py": { "type": ["number", "null"] }
+      }
+    },
+
+    "LeaseWorking": {
+      "type": "object",
+      "description": "Finance-lease liability roll-forward supporting Note 5 and the current maturity in Note 10.",
+      "required": ["lease_name", "opening_liability_cy", "new_obligations_cy", "finance_charge_cy", "payments_cy", "closing_liability_cy", "current_maturity_cy", "non_current_liability_cy", "working_reference"],
+      "properties": {
+        "lease_name": { "type": "string" },
+        "lessor_name": { "type": "string" },
+        "interest_rate_percent": { "type": "number" },
+        "opening_liability_cy": { "type": "number" },
+        "new_obligations_cy": { "type": "number" },
+        "finance_charge_cy": { "type": "number" },
+        "payments_cy": { "type": "number" },
+        "closing_liability_cy": { "type": "number", "description": "Auto: opening + new obligations + finance charge - payments" },
+        "current_maturity_cy": { "type": "number" },
+        "non_current_liability_cy": { "type": "number", "description": "Auto: closing liability - current maturity" },
+        "repayment_terms": { "type": "string" },
+        "working_reference": { "type": "string" }
+      }
+    },
+
+    "PayableWorking": {
+      "type": "object",
+      "required": ["party_name", "outstanding_amount", "is_msme"],
+      "properties": {
+        "party_name": { "type": "string" },
+        "bill_number": { "type": "string" },
+        "bill_date": { "type": ["string", "null"], "format": "date" },
+        "due_date": { "type": ["string", "null"], "format": "date" },
+        "ageing_bucket": { "type": "string" },
+        "is_msme": { "type": "boolean" },
+        "outstanding_amount": { "type": "number" },
+        "working_reference": { "type": "string" }
+      }
+    },
+
+    "ReceivableWorking": {
+      "type": "object",
+      "required": ["party_name", "outstanding_amount", "ageing_bucket", "is_secured", "is_doubtful", "is_unbilled"],
+      "properties": {
+        "party_name": { "type": "string" },
+        "bill_number": { "type": "string" },
+        "bill_date": { "type": ["string", "null"], "format": "date" },
+        "due_date": { "type": ["string", "null"], "format": "date" },
+        "ageing_bucket": { "type": "string", "enum": ["not_due_over_six_months", "over_six_months"] },
+        "is_secured": { "type": "boolean" },
+        "is_doubtful": { "type": "boolean" },
+        "is_unbilled": { "type": "boolean" },
+        "allowance_amount": { "type": "number" },
+        "outstanding_amount": { "type": "number" },
+        "working_reference": { "type": "string" }
+      }
+    },
+
+    "AssetWorking": {
+      "type": "object",
+      "description": "Asset-level depreciation or amortisation calculation row.",
+      "required": ["asset_name", "asset_kind", "asset_class", "depreciation_method", "depreciation_rate_percent", "gross_block_opening_cy", "gross_block_additions_cy", "gross_block_deductions_cy", "depn_opening_cy", "depn_charge_cy", "depn_deductions_cy", "net_block_cy"],
+      "properties": {
+        "asset_name": { "type": "string" },
+        "asset_number": { "type": ["string", "null"] },
+        "asset_kind": { "type": "string", "enum": ["tangible", "intangible"] },
+        "asset_class": { "type": "string" },
+        "other_class_name": { "type": "string" },
+        "purchase_date": { "type": ["string", "null"], "format": "date" },
+        "addition_date": { "type": ["string", "null"], "format": "date" },
+        "disposal_date": { "type": ["string", "null"], "format": "date" },
+        "depreciation_method": { "type": "string", "enum": ["SLM", "WDV"] },
+        "depreciation_rate_percent": { "type": "number", "minimum": 0, "maximum": 100 },
+        "residual_value": { "type": "number" },
+        "gross_block_opening_cy": { "type": "number" },
+        "gross_block_additions_cy": { "type": "number" },
+        "gross_block_deductions_cy": { "type": "number" },
+        "gross_block_closing_cy": { "type": "number" },
+        "depn_opening_cy": { "type": "number" },
+        "calculated_depn_charge_cy": { "type": "number" },
+        "depn_charge_override_cy": { "type": ["number", "null"] },
+        "depn_charge_cy": { "type": "number" },
+        "depn_deductions_cy": { "type": "number" },
+        "depn_closing_cy": { "type": "number" },
+        "net_block_cy": { "type": "number" },
+        "has_leased_assets": { "type": "boolean" },
+        "override_reason": { "type": "string" },
+        "working_reference": { "type": "string" },
+        "current_value_reference": { "type": ["number", "null"] },
+        "source": { "type": "string" }
       }
     },
 

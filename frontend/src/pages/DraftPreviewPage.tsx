@@ -1,53 +1,30 @@
 import { CheckCircle2, Circle, FileSpreadsheet, FileText, Send } from "lucide-react";
 import type { EngagementState } from "../api/types";
 import { Alert, Page } from "../components/Primitives";
-import { NoteEditor } from "../components/NoteEditor";
 import { money } from "../workflow/format";
 import { isPdfSupported, ownersFundsLabel, reportingFrameworkLabel, statementBasisLabel } from "../workflow/model";
-import type { StructuredSchedule, VisibleNote } from "../workflow/notes";
+import { hasAutofillData, type VisibleNote } from "../workflow/notes";
 
 export function DraftPreviewPage({
   busy,
   canUseBackend,
   error,
-  manualInputs,
   notes,
-  onChooseNote,
-  onApproveNote,
   onConfirmNceFormat,
   onCreateExport,
-  onReturnNote,
-  onSave,
+  onOpenPreparation,
   onSubmit,
-  onSubmitNote,
-  reviewComment,
-  selectedNote,
-  setReviewComment,
-  setManualInputs,
-  setStructuredSchedule,
   state,
-  structuredSchedule,
 }: {
   busy: boolean;
   canUseBackend: boolean;
   error: string | null;
-  manualInputs: Record<string, string>;
   notes: VisibleNote[];
-  onChooseNote: (key: string) => void;
-  onApproveNote: (noteNumber: number) => void;
   onConfirmNceFormat: () => void;
   onCreateExport: (format: "XLSX" | "PDF", mode: "DRAFT" | "FINAL") => void;
-  onReturnNote: (noteNumber: number, reason: string) => void;
-  onSave: () => void;
+  onOpenPreparation: () => void;
   onSubmit: () => void;
-  onSubmitNote: (noteNumber: number) => void;
-  reviewComment: string;
-  selectedNote: VisibleNote | undefined;
-  setReviewComment: (value: string) => void;
-  setManualInputs: (setter: (current: Record<string, string>) => Record<string, string>) => void;
-  setStructuredSchedule: (schedule: StructuredSchedule | undefined) => void;
   state: EngagementState | null;
-  structuredSchedule: StructuredSchedule | undefined;
 }) {
   const needsNceConfirmation = Boolean(state?.entity.special_format_required && !state.entity.nce_format_confirmed);
   const pdfSupported = isPdfSupported(state);
@@ -68,7 +45,7 @@ export function DraftPreviewPage({
   const readyCount = statements.filter((s) => s.rows.length > 0).length;
 
   return (
-    <Page title="Draft Preview">
+    <Page title="Review">
       {error ? <Alert tone="error">{error}</Alert> : null}
       {needsNceConfirmation ? (
         <section className="panel">
@@ -81,7 +58,6 @@ export function DraftPreviewPage({
         </section>
       ) : null}
 
-      {/* Readiness checklist replacing 3 equal cards */}
       <section className="panel dp-readiness-panel">
         <div className="dp-readiness-header">
           <h3>Financial Statements</h3>
@@ -104,7 +80,7 @@ export function DraftPreviewPage({
                   {!ready && (
                     <span className="dp-check-reason">
                       {!dataIngested
-                        ? <>Awaiting data ingestion — <a href="/upload">go to Step 1 →</a></>
+                        ? <>Awaiting source data. <a href="/upload">Open Sources</a></>
                         : "Not yet prepared"}
                     </span>
                   )}
@@ -124,28 +100,34 @@ export function DraftPreviewPage({
       </section>
 
       <section className="panel">
-        <h3>Notes to financial statements</h3>
-        <NoteEditor
-          busy={busy}
-          manualInputs={manualInputs}
-          notes={notes}
-          onChooseNote={onChooseNote}
-          onApproveNote={onApproveNote}
-          onReturnNote={onReturnNote}
-          onSave={onSave}
-          onSubmitNote={onSubmitNote}
-          reviewComment={reviewComment}
-          saveLabel="Save note edits"
-          selectedNote={selectedNote}
-          setReviewComment={setReviewComment}
-          setManualInputs={setManualInputs}
-          setStructuredSchedule={setStructuredSchedule}
-          state={state}
-          structuredSchedule={structuredSchedule}
-        />
+        <div className="panel-heading">
+          <div>
+            <h3>Notes to financial statements</h3>
+            <p>This is the review proof. Edit note data once in Prepare.</p>
+          </div>
+          <button onClick={onOpenPreparation} type="button">Open preparation</button>
+        </div>
+        <div className="table-wrap">
+          <table className="compact-table note-proof-table" aria-label="Note preparation and review status">
+            <thead><tr><th>Note</th><th>Disclosure</th><th>Preparation</th><th>Review</th></tr></thead>
+            <tbody>
+              {notes.map(([key, note]) => {
+                const prepared = hasAutofillData(state?.notes[key] ?? {});
+                const review = state?.note_review[key]?.status;
+                return (
+                  <tr key={key}>
+                    <td>{note.note_number}</td>
+                    <td>{note.title}</td>
+                    <td>{prepared ? "Source data available" : "Information required"}</td>
+                    <td>{review ? humanizeStatus(review) : "Not submitted"}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       </section>
 
-      {/* Bottom action area with gate message */}
       <div className="dp-action-section">
         {!readyForDraft && (
           <p className="dp-gate-hint">
@@ -174,6 +156,10 @@ export function DraftPreviewPage({
       </div>
     </Page>
   );
+}
+
+function humanizeStatus(value: string) {
+  return value.toLowerCase().split("_").join(" ").replace(/^./, (character: string) => character.toUpperCase());
 }
 
 function statementRows(statement: unknown, labels: Record<string, string>) {

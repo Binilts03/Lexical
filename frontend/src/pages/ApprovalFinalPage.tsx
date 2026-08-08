@@ -1,12 +1,14 @@
 import { CheckCircle2, Download, FileSpreadsheet, FileText, RotateCcw, Save } from "lucide-react";
 import type { Dispatch, SetStateAction } from "react";
-import type { EngagementState, ExportResponse } from "../api/types";
+import type { EngagementState, ExportResponse, WorkflowEventResponse } from "../api/types";
 import { Alert, Field, IssueList, Page } from "../components/Primitives";
 import { humanize } from "../workflow/format";
-import { isPdfSupported, reportingFrameworkLabel, type ComplianceFields } from "../workflow/model";
+import { isPdfSupported, reportingFrameworkLabel, statementBasisLabel, type ComplianceFields } from "../workflow/model";
 
 export function ApprovalFinalPage({
   busy,
+  canPrepare,
+  canReview,
   canUseBackend,
   compliance,
   error,
@@ -15,14 +17,18 @@ export function ApprovalFinalPage({
   onCreateExport,
   onDownload,
   onGenerateMrl,
+  onReopen,
   onReturn,
   onSaveCompliance,
   reviewerComments,
   setCompliance,
   setReviewerComments,
   state,
+  workflowEvents,
 }: {
   busy: boolean;
+  canPrepare: boolean;
+  canReview: boolean;
   canUseBackend: boolean;
   compliance: ComplianceFields;
   error: string | null;
@@ -31,16 +37,21 @@ export function ApprovalFinalPage({
   onCreateExport: (format: "XLSX" | "PDF", mode: "DRAFT" | "FINAL") => void;
   onDownload: () => void;
   onGenerateMrl: () => void;
+  onReopen: () => void;
   onReturn: () => void;
   onSaveCompliance: () => void;
   reviewerComments: string;
   setCompliance: Dispatch<SetStateAction<ComplianceFields>>;
   setReviewerComments: (value: string) => void;
   state: EngagementState | null;
+  workflowEvents: WorkflowEventResponse[];
 }) {
   const pdfSupported = isPdfSupported(state);
   const readyForFinal = Boolean(state?.export.ready_for_final);
   const engagementStatus = state?.meta.status ? humanize(state.meta.status) : null;
+  const workflowStatus = state?.workflow?.status ?? state?.meta.status;
+  const reviewActionAvailable = workflowStatus === "IN_REVIEW" && canReview;
+  const basis = statementBasisLabel(state?.meta.statement_basis);
   const finalBlockers = state?.export.final_blockers ?? [];
 
   // Determine reviewer action status for the banner
@@ -48,7 +59,7 @@ export function ApprovalFinalPage({
   const bannerClass = isBlocked ? "af-status-banner blocked" : "af-status-banner ready";
 
   return (
-    <Page title="Approval & Final">
+    <Page title="Finalise">
       {error ? <Alert tone="error">{error}</Alert> : null}
 
       {/* Reviewer action — single status banner instead of 3 floating labels */}
@@ -74,7 +85,7 @@ export function ApprovalFinalPage({
             )}
           </div>
         </div>
-        <label className="field">
+        {canReview ? <><label className="field">
           <span>Reviewer comments</span>
           <textarea
             placeholder="Add comments for the processor (required to return)…"
@@ -83,15 +94,18 @@ export function ApprovalFinalPage({
           />
         </label>
         <div className="action-row">
-          <button disabled={busy || !canUseBackend || !reviewerComments.trim()} onClick={onReturn} type="button">
+          <button disabled={busy || !canUseBackend || !reviewActionAvailable || !reviewerComments.trim()} onClick={onReturn} type="button">
             <RotateCcw aria-hidden="true" size={16} />
             Return to processor
           </button>
-          <button className="primary" disabled={busy || !canUseBackend} onClick={onApprove} type="button">
+          <button className="primary" disabled={busy || !canUseBackend || !reviewActionAvailable} onClick={onApprove} type="button">
             <CheckCircle2 aria-hidden="true" size={16} />
             Approve draft
           </button>
         </div>
+        {!reviewActionAvailable ? <p className="af-gate-hint">Reviewer actions become available after the processor submits the draft.</p> : null}
+        {workflowStatus === "EXPORTED" && canReview ? <button disabled={busy} onClick={onReopen} type="button"><RotateCcw aria-hidden="true" size={16} />Reopen for correction</button> : null}
+        </> : <p className="af-gate-hint">Independent review is assigned to another user. Submit the draft from Review, then return here to monitor its status.</p>}
       </section>
 
       {/* Final signing details — two logical groups instead of one cramped row */}
@@ -119,7 +133,7 @@ export function ApprovalFinalPage({
           </div>
         </div>
         <div className="action-row">
-          <button className="primary" disabled={busy || !canUseBackend} onClick={onSaveCompliance} type="button">
+          <button className="primary" disabled={busy || !canUseBackend || !canPrepare} onClick={onSaveCompliance} type="button">
             <Save aria-hidden="true" size={16} />
             Save signing details
           </button>
@@ -128,7 +142,7 @@ export function ApprovalFinalPage({
 
       {/* Final output with readiness gate */}
       <section className="panel">
-        <h3>Final output</h3>
+        <h3>Final {basis.toLowerCase()} output</h3>
         {finalBlockers.length > 0 ? (
           <>
             <p className="af-gate-hint">Complete the following to unlock final output generation:</p>
@@ -144,7 +158,7 @@ export function ApprovalFinalPage({
         <div className="action-row">
           <button disabled={busy || !canUseBackend || !readyForFinal} onClick={() => onCreateExport("XLSX", "FINAL")} type="button">
             <FileSpreadsheet aria-hidden="true" size={16} />
-            Generate final Excel
+            Generate final {basis.toLowerCase()} Excel
           </button>
           <button
             disabled={busy || !canUseBackend || !readyForFinal || !pdfSupported}
@@ -153,7 +167,7 @@ export function ApprovalFinalPage({
             title={!pdfSupported ? `${reportingFrameworkLabel(state)} supports Excel export only.` : undefined}
           >
             <FileText aria-hidden="true" size={16} />
-            Generate final PDF
+            Generate final {basis.toLowerCase()} PDF
           </button>
           <button disabled={busy || !canUseBackend} onClick={onGenerateMrl} type="button">
             <FileText aria-hidden="true" size={16} />
@@ -164,6 +178,17 @@ export function ApprovalFinalPage({
             Download output
           </button>
         </div>
+      </section>
+
+      <section className="panel">
+        <h3>Workflow history</h3>
+        <table className="compact-table" aria-label="Workflow history">
+          <thead><tr><th>When</th><th>Action</th><th>Comment</th></tr></thead>
+          <tbody>
+            {workflowEvents.map((event) => <tr key={event.event_id}><td>{event.created_at ? new Date(event.created_at).toLocaleString("en-IN", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "-"}</td><td>{humanize(event.action)}</td><td>{event.comment || "-"}</td></tr>)}
+            {!workflowEvents.length ? <tr><td colSpan={3}>No workflow events recorded.</td></tr> : null}
+          </tbody>
+        </table>
       </section>
     </Page>
   );

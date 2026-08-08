@@ -1,10 +1,11 @@
+import re
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from app.api.auth import (
@@ -33,6 +34,7 @@ from app.persistence.models import (
     Engagement,
     EngagementStatus,
     EngagementWorkflowEvent,
+    RawIngestion,
     StatementBasis,
     Tenant,
     User,
@@ -54,8 +56,7 @@ class TenantResponse(BaseModel):
 
 
 class UserCreateRequest(BaseModel):
-    # Deprecated compatibility shim: derived from the auth token when present;
-    # only required for unauthenticated bootstrap signup.
+    # Public bootstrap has no authenticated tenant context yet.
     tenant_id: UUID | None = None
     email: str
     name: str
@@ -69,13 +70,30 @@ class UserResponse(BaseModel):
     email: str
     name: str
     role: UserRole
+    is_active: bool
+
+
+class UserUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    role: UserRole | None = None
+    is_active: bool | None = None
 
 
 class EntityCreateRequest(BaseModel):
-    tenant_id: UUID | None = None  # deprecated shim; derived from the auth token
     name: str
     constitution: Constitution
     nature_of_business: str | None = None
+    pan: str | None = Field(default=None, max_length=10)
+    address: str | None = None
+
+
+class EntityUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    constitution: Constitution | None = None
+    nature_of_business: str | None = None
+    pan: str | None = Field(default=None, max_length=10)
+    address: str | None = None
+    is_active: bool | None = None
 
 
 class EntityResponse(BaseModel):
@@ -84,15 +102,24 @@ class EntityResponse(BaseModel):
     name: str
     constitution: Constitution
     nature_of_business: str | None
+    pan: str | None
+    address: str | None
+    is_active: bool
 
 
 class EngagementCreateRequest(BaseModel):
-    tenant_id: UUID | None = None  # deprecated shim; derived from the auth token
     entity_id: UUID
     period_start: date
     period_end: date
     created_by: UUID
     statement_basis: StatementBasis = StatementBasis.ACTUAL
+
+
+class EngagementUpdateRequest(BaseModel):
+    period_start: date | None = None
+    period_end: date | None = None
+    statement_basis: StatementBasis | None = None
+    is_active: bool | None = None
 
 
 class EngagementResponse(BaseModel):
@@ -108,6 +135,7 @@ class EngagementResponse(BaseModel):
     assigned_reviewer_id: UUID | None = None
     approved_by: UUID | None = None
     approved_at: datetime | None = None
+    is_active: bool
 
 
 class EngagementListItemResponse(EngagementResponse):
@@ -118,14 +146,12 @@ class EngagementListItemResponse(EngagementResponse):
 
 
 class EngagementAssignmentRequest(BaseModel):
-    tenant_id: UUID | None = None  # deprecated shim; derived from the auth token
     processor_id: UUID | None = None
     reviewer_id: UUID | None = None
     comment: str | None = None
 
 
 class EngagementCommentRequest(BaseModel):
-    tenant_id: UUID | None = None  # deprecated shim; derived from the auth token
     comment: str = Field(min_length=1, max_length=4000)
 
 
@@ -167,7 +193,7 @@ def create_user(
     current_user: Annotated[User | None, Depends(get_optional_current_user)] = None,
 ) -> UserResponse:
     if current_user is not None:
-        tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
+        tenant_id = resolve_tenant_id(current_user)
     else:
         if payload.tenant_id is None:
             raise HTTPException(
@@ -235,6 +261,7 @@ def create_user(
         email=user.email,
         name=user.name,
         role=user.role,
+        is_active=user.is_active,
     )
 
 
@@ -244,7 +271,7 @@ def create_entity(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> EntityResponse:
-    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     _require_tenant(session, tenant_id)
     require_role(current_user, {UserRole.FIRM_ADMIN, UserRole.REVIEWER})
     entity = ClientEntity(
@@ -252,6 +279,8 @@ def create_entity(
         name=payload.name,
         constitution=payload.constitution,
         nature_of_business=payload.nature_of_business,
+        pan=_normalise_pan(payload.pan),
+        address=payload.address,
     )
     session.add(entity)
     session.commit()
@@ -262,6 +291,9 @@ def create_entity(
         name=entity.name,
         constitution=entity.constitution,
         nature_of_business=entity.nature_of_business,
+        pan=entity.pan,
+        address=entity.address,
+        is_active=entity.is_active,
     )
 
 
@@ -271,9 +303,14 @@ def list_tenant_users(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
     role: UserRole | None = None,
+    include_inactive: bool = False,
 ) -> list[UserResponse]:
     require_same_tenant(current_user, tenant_id)
-    query = select(User).where(User.tenant_id == tenant_id, User.is_active.is_(True))
+    if include_inactive:
+        require_role(current_user, {UserRole.FIRM_ADMIN})
+    query = select(User).where(User.tenant_id == tenant_id)
+    if not include_inactive:
+        query = query.where(User.is_active.is_(True))
     if role is not None:
         query = query.where(User.role == role)
     users = session.scalars(query.order_by(User.name, User.email)).all()
@@ -284,23 +321,104 @@ def list_tenant_users(
             email=user.email,
             name=user.name,
             role=user.role,
+            is_active=user.is_active,
         )
         for user in users
     ]
+
+
+@router.patch(
+    "/tenants/{tenant_id}/users/{user_id}",
+    response_model=UserResponse,
+)
+def update_tenant_user(
+    tenant_id: UUID,
+    user_id: UUID,
+    payload: UserUpdateRequest,
+    session: Annotated[Session, Depends(get_session)],
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> UserResponse:
+    require_same_tenant(current_user, tenant_id)
+    require_role(current_user, {UserRole.FIRM_ADMIN})
+    if not payload.model_fields_set:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="At least one user field must be supplied.",
+        )
+    user = session.scalar(select(User).where(User.tenant_id == tenant_id, User.user_id == user_id))
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+    next_role = payload.role or user.role
+    next_active = payload.is_active if payload.is_active is not None else user.is_active
+    if not next_active and user.user_id == current_user.user_id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A firm admin cannot deactivate their own account.",
+        )
+    if user.role == UserRole.FIRM_ADMIN and (next_role != UserRole.FIRM_ADMIN or not next_active):
+        other_admin = session.scalar(
+            select(User).where(
+                User.tenant_id == tenant_id,
+                User.user_id != user.user_id,
+                User.role == UserRole.FIRM_ADMIN,
+                User.is_active.is_(True),
+            )
+        )
+        if other_admin is None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="The tenant must retain at least one active firm admin.",
+            )
+    incompatible_assignment = session.scalar(
+        select(Engagement).where(
+            Engagement.tenant_id == tenant_id,
+            Engagement.is_active.is_(True),
+            or_(
+                Engagement.assigned_processor_id == user.user_id,
+                Engagement.assigned_reviewer_id == user.user_id,
+            ),
+        )
+    )
+    if incompatible_assignment is not None and (
+        not next_active
+        or (
+            incompatible_assignment.assigned_processor_id == user.user_id
+            and next_role not in {UserRole.FIRM_ADMIN, UserRole.PROCESSOR}
+        )
+        or (
+            incompatible_assignment.assigned_reviewer_id == user.user_id
+            and next_role != UserRole.REVIEWER
+        )
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Reassign this user's active engagements before changing their role "
+                "or deactivating them."
+            ),
+        )
+    if payload.name is not None:
+        user.name = payload.name.strip()
+    if payload.role is not None:
+        user.role = payload.role
+    if payload.is_active is not None:
+        user.is_active = payload.is_active
+    session.commit()
+    session.refresh(user)
+    return _user_response(user)
 
 
 @router.get("/entities", response_model=list[EntityResponse])
 def list_entities(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
-    tenant_id: UUID | None = None,
+    include_archived: bool = False,
 ) -> list[EntityResponse]:
-    tenant_id = resolve_tenant_id(current_user, tenant_id)
-    entities = session.scalars(
-        select(ClientEntity)
-        .where(ClientEntity.tenant_id == tenant_id, ClientEntity.is_active.is_(True))
-        .order_by(ClientEntity.name)
-    ).all()
+    tenant_id = resolve_tenant_id(current_user)
+    query = select(ClientEntity).where(ClientEntity.tenant_id == tenant_id)
+    if not include_archived:
+        query = query.where(ClientEntity.is_active.is_(True))
+    entities = session.scalars(query.order_by(ClientEntity.name)).all()
     return [
         EntityResponse(
             entity_id=entity.entity_id,
@@ -308,28 +426,87 @@ def list_entities(
             name=entity.name,
             constitution=entity.constitution,
             nature_of_business=entity.nature_of_business,
+            pan=entity.pan,
+            address=entity.address,
+            is_active=entity.is_active,
         )
         for entity in entities
     ]
+
+
+@router.patch("/entities/{entity_id}", response_model=EntityResponse)
+def update_entity(
+    entity_id: UUID,
+    payload: EntityUpdateRequest,
+    session: Annotated[Session, Depends(get_session)],
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> EntityResponse:
+    tenant_id = resolve_tenant_id(current_user)
+    require_role(current_user, {UserRole.FIRM_ADMIN, UserRole.REVIEWER})
+    if not payload.model_fields_set:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="At least one client field must be supplied.",
+        )
+    entity = session.scalar(
+        select(ClientEntity).where(
+            ClientEntity.tenant_id == tenant_id,
+            ClientEntity.entity_id == entity_id,
+        )
+    )
+    if entity is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Client not found.")
+    if payload.is_active is False:
+        active_engagement = session.scalar(
+            select(Engagement).where(
+                Engagement.tenant_id == tenant_id,
+                Engagement.entity_id == entity_id,
+                Engagement.is_active.is_(True),
+            )
+        )
+        if active_engagement is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Archive the client's active engagements before archiving the client.",
+            )
+    if payload.name is not None:
+        entity.name = payload.name.strip()
+    if payload.constitution is not None:
+        entity.constitution = payload.constitution
+    if "nature_of_business" in payload.model_fields_set:
+        entity.nature_of_business = payload.nature_of_business or None
+    if "pan" in payload.model_fields_set:
+        entity.pan = _normalise_pan(payload.pan)
+    if "address" in payload.model_fields_set:
+        entity.address = payload.address or None
+    if payload.is_active is not None:
+        entity.is_active = payload.is_active
+    session.commit()
+    session.refresh(entity)
+    return _entity_response(entity)
 
 
 @router.get("/engagements", response_model=list[EngagementListItemResponse])
 def list_engagements(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
-    tenant_id: UUID | None = None,
+    include_archived: bool = False,
 ) -> list[EngagementListItemResponse]:
-    tenant_id = resolve_tenant_id(current_user, tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     participant_filter = engagement_participant_filter(current_user)
     processor = aliased(User)
     reviewer = aliased(User)
-    rows = session.execute(
+    query = (
         select(Engagement, ClientEntity, processor, reviewer)
         .outerjoin(ClientEntity, ClientEntity.entity_id == Engagement.entity_id)
         .outerjoin(processor, processor.user_id == Engagement.assigned_processor_id)
         .outerjoin(reviewer, reviewer.user_id == Engagement.assigned_reviewer_id)
         .where(Engagement.tenant_id == tenant_id, participant_filter)
-        .order_by(Engagement.period_end.desc(), Engagement.created_at.desc())
+    )
+    if not include_archived:
+        query = query.where(Engagement.is_active.is_(True))
+    rows = session.execute(
+        query.order_by(Engagement.period_end.desc(), Engagement.created_at.desc())
     ).all()
     return [
         EngagementListItemResponse(
@@ -349,7 +526,7 @@ def create_engagement(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> EngagementResponse:
-    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     _require_tenant(session, tenant_id)
     require_role(current_user, {UserRole.FIRM_ADMIN, UserRole.REVIEWER})
     if current_user.user_id != payload.created_by:
@@ -380,6 +557,11 @@ def create_engagement(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Entity does not belong to tenant.",
         )
+    if not entity.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An engagement cannot be created for an archived client.",
+        )
     user = session.scalar(
         select(User).where(
             User.user_id == payload.created_by,
@@ -390,6 +572,20 @@ def create_engagement(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="User does not belong to tenant.",
+        )
+    duplicate = session.scalar(
+        select(Engagement).where(
+            Engagement.tenant_id == tenant_id,
+            Engagement.entity_id == payload.entity_id,
+            Engagement.period_start == payload.period_start,
+            Engagement.period_end == payload.period_end,
+            Engagement.statement_basis == payload.statement_basis,
+        )
+    )
+    if duplicate is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An engagement already exists for this client, period, and statement basis.",
         )
     engagement = Engagement(
         tenant_id=tenant_id,
@@ -415,7 +611,101 @@ def create_engagement(
         assigned_reviewer_id=engagement.assigned_reviewer_id,
         approved_by=engagement.approved_by,
         approved_at=engagement.approved_at,
+        is_active=engagement.is_active,
     )
+
+
+@router.patch("/engagements/{engagement_id}", response_model=EngagementResponse)
+def update_engagement(
+    engagement_id: UUID,
+    payload: EngagementUpdateRequest,
+    session: Annotated[Session, Depends(get_session)],
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> EngagementResponse:
+    tenant_id = resolve_tenant_id(current_user)
+    require_role(current_user, {UserRole.FIRM_ADMIN, UserRole.REVIEWER})
+    if not payload.model_fields_set:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="At least one engagement field must be supplied.",
+        )
+    engagement = _scoped_engagement(
+        session,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        include_inactive=True,
+    )
+    metadata_fields = {"period_start", "period_end", "statement_basis"}
+    changes_metadata = bool(payload.model_fields_set & metadata_fields)
+    archives = payload.is_active is False and engagement.is_active
+    if payload.is_active is True and not engagement.is_active:
+        entity = session.get(ClientEntity, engagement.entity_id)
+        if entity is None or not entity.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Restore the client before restoring its engagement.",
+            )
+    if (changes_metadata or archives) and engagement.status != EngagementStatus.DRAFT:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only draft engagements can be edited or archived.",
+        )
+    if changes_metadata:
+        ingestion = session.scalar(
+            select(RawIngestion).where(RawIngestion.engagement_id == engagement_id)
+        )
+        if ingestion is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    "Reporting period and basis cannot change after source data has been imported."
+                ),
+            )
+        period_start = payload.period_start or engagement.period_start
+        period_end = payload.period_end or engagement.period_end
+        if period_start < MIN_SUPPORTED_PERIOD_START:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Financial statement preparation is supported from FY 2024-25 onward.",
+            )
+        try:
+            validate_reporting_period(period_start, period_end)
+        except DomainValidationError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=str(exc),
+            ) from exc
+        statement_basis = payload.statement_basis or engagement.statement_basis
+        duplicate = session.scalar(
+            select(Engagement).where(
+                Engagement.tenant_id == tenant_id,
+                Engagement.entity_id == engagement.entity_id,
+                Engagement.period_start == period_start,
+                Engagement.period_end == period_end,
+                Engagement.statement_basis == statement_basis,
+                Engagement.engagement_id != engagement_id,
+            )
+        )
+        if duplicate is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="An engagement already exists for this client, period, and statement basis.",
+            )
+        engagement.period_start = period_start
+        engagement.period_end = period_end
+        engagement.statement_basis = statement_basis
+    if payload.is_active is not None:
+        engagement.is_active = payload.is_active
+    action = "ARCHIVED" if archives else "RESTORED" if payload.is_active is True else "UPDATED"
+    _record_workflow_event(
+        session,
+        engagement=engagement,
+        actor_id=current_user.user_id,
+        action=action,
+    )
+    session.commit()
+    session.refresh(engagement)
+    return _engagement_response(engagement)
 
 
 @router.post(
@@ -428,41 +718,44 @@ def assign_engagement_users(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> EngagementResponse:
-    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     require_role(current_user, {UserRole.FIRM_ADMIN})
     engagement = _scoped_engagement(
         session,
         tenant_id=tenant_id,
         engagement_id=engagement_id,
     )
-    if payload.processor_id is None and payload.reviewer_id is None:
+    assignment_fields = payload.model_fields_set & {"processor_id", "reviewer_id"}
+    if not assignment_fields:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="At least one processor or reviewer must be assigned.",
+            detail="At least one processor or reviewer field must be supplied.",
         )
-    if payload.processor_id is not None:
+    if "processor_id" in assignment_fields and payload.processor_id is not None:
         _require_user_role(
             session,
             tenant_id=tenant_id,
             user_id=payload.processor_id,
             roles={UserRole.FIRM_ADMIN, UserRole.PROCESSOR},
         )
+    if "processor_id" in assignment_fields:
         engagement.assigned_processor_id = payload.processor_id
-    if payload.reviewer_id is not None:
+    if "reviewer_id" in assignment_fields and payload.reviewer_id is not None:
         _require_user_role(
             session,
             tenant_id=tenant_id,
             user_id=payload.reviewer_id,
             role=UserRole.REVIEWER,
         )
+    if "reviewer_id" in assignment_fields:
         engagement.assigned_reviewer_id = payload.reviewer_id
     _record_workflow_event(
         session,
         engagement=engagement,
         actor_id=current_user.user_id,
         action="ASSIGNED",
-        processor_id=payload.processor_id,
-        reviewer_id=payload.reviewer_id,
+        processor_id=engagement.assigned_processor_id,
+        reviewer_id=engagement.assigned_reviewer_id,
         comment=payload.comment,
     )
     session.commit()
@@ -478,9 +771,8 @@ def submit_engagement_for_review(
     engagement_id: UUID,
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
-    tenant_id: UUID | None = None,
 ) -> EngagementResponse:
-    tenant_id = resolve_tenant_id(current_user, tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     engagement = require_preparer_action(
         session,
         tenant_id=tenant_id,
@@ -532,9 +824,8 @@ def approve_engagement(
     engagement_id: UUID,
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
-    tenant_id: UUID | None = None,
 ) -> EngagementResponse:
-    tenant_id = resolve_tenant_id(current_user, tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     engagement = require_reviewer_action(
         session,
         tenant_id=tenant_id,
@@ -586,9 +877,8 @@ def return_engagement_to_draft(
     engagement_id: UUID,
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
-    tenant_id: UUID | None = None,
 ) -> EngagementResponse:
-    tenant_id = resolve_tenant_id(current_user, tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     engagement = require_reviewer_action(
         session,
         tenant_id=tenant_id,
@@ -622,17 +912,16 @@ def reopen_engagement(
     engagement_id: UUID,
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
-    tenant_id: UUID | None = None,
 ) -> EngagementResponse:
-    """Reopen an EXPORTED engagement back to DRAFT (reviewer-gated).
+    """Reopen an EXPORTED engagement back to DRAFT.
 
     Exporting is terminal for the workflow state machine; reopening is the
     explicit escape hatch for corrections discovered after export. It clears
     the approval metadata so the engagement must go through review and
     approval again before it can be re-exported.
     """
-    tenant_id = resolve_tenant_id(current_user, tenant_id)
-    engagement = require_reviewer_action(
+    tenant_id = resolve_tenant_id(current_user)
+    engagement = require_engagement_participant(
         session,
         tenant_id=tenant_id,
         engagement_id=engagement_id,
@@ -667,7 +956,7 @@ def add_engagement_comment(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> WorkflowEventResponse:
-    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     engagement = require_engagement_participant(
         session,
         tenant_id=tenant_id,
@@ -694,9 +983,8 @@ def list_engagement_workflow(
     engagement_id: UUID,
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
-    tenant_id: UUID | None = None,
 ) -> list[WorkflowEventResponse]:
-    tenant_id = resolve_tenant_id(current_user, tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     require_engagement_participant(
         session,
         tenant_id=tenant_id,
@@ -719,13 +1007,20 @@ def _require_tenant(session: Session, tenant_id: UUID) -> None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found.")
 
 
-def _scoped_engagement(session: Session, *, tenant_id: UUID, engagement_id: UUID) -> Engagement:
-    engagement = session.scalar(
-        select(Engagement).where(
-            Engagement.tenant_id == tenant_id,
-            Engagement.engagement_id == engagement_id,
-        )
+def _scoped_engagement(
+    session: Session,
+    *,
+    tenant_id: UUID,
+    engagement_id: UUID,
+    include_inactive: bool = False,
+) -> Engagement:
+    query = select(Engagement).where(
+        Engagement.tenant_id == tenant_id,
+        Engagement.engagement_id == engagement_id,
     )
+    if not include_inactive:
+        query = query.where(Engagement.is_active.is_(True))
+    engagement = session.scalar(query)
     if engagement is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Engagement not found.")
     return engagement
@@ -807,7 +1102,44 @@ def _engagement_response(engagement: Engagement) -> EngagementResponse:
         assigned_reviewer_id=engagement.assigned_reviewer_id,
         approved_by=engagement.approved_by,
         approved_at=engagement.approved_at,
+        is_active=engagement.is_active,
     )
+
+
+def _user_response(user: User) -> UserResponse:
+    return UserResponse(
+        user_id=user.user_id,
+        tenant_id=user.tenant_id,
+        email=user.email,
+        name=user.name,
+        role=user.role,
+        is_active=user.is_active,
+    )
+
+
+def _entity_response(entity: ClientEntity) -> EntityResponse:
+    return EntityResponse(
+        entity_id=entity.entity_id,
+        tenant_id=entity.tenant_id,
+        name=entity.name,
+        constitution=entity.constitution,
+        nature_of_business=entity.nature_of_business,
+        pan=entity.pan,
+        address=entity.address,
+        is_active=entity.is_active,
+    )
+
+
+def _normalise_pan(value: str | None) -> str | None:
+    if value is None or not value.strip():
+        return None
+    pan = value.strip().upper()
+    if re.fullmatch(r"[A-Z]{5}[0-9]{4}[A-Z]", pan) is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="PAN must use the format AAAAA9999A.",
+        )
+    return pan
 
 
 def _workflow_event_response(event: EngagementWorkflowEvent) -> WorkflowEventResponse:

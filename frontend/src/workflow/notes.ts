@@ -28,8 +28,10 @@ export function hasAutofillData(note: Record<string, unknown> | undefined) {
 
 export function autofillEntries(note: Record<string, unknown> | undefined) {
   return Object.entries(note ?? {}).filter(([key, value]) => {
-    if (["manual_fields", "missing_manual_fields", "validation_errors"].includes(key)) return false;
+    if (["hidden_reason", "manual_fields", "missing_manual_fields", "required_manual_fields", "title", "validation_errors", "visible"].includes(key)) return false;
+    if (key.startsWith("source_") || key.endsWith("_count")) return false;
     if (value == null || value === "") return false;
+    if (typeof value === "number" && value === 0 && /(_cy|_py)$/.test(key)) return false;
     if (Array.isArray(value)) return value.length > 0;
     if (typeof value === "object") return Object.keys(value).length > 0;
     return true;
@@ -51,13 +53,17 @@ export function manualFieldIssues(state: EngagementState | null) {
   const missingFields = visibleNotes(state).flatMap(([key, note]) =>
     missingManualFields(getNotePayload(state, key)).map((field) => ({
       code: `NOTE_${note.note_number}_${field.toUpperCase()}`,
+      field,
       message: `Note ${note.note_number} needs ${humanize(field)}.`,
+      noteKey: key,
       severity: "INFO",
     })),
   );
-  const emptyNotes = notAutofilledNotes(state).map(([, note]) => ({
+  const emptyNotes = notAutofilledNotes(state).map(([key, note]) => ({
     code: `NOTE_${note.note_number}_NOT_AUTOFILLED`,
+    field: undefined,
     message: `Note ${note.note_number} has no imported data mapped to it. Add the disclosure manually if it is applicable.`,
+    noteKey: key,
     severity: "INFO",
   }));
   return [...missingFields, ...emptyNotes];
@@ -138,6 +144,72 @@ export interface PpeBlock {
   depn_deductions_cy?: number | string;
 }
 
+export interface AssetWorking {
+  asset_name: string;
+  asset_number?: string | null;
+  asset_kind: "tangible" | "intangible";
+  asset_class: string;
+  other_class_name?: string;
+  purchase_date?: string | null;
+  addition_date?: string | null;
+  disposal_date?: string | null;
+  depreciation_method: "SLM" | "WDV";
+  depreciation_rate_percent?: number | string;
+  residual_value?: number | string;
+  gross_block_opening_cy?: number | string;
+  gross_block_additions_cy?: number | string;
+  gross_block_deductions_cy?: number | string;
+  depn_opening_cy?: number | string;
+  calculated_depn_charge_cy?: number | string;
+  depn_charge_override_cy?: number | string | null;
+  depn_deductions_cy?: number | string;
+  has_leased_assets?: boolean;
+  override_reason?: string;
+  working_reference?: string;
+  current_value_reference?: number | string | null;
+  source?: string;
+}
+
+export interface LeaseWorking {
+  lease_name: string;
+  lessor_name?: string;
+  interest_rate_percent?: number | string;
+  opening_liability_cy?: number | string;
+  new_obligations_cy?: number | string;
+  finance_charge_cy?: number | string;
+  payments_cy?: number | string;
+  closing_liability_cy?: number | string;
+  current_maturity_cy?: number | string;
+  non_current_liability_cy?: number | string;
+  repayment_terms?: string;
+  working_reference?: string;
+}
+
+export interface PayableWorking {
+  party_name: string;
+  bill_number?: string;
+  bill_date?: string | null;
+  due_date?: string | null;
+  ageing_bucket?: string;
+  is_msme?: boolean;
+  outstanding_amount?: number | string;
+  working_reference?: string;
+}
+
+export interface ReceivableWorking {
+  party_name: string;
+  bill_number?: string;
+  bill_date?: string | null;
+  due_date?: string | null;
+  ageing_bucket?: "not_due_over_six_months" | "over_six_months" | string;
+  is_secured?: boolean;
+  is_doubtful?: boolean;
+  is_unbilled?: boolean;
+  allowance_amount?: number | string;
+  outstanding_amount?: number | string;
+  working_reference?: string;
+}
+
 export type PpeSchedule = Record<string, PpeBlock>;
 
 export interface CwipBlock {
@@ -147,14 +219,25 @@ export interface CwipBlock {
   closing_cy?: number | string;
 }
 
+export interface InventoryCategory {
+  current_year?: number | string;
+  previous_year?: number | string | null;
+}
+
+export interface InventoryItem {
+  item_name: string;
+  stock_group?: string | null;
+  category: string;
+  closing_value?: number | string;
+  opening_value?: number | string | null;
+}
+
 export interface InventoryBreakup {
-  raw_materials?: number | string;
-  work_in_progress?: number | string;
-  finished_goods?: number | string;
-  stock_in_trade?: number | string;
-  stores_and_spares?: number | string;
-  loose_tools?: number | string;
-  others?: number | string;
+  categories: Record<string, InventoryCategory>;
+  items?: InventoryItem[];
+  other_description?: string;
+  total_cy?: number | string;
+  total_py?: number | string | null;
 }
 
 export interface ReceivableSection {
@@ -239,12 +322,12 @@ export interface SegmentInformation {
 
 export type StructuredSchedule =
   | { note_3a?: Note3Account; note_3b?: Note3Account }
-  | { borrowings?: BorrowingRow[]; manual_fields?: Record<string, string> }
+  | { borrowings?: BorrowingRow[]; lease_workings?: LeaseWorking[]; manual_fields?: Record<string, string> }
   | { deferred_tax_schedule?: DeferredTaxSchedule }
-  | { msmed_details?: MsmedDetails }
-  | { tangible_assets?: PpeSchedule; intangible_assets?: PpeSchedule; cwip?: CwipBlock; intangible_assets_under_development?: CwipBlock }
+  | { msmed_details?: MsmedDetails; payable_workings?: PayableWorking[] }
+  | { tangible_assets?: PpeSchedule; intangible_assets?: PpeSchedule; asset_workings?: AssetWorking[]; cwip?: CwipBlock; intangible_assets_under_development?: CwipBlock }
   | { inventory_breakup?: InventoryBreakup }
-  | { ageing?: ReceivableAgeing; allowance_for_doubtful_receivables?: number | string }
+  | { ageing?: ReceivableAgeing; receivable_workings?: ReceivableWorking[]; allowance_for_doubtful_receivables?: number | string }
   | { contingent_liabilities_details?: ContingentLiabilitiesDetails }
   | { related_party_details?: RelatedPartyDetails }
   | { events_after_reporting_period?: EventsAfterReportingPeriod }
@@ -253,12 +336,12 @@ export type StructuredSchedule =
 
 const STRUCTURED_NOTE_KEYS: Record<string, string[]> = {
   note_3: ["note_3a", "note_3b"],
-  note_5: ["borrowings"],
+  note_5: ["borrowings", "lease_workings"],
   note_6: ["deferred_tax_schedule"],
-  note_9: ["msmed_details"],
-  note_11: ["tangible_assets", "intangible_assets", "cwip", "intangible_assets_under_development"],
+  note_9: ["msmed_details", "payable_workings"],
+  note_11: ["tangible_assets", "intangible_assets", "asset_workings", "cwip", "intangible_assets_under_development"],
   note_15: ["inventory_breakup"],
-  note_16: ["ageing", "allowance_for_doubtful_receivables"],
+  note_16: ["ageing", "receivable_workings", "allowance_for_doubtful_receivables"],
   note_27: ["contingent_liabilities_details"],
   note_28: ["related_party_details"],
   note_29: ["events_after_reporting_period"],
@@ -280,11 +363,17 @@ export function structuredScheduleFromPayload(noteKey: string, payload: Record<s
   const result: Record<string, unknown> = {};
   for (const key of keys) {
     if (key in payload) {
-      result[key] = payload[key];
+      result[key] = noteKey === "note_16" && key === "ageing" && isRecord(payload[key]) && isRecord(payload[key].sections)
+        ? payload[key].sections
+        : payload[key];
     }
   }
   if (Object.keys(result).length === 0) return undefined;
   return result as StructuredSchedule;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
 export function emptyStructuredSchedule(noteKey: string): StructuredSchedule | undefined {
@@ -293,7 +382,7 @@ export function emptyStructuredSchedule(noteKey: string): StructuredSchedule | u
     case "note_3":
       return { note_3a: { partners: [] }, note_3b: { partners: [] } };
     case "note_5":
-      return { borrowings: [] };
+      return { borrowings: [], lease_workings: [] };
     case "note_6":
       return {
         deferred_tax_schedule: {
@@ -310,13 +399,26 @@ export function emptyStructuredSchedule(noteKey: string): StructuredSchedule | u
         },
       };
     case "note_9":
-      return { msmed_details: { no_amounts_due: true } };
+      return { msmed_details: { no_amounts_due: true }, payable_workings: [] };
     case "note_11":
-      return { tangible_assets: {} };
+      return { tangible_assets: {}, asset_workings: [] };
     case "note_15":
-      return { inventory_breakup: {} };
+      return {
+        inventory_breakup: {
+          categories: Object.fromEntries([
+            "raw_materials",
+            "work_in_progress",
+            "finished_goods",
+            "stock_in_trade",
+            "stores_and_spares",
+            "loose_tools",
+            "others",
+          ].map((category) => [category, { current_year: "", previous_year: null }])),
+        },
+      };
     case "note_16":
       return {
+        receivable_workings: [],
         ageing: {
           not_due_over_six_months: { secured_considered_good: "", unsecured_considered_good: "", doubtful: "" },
           over_six_months: { secured_considered_good: "", unsecured_considered_good: "", doubtful: "" },

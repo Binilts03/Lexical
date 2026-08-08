@@ -65,28 +65,15 @@ def test_engagement_state_computes_note_schedules_and_blocks_missing_manual_sche
     assert payload["notes"]["note_9"]["title"] == "Trade Payables"
     assert payload["notes"]["note_9"]["total_cy"] == 25000.0
     assert "msmed_details" in payload["notes"]["note_9"]["required_manual_fields"]
-    assert payload["notes"]["note_9"]["trade_payables"] == {
-        "msme_total_cy": 12000.0,
-        "other_creditors_total_cy": 13000.0,
-        "total_trade_payables_cy": 25000.0,
-        "source_bill_count": 2,
-        "source_bills": [
-            {
-                "party_name": "MSME Supplier",
-                "bill_number": "S-1",
-                "ageing_bucket": "LESS_THAN_OR_EQUAL_6_MONTHS",
-                "is_msme": True,
-                "outstanding_amount": 12000.0,
-            },
-            {
-                "party_name": "Other Supplier",
-                "bill_number": "S-2",
-                "ageing_bucket": "MORE_THAN_6_MONTHS",
-                "is_msme": False,
-                "outstanding_amount": 13000.0,
-            },
-        ],
-    }
+    payables = payload["notes"]["note_9"]["trade_payables"]
+    assert payables["msme_total_cy"] == 12000.0
+    assert payables["other_creditors_total_cy"] == 13000.0
+    assert payables["total_trade_payables_cy"] == 25000.0
+    assert payables["source_bill_count"] == 2
+    assert payables["payable_workings"][0]["party_name"] == "MSME Supplier"
+    assert payables["payable_workings"][0]["working_reference"] == (
+        "Imported bill-wise payable evidence"
+    )
 
     assert (
         payload["notes"]["note_11"]["title"]
@@ -178,6 +165,99 @@ def test_engagement_state_computes_note_schedules_and_blocks_missing_manual_sche
     assert "NOTE_26_OTHER_EXPENSES_RECONCILIATION_FAILED" not in blocker_codes
     assert "NOTE_26_AUDITORS_REMUNERATION_REQUIRED" in final_blocker_codes
     assert payload["export"]["ready_for_draft"] is False
+
+
+def test_asset_workings_calculate_depreciation_and_build_icai_note_11_matrix() -> None:
+    schedules = build_note_schedules(
+        [
+            NoteScheduleInput(
+                ledger_id="ppe",
+                ledger_name="Plant and machinery",
+                icai_note="NOTE_11_PPE",
+                icai_subclassification=None,
+                closing_balance=Decimal("-104680.00"),
+                requires_review=False,
+                confirmed=True,
+            )
+        ],
+        {
+            "note_11": {
+                "asset_workings": [
+                    {
+                        "asset_name": "Production equipment",
+                        "asset_kind": "tangible",
+                        "asset_class": "plant_and_equipment",
+                        "depreciation_method": "SLM",
+                        "depreciation_rate_percent": 10,
+                        "gross_block_opening_cy": 100000,
+                        "gross_block_additions_cy": 36500,
+                        "addition_date": "2024-10-01",
+                        "depn_opening_cy": 20000,
+                        "working_reference": "FAR-01",
+                    }
+                ]
+            }
+        },
+        period_start=date(2024, 4, 1),
+        period_end=date(2025, 3, 31),
+    )
+
+    note = schedules["note_11"]
+    row = note["asset_workings"][0]
+    assert row["calculated_depn_charge_cy"] == 11820.0
+    assert row["net_block_cy"] == 104680.0
+    assert note["tangible_assets"]["plant_and_equipment"]["net_block_cy"] == 104680.0
+    assert note["validation_errors"] == []
+
+
+def test_note_11_prefills_asset_rows_from_classified_trial_balance_ledgers() -> None:
+    note = build_note_schedules(
+        [
+            NoteScheduleInput(
+                ledger_id="building",
+                ledger_name="Building 5%-Residential",
+                icai_note="NOTE_11_PPE",
+                icai_subclassification=None,
+                closing_balance=Decimal("-4408586.15"),
+                requires_review=False,
+                confirmed=True,
+            )
+        ],
+        {},
+        period_start=date(2025, 4, 1),
+        period_end=date(2026, 3, 31),
+    )["note_11"]
+
+    row = note["asset_workings"][0]
+    assert row["asset_name"] == "Building 5%-Residential"
+    assert row["asset_class"] == "buildings"
+    assert row["depreciation_rate_percent"] == 5.0
+    assert row["current_value_reference"] == 4408586.15
+    assert row["source"] == "CLASSIFIED_TRIAL_BALANCE"
+
+
+def test_lease_workings_reconcile_opening_finance_charge_payments_and_maturity() -> None:
+    note = build_note_schedules(
+        [],
+        {
+            "note_5": {
+                "lease_workings": [
+                    {
+                        "lease_name": "Packaging machine",
+                        "opening_liability_cy": 100000,
+                        "new_obligations_cy": 20000,
+                        "finance_charge_cy": 10000,
+                        "payments_cy": 30000,
+                        "current_maturity_cy": 25000,
+                        "working_reference": "Lease calculation LC-01",
+                    }
+                ]
+            }
+        },
+    )["note_5"]
+
+    assert note["lease_workings"][0]["closing_liability_cy"] == 100000.0
+    assert note["lease_workings"][0]["non_current_liability_cy"] == 75000.0
 
 
 def test_note_6_deferred_tax_reconciles_signed_asset_and_liability_balances() -> None:
@@ -389,7 +469,9 @@ def test_note_15_and_note_22_closing_inventory_must_agree() -> None:
                 "schedules": {
                     "note_15": {
                         "inventory_breakup": {
-                            "stock_in_trade": 1200,
+                            "categories": {
+                                "stock_in_trade": {"current_year": 1200},
+                            },
                         },
                     },
                     "note_22": {
@@ -429,13 +511,15 @@ def test_note_15_manual_inventory_breakup_must_match_stock_summary_source() -> N
                 "schedules": {
                     "note_15": {
                         "inventory_breakup": {
-                            "raw_materials": 1200,
-                            "work_in_progress": 0,
-                            "finished_goods": 0,
-                            "stock_in_trade": 0,
-                            "stores_and_spares": 0,
-                            "loose_tools": 0,
-                            "others": 0,
+                            "categories": {
+                                "raw_materials": {"current_year": 1200},
+                                "work_in_progress": {"current_year": 0},
+                                "finished_goods": {"current_year": 0},
+                                "stock_in_trade": {"current_year": 0},
+                                "stores_and_spares": {"current_year": 0},
+                                "loose_tools": {"current_year": 0},
+                                "others": {"current_year": 0},
+                            },
                         },
                     },
                 },
@@ -912,6 +996,19 @@ def test_note_9_manual_trade_payables_total_must_match_source_bills() -> None:
     session = _session()
     tenant_id, user, engagement_id = _seed_note_schedule_engagement(session)
     access_token = create_access_token(user)
+    reviewer = User(
+        user_id=uuid4(),
+        tenant_id=tenant_id,
+        email="note9-reviewer@example.test",
+        name="Reviewer",
+        role="reviewer",
+    )
+    session.add(reviewer)
+    engagement = session.get(Engagement, engagement_id)
+    assert engagement is not None
+    engagement.assigned_reviewer_id = reviewer.user_id
+    session.commit()
+    reviewer_token = create_access_token(reviewer)
 
     def override_session() -> Iterator[Session]:
         yield session
@@ -937,7 +1034,7 @@ def test_note_9_manual_trade_payables_total_must_match_source_bills() -> None:
         override_response = TestClient(app).post(
             f"/engine/engagements/{engagement_id}/validations/"
             "NOTE_9_SOURCE_PAYABLES_CONFLICT/override",
-            headers={"Authorization": f"Bearer {access_token}"},
+            headers={"Authorization": f"Bearer {reviewer_token}"},
             json={
                 "tenant_id": str(tenant_id),
                 "reason": "Trying to bypass source-detail contradiction.",

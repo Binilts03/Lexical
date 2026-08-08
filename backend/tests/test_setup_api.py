@@ -1,6 +1,6 @@
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -408,6 +408,7 @@ def test_setup_list_apis_are_tenant_scoped_and_include_assignment_names() -> Non
             "assigned_reviewer_id": reviewer["user_id"],
             "approved_by": None,
             "approved_at": None,
+            "is_active": True,
             "entity_name": "ABC Manufacturing Pvt. Ltd.",
             "constitution": "OTHER",
             "assigned_processor_name": "Neha Shah",
@@ -602,7 +603,7 @@ def test_setup_api_requires_password_for_production_bootstrap(
     assert response.json() == {"detail": "Password is required for production user bootstrap."}
 
 
-def test_setup_api_rejects_entity_creation_by_cross_tenant_user() -> None:
+def test_setup_api_scopes_entity_creation_to_authenticated_tenant() -> None:
     session = _session()
 
     def override_session() -> Iterator[Session]:
@@ -612,7 +613,6 @@ def test_setup_api_rejects_entity_creation_by_cross_tenant_user() -> None:
     try:
         client = TestClient(app)
         tenant_a = client.post("/engine/tenants", json={"firm_name": "Firm A"}).json()
-        tenant_b = client.post("/engine/tenants", json={"firm_name": "Firm B"}).json()
         user_a = client.post(
             "/engine/users",
             json={
@@ -626,16 +626,15 @@ def test_setup_api_rejects_entity_creation_by_cross_tenant_user() -> None:
             "/engine/entities",
             headers={"X-User-Id": user_a["user_id"]},
             json={
-                "tenant_id": tenant_b["tenant_id"],
-                "name": "Other Entity",
+                "name": "Tenant A Entity",
                 "constitution": "PROPRIETORSHIP",
             },
         )
     finally:
         app.dependency_overrides.clear()
 
-    assert response.status_code == 403
-    assert response.json() == {"detail": "Authenticated user does not belong to tenant."}
+    assert response.status_code == 201
+    assert response.json()["tenant_id"] == tenant_a["tenant_id"]
 
 
 def test_setup_api_rejects_entity_creation_by_processor_role() -> None:
@@ -1284,11 +1283,22 @@ def test_approve_engagement_revalidates_hard_blockers() -> None:
         # simulating a draft that became invalid after submission.
         engagement_row = session.get(Engagement, UUID(engagement["engagement_id"]))
         assert engagement_row is not None
+        reviewer_id = uuid4()
+        session.add(
+            User(
+                user_id=reviewer_id,
+                tenant_id=UUID(tenant["tenant_id"]),
+                email="reviewer-blockers@example.test",
+                name="Reviewer",
+                role="reviewer",
+            )
+        )
+        engagement_row.assigned_reviewer_id = reviewer_id
         engagement_row.status = EngagementStatus.IN_REVIEW
         session.commit()
         response = client.post(
             f"/engine/engagements/{engagement['engagement_id']}/approve",
-            headers={"X-User-Id": admin["user_id"]},
+            headers={"X-User-Id": str(reviewer_id)},
             params={"tenant_id": tenant["tenant_id"]},
         )
     finally:
@@ -1600,7 +1610,7 @@ def test_tenant_id_is_derived_from_token_when_omitted() -> None:
     assert len(engagements.json()) == 1
 
 
-def test_mismatched_tenant_id_is_rejected_even_with_valid_token() -> None:
+def test_authenticated_management_requires_no_tenant_input() -> None:
     session = _session()
 
     def override_session() -> Iterator[Session]:
@@ -1610,7 +1620,6 @@ def test_mismatched_tenant_id_is_rejected_even_with_valid_token() -> None:
     try:
         client = TestClient(app)
         tenant = client.post("/engine/tenants", json={"firm_name": "Firm A"}).json()
-        other_tenant = client.post("/engine/tenants", json={"firm_name": "Firm B"}).json()
         admin = client.post(
             "/engine/users",
             json={
@@ -1624,22 +1633,21 @@ def test_mismatched_tenant_id_is_rejected_even_with_valid_token() -> None:
         entities = client.get(
             "/engine/entities",
             headers=headers,
-            params={"tenant_id": other_tenant["tenant_id"]},
         )
         created = client.post(
             "/engine/entities",
             headers=headers,
             json={
-                "tenant_id": other_tenant["tenant_id"],
-                "name": "Cross Tenant Client",
+                "name": "Authenticated Client",
                 "constitution": "OTHER",
             },
         )
     finally:
         app.dependency_overrides.clear()
 
-    assert entities.status_code == 403
-    assert created.status_code == 403
+    assert entities.status_code == 200
+    assert created.status_code == 201
+    assert created.json()["tenant_id"] == tenant["tenant_id"]
 
 
 def test_setup_api_accepts_jwt_bearer_token_for_entity_creation() -> None:
@@ -1677,3 +1685,196 @@ def test_setup_api_accepts_jwt_bearer_token_for_entity_creation() -> None:
 
     assert entity_response.status_code == 201
     assert entity_response.json()["name"] == "M/s JWT Traders"
+
+
+def test_management_api_updates_and_archives_client_engagements_safely() -> None:
+    session = _session()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        client = TestClient(app)
+        tenant = client.post("/engine/tenants", json={"firm_name": "Managed Firm"}).json()
+        admin = client.post(
+            "/engine/users",
+            json={
+                "tenant_id": tenant["tenant_id"],
+                "email": "admin@managed.test",
+                "name": "Admin",
+                "role": "firm_admin",
+            },
+        ).json()
+        headers = {"X-User-Id": admin["user_id"]}
+        entity = client.post(
+            "/engine/entities",
+            headers=headers,
+            json={
+                "name": "Managed Client",
+                "constitution": "PROPRIETORSHIP",
+                "pan": "abcde1234f",
+                "address": "Kochi, Kerala",
+            },
+        )
+        engagement_payload = {
+            "entity_id": entity.json()["entity_id"],
+            "period_start": "2025-04-01",
+            "period_end": "2026-03-31",
+            "statement_basis": "ACTUAL",
+            "created_by": admin["user_id"],
+        }
+        engagement = client.post(
+            "/engine/engagements",
+            headers=headers,
+            json=engagement_payload,
+        )
+        duplicate = client.post(
+            "/engine/engagements",
+            headers=headers,
+            json=engagement_payload,
+        )
+        client_archive_blocked = client.patch(
+            f"/engine/entities/{entity.json()['entity_id']}",
+            headers=headers,
+            json={"is_active": False},
+        )
+        archived_engagement = client.patch(
+            f"/engine/engagements/{engagement.json()['engagement_id']}",
+            headers=headers,
+            json={"is_active": False},
+        )
+        engagements_after_archive = client.get("/engine/engagements", headers=headers)
+        archived_client = client.patch(
+            f"/engine/entities/{entity.json()['entity_id']}",
+            headers=headers,
+            json={"is_active": False},
+        )
+        archived_records = client.get(
+            "/engine/engagements?include_archived=true",
+            headers=headers,
+        )
+        restore_engagement_blocked = client.patch(
+            f"/engine/engagements/{engagement.json()['engagement_id']}",
+            headers=headers,
+            json={"is_active": True},
+        )
+        restored_client = client.patch(
+            f"/engine/entities/{entity.json()['entity_id']}",
+            headers=headers,
+            json={"is_active": True},
+        )
+        restored_engagement = client.patch(
+            f"/engine/engagements/{engagement.json()['engagement_id']}",
+            headers=headers,
+            json={"is_active": True},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert entity.status_code == 201
+    assert entity.json()["pan"] == "ABCDE1234F"
+    assert entity.json()["address"] == "Kochi, Kerala"
+    assert entity.json()["is_active"] is True
+    assert engagement.status_code == 201
+    assert engagement.json()["is_active"] is True
+    assert duplicate.status_code == 409
+    assert client_archive_blocked.status_code == 409
+    assert archived_engagement.status_code == 200
+    assert archived_engagement.json()["is_active"] is False
+    assert engagements_after_archive.json() == []
+    assert archived_client.status_code == 200
+    assert archived_client.json()["is_active"] is False
+    assert len(archived_records.json()) == 1
+    assert archived_records.json()[0]["is_active"] is False
+    assert restore_engagement_blocked.status_code == 409
+    assert restored_client.json()["is_active"] is True
+    assert restored_engagement.json()["is_active"] is True
+
+
+def test_management_api_clears_assignments_and_protects_assigned_users() -> None:
+    session = _session()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        client = TestClient(app)
+        tenant = client.post("/engine/tenants", json={"firm_name": "Assignment Firm"}).json()
+        admin = client.post(
+            "/engine/users",
+            json={
+                "tenant_id": tenant["tenant_id"],
+                "email": "admin@assignment.test",
+                "name": "Admin",
+                "role": "firm_admin",
+            },
+        ).json()
+        headers = {"X-User-Id": admin["user_id"]}
+        processor = client.post(
+            "/engine/users",
+            headers=headers,
+            json={
+                "email": "processor@assignment.test",
+                "name": "Processor",
+                "role": "processor",
+            },
+        ).json()
+        reviewer = client.post(
+            "/engine/users",
+            headers=headers,
+            json={
+                "email": "reviewer@assignment.test",
+                "name": "Reviewer",
+                "role": "reviewer",
+            },
+        ).json()
+        entity = client.post(
+            "/engine/entities",
+            headers=headers,
+            json={"name": "Assignment Client", "constitution": "OTHER"},
+        ).json()
+        engagement = client.post(
+            "/engine/engagements",
+            headers=headers,
+            json={
+                "entity_id": entity["entity_id"],
+                "period_start": "2025-04-01",
+                "period_end": "2026-03-31",
+                "created_by": admin["user_id"],
+            },
+        ).json()
+        assigned = client.post(
+            f"/engine/engagements/{engagement['engagement_id']}/assign",
+            headers=headers,
+            json={
+                "processor_id": processor["user_id"],
+                "reviewer_id": reviewer["user_id"],
+            },
+        )
+        deactivate_assigned = client.patch(
+            f"/engine/tenants/{tenant['tenant_id']}/users/{processor['user_id']}",
+            headers=headers,
+            json={"is_active": False},
+        )
+        cleared = client.post(
+            f"/engine/engagements/{engagement['engagement_id']}/assign",
+            headers=headers,
+            json={"processor_id": None, "reviewer_id": None},
+        )
+        deactivated = client.patch(
+            f"/engine/tenants/{tenant['tenant_id']}/users/{processor['user_id']}",
+            headers=headers,
+            json={"is_active": False},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert assigned.status_code == 200
+    assert deactivate_assigned.status_code == 409
+    assert cleared.status_code == 200
+    assert cleared.json()["assigned_processor_id"] is None
+    assert cleared.json()["assigned_reviewer_id"] is None
+    assert deactivated.status_code == 200
+    assert deactivated.json()["is_active"] is False

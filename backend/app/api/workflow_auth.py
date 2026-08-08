@@ -57,7 +57,7 @@ def require_preparer_action(
     if current_user.role != UserRole.PROCESSOR:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Action requires a firm admin or processor.",
+            detail="Action requires a firm administrator or the assigned processor.",
         )
     if engagement.assigned_processor_id != current_user.user_id:
         raise HTTPException(
@@ -75,12 +75,10 @@ def require_reviewer_action(
     current_user: User,
 ) -> Engagement:
     engagement = scoped_engagement(session, tenant_id=tenant_id, engagement_id=engagement_id)
-    if current_user.role == UserRole.FIRM_ADMIN:
-        return engagement
     if current_user.role != UserRole.REVIEWER:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Action requires a firm admin or reviewer.",
+            detail="Action requires the assigned reviewer.",
         )
     if engagement.assigned_reviewer_id != current_user.user_id:
         raise HTTPException(

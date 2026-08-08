@@ -14,7 +14,13 @@ export function text(value: unknown) {
 
 export function previewValue(value: unknown) {
   if (Array.isArray(value)) return `${value.length} row${value.length === 1 ? "" : "s"}`;
-  if (value && typeof value === "object") return JSON.stringify(value);
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value);
+    if (entries.length <= 4 && entries.every(([, item]) => item == null || ["boolean", "number", "string"].includes(typeof item))) {
+      return entries.map(([key, item]) => `${humanize(key)}: ${text(item) || "-"}`).join(" · ");
+    }
+    return `${entries.length} field${entries.length === 1 ? "" : "s"}`;
+  }
   return text(value);
 }
 

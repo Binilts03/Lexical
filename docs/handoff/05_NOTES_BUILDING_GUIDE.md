@@ -56,14 +56,15 @@ The ICAI guidance expects corresponding figures for the immediately preceding re
 
 ### How the user supplies them
 
-The product supports four sources for comparative figures:
+The canonical backend recognises five valid comparative sources:
 
-1. Prior-year engagement in this system, rolled forward into the current engagement
-2. Tally or other source export that already contains prior-year data
-3. Separate prior-year file import, where supported by the backend workflow
-4. Manual prior-year entry when the system does not have a prior source
+1. `TALLY_XML`: prior-period balances contained in the accepted Tally package
+2. `EXCEL_IMPORT`: prior-period balances contained in an accepted Excel import
+3. `PRIOR_ENGAGEMENT`: an approved prior engagement rolled into the current engagement
+4. `MANUAL_ENTRY`: ledger-level prior-period balances entered by the user
+5. `ZERO_FIRST_YEAR`: nil comparatives for the entity's first financial statements
 
-If the entity is in its first year of existence, the comparative figures are zero or blank as appropriate and the UI must not turn that into an error.
+The current Sources page exposes prior-engagement roll-forward, manual entry, and first-financial-statements confirmation. Tally and Excel comparative channels are backend-supported but still need a complete frontend source-selection and lineage view. The product must not describe a separate prior-year upload as available until that workflow exists.
 
 ### How they are displayed
 
@@ -72,13 +73,9 @@ Comparative figures are displayed as:
 - Current year and prior year columns inside note tables
 - Corresponding figures on the face Balance Sheet and Statement of Profit and Loss
 - Roll-forward opening balances in notes that reconcile opening to closing movement
-- Prior-year status and source indicators in the User Data page
+- Comparative source, prior-engagement candidate, roll-forward preview, or manual ledger grid in Sources
 
-The current frontend does not expose a separate standalone "comparative input" route. Instead:
-
-- The User Data page shows the comparative source and prior-engagement linkage
-- The note editor shows note-level autofill, manual fields, and review status
-- The draft preview and final output surfaces show the derived statements that include comparative columns where applicable
+The current frontend does not expose a separate standalone comparative route. Sources owns the decision and entry because comparative figures are source evidence. Prepare shows their effect in notes and schedules, while Review and Finalise show the derived current/comparative statement columns.
 
 ### Why they matter
 
@@ -162,10 +159,12 @@ Use this rule:
 
 ### Practical frontend behavior
 
-- The User Data page shows missing required fields and prior-year linkage
-- The Note Editor shows the selected note, autofilled values, user-entered fields, and review status
-- The Draft Preview page shows whether the statements are ready for draft generation
-- The Approval & Final page shows final blockers and prevents final release until they are cleared
+- Sources shows comparative source, manual prior balances, roll-forward choices, and source diagnostics
+- Mapping shows classifications that require an accountant decision
+- Prepare shows missing required fields, the selected note, source-derived values, user-entered values, and note review status
+- Validate shows canonical hard blockers, warnings, and deterministic review findings
+- Review shows read-only statement and note readiness proof and provides the valid submission action
+- Finalise shows role/status prerequisites, signing details, final blockers, and basis-specific output actions
 
 This means the absence of data for a note is not automatically a hard block. The block appears only when the missing data is required for an applicable note or required for export readiness.
 
@@ -174,7 +173,7 @@ This means the absence of data for a note is not automatically a hard block. The
 | Situation | Product state | User action | Export impact |
 | --- | --- | --- | --- |
 | No data and note not applicable | Hidden by `applicability = false` | No entry required | No impact |
-| Note applicable but required disclosure missing | `missing_manual_fields` shown in User Data / Note Editor | Enter the missing disclosure or confirm the note is not applicable | Blocks draft only if the missing field is needed for readiness |
+| Note applicable but required disclosure missing | `missing_manual_fields` shown in Prepare | Enter the missing disclosure or record a supported applicability decision | Blocks draft only if canonical validation says the field is needed for readiness |
 | Note data present but note total does not reconcile | `validation_errors` and/or `hard_blockers` | Fix the source data, mapping, or manual schedule values | Hard block until resolved or valid reviewer override exists |
 | Mandatory export field missing | `hard_blockers` | Enter the missing export field, such as UDIN for final release | Hard block for final export |
 
@@ -399,11 +398,13 @@ Prepared from:
 
 - Trial balance
 - Bill-wise payable details when available
+- Editable creditor workings prefilled from imported bill-wise evidence
 - Manual MSME supplier disclosure input
 
 Validation:
 
 - MSME supplier disclosure requires manual input
+- The user must confirm the MSME flag because it cannot be inferred reliably from the trial balance
 - Trade payable totals reconcile to the face Balance Sheet
 
 #### Note 10: Other current liabilities
@@ -429,18 +430,23 @@ Prepared from:
 - Roll-forward opening balances
 - Current-year additions, deductions, and depreciation or amortization
 - Optional Zoho fixed asset references as review evidence only
+- Asset-level calculation rows grouped into the fixed ICAI tangible and intangible classes
+- When no asset register is imported, classified Note 11 trial-balance ledgers prefill the asset name, suggested class, any explicit rate in the ledger name, and closing-balance reference; the closing balance is never misrepresented as opening gross cost
 
 User must provide:
 
 - Asset class movements
+- Depreciation method, rate, residual value, addition/disposal dates, opening accumulated depreciation, and depreciation removed on disposal
 - Opening balances when prior year is unavailable
 - Lease tagging where applicable
+- A calculation or register reference; any manual depreciation override also requires a reason
 
 Validation:
 
 - Closing net block reconciles to the face Balance Sheet
 - Total depreciation and amortization reconciles to Note 25
 - Negative gross block is not allowed
+- A depreciation override without a reason is not releasable
 
 #### Note 12: Investments
 
@@ -477,13 +483,23 @@ Prepared from:
 Prepared from:
 
 - Stock summary data when available
-- User classification of raw materials, WIP, finished goods, stock-in-trade, stores, and others
+- The seven ICAI classes: raw materials, work-in-progress, finished goods, stock-in-trade, stores and spares, loose tools, and others with nature specified
 - Inventory valuation policy from Note 2
+- Current-period closing value and comparative-period value for each class
+
+Presentation and user workflow:
+
+- Show the ICAI Note 15 matrix first, with current and comparative reporting-date columns.
+- Show imported stock items in a separate evidence tab, grouped to the same seven classes.
+- Goods in transit is not an eighth class. Include it in the relevant class and display this instruction beside the schedule.
+- When `Others` is non-zero, require the user to specify its nature.
+- Use the canonical input path `inventory_breakup.categories.<category>.current_year/previous_year`; do not accept the former flat category object.
 
 Validation:
 
 - Closing inventory reconciles to the face Balance Sheet
 - Closing inventory also feeds Note 22
+- A user-adjusted class total reconciles to the imported stock-summary class total when that source exists
 
 #### Note 16: Trade receivables
 
@@ -492,10 +508,12 @@ Prepared from:
 - Bill-wise receivables when available
 - Manual ageing buckets when bill-wise data is unavailable
 - User flags for security and doubtful status
+- Bill-level allowance and evidence reference where the imported source does not carry collectability evidence
 
 Validation:
 
 - Total receivables reconcile to the face Balance Sheet
+- A bill-level allowance cannot exceed the related outstanding amount
 
 #### Note 17: Cash and bank balances
 
@@ -682,48 +700,199 @@ The face P and L must be driven by notes 19 to 26 and should follow the same vis
 - Keep note references stable
 - Preserve entity-specific terminology
 
+## Calculation workpapers and source-to-note traceability
+
+The ICAI Guidance Note and its illustrative workbook define the presentation and reconciliation outcome. They do not provide a complete sub-ledger calculation engine. The product therefore keeps two connected layers:
+
+1. **Supporting workings:** asset, lease, receivable, or payable rows with source references and user decisions.
+2. **ICAI note presentation:** the fixed note table derived from those rows.
+
+The backend, not the browser, recalculates the presentation totals when a note is saved. A browser preview is for immediate feedback only. The saved response is the authoritative result.
+
+### Published note proof versus preparation data
+
+Selecting a note in Prepare must display the actual financial-statement note, not a dump of backend keys. The proof contains only the note title, reporting dates, narrative disclosures, ICAI line items, current amounts, and comparative amounts. It must not display source counts, imported row arrays, validation arrays, internal visibility flags, workpaper references, or technical field names.
+
+The applicable input fields and supporting workpaper sit below the proof. After save, the backend response refreshes the proof so the user can verify the exact note produced by the entered information. If required information is still absent, show a short incompleteness message and only the fields needed to resolve it.
+
+Empty free-text fields must show a short, disclosure-specific example as placeholder text. For example, security terms should illustrate the charged asset/collateral, repayment terms should illustrate instalments, dates, and interest, and a workpaper reference should illustrate the expected document or schedule identifier. Placeholder text disappears visually when the user types and is never submitted or treated as evidence.
+
+### Entity operation decisions
+
+Use one `sells_goods` decision for sale or trading of goods. Do not ask separately whether the entity `trades_goods`; that is the same applicability fact from the user's perspective. Keep `manufactures_goods` separate because it controls manufacturing-specific material consumption and inventory movement disclosures. `has_inventory` independently controls Notes 15 and 22.
+
+### Indian date presentation
+
+All user-facing dates use `dd/mm/yyyy`, including reporting periods, comparative periods, bill due dates, asset addition/disposal dates, imports, approvals, and event history. API and persistence values remain ISO `yyyy-mm-dd`; the frontend converts only complete valid Indian-format dates at the boundary.
+
+### Why a ledger is marked for review
+
+Every mapping decision row must state all of the following in plain language:
+
+- Ledger name
+- Current-year amount and debit/credit nature
+- Proposed ICAI destination
+- Evidence used, such as Tally group, ledger-name keyword, prior-year mapping, or manual choice
+- Why that evidence is insufficient for automatic confirmation
+- Action required from the processor or reviewer
+
+Example: `Rs. 32,83,669.34 credit balance inherits its suggestion from the Tally group. Confirm the group is specific enough for Note 5 - Borrowings.` A generic label such as `medium confidence` is not an explanation.
+
+### Depreciation and amortisation workpaper
+
+The source format is the official illustrative workbook `75640asb61187a.xlsx`, sheet `Notes to BS 11`. The Guidance Note requires asset-class reconciliation of opening and closing gross and net carrying amounts, additions, disposals, adjustments, depreciation/amortisation, impairment effects, and separate identification of assets under lease. The workbook classes and fixed layout remain the presentation target.
+
+For each asset or homogeneous asset group, the product captures:
+
+| Input | Purpose |
+| --- | --- |
+| Asset name/number, tangible or intangible type, and ICAI class | Groups the row into the correct Note 11 column without renumbering or inventing classes |
+| Opening gross block and opening accumulated depreciation | Establishes the roll-forward starting point |
+| Additions and addition date | Adds cost and applies reporting-period time apportionment |
+| Deductions/disposals at cost, disposal date, and accumulated depreciation removed | Reconciles gross block and accumulated depreciation independently |
+| SLM or WDV method, annual rate, and residual value | Defines the calculation basis; the system does not infer a statutory rate |
+| Finance-lease tag | Satisfies separate identification of assets under lease within the class |
+| Working/register reference | Connects the row to the source calculation or fixed asset register |
+| Depreciation override and reason | Allows an accountant-supported amount while preserving the system calculation and rationale |
+
+The backend calculates current-year depreciation using the selected method, rate, reporting-period dates, and time-apportioned additions/disposals. It then calculates:
+
+```text
+closing gross block = opening gross block + additions - deductions
+closing accumulated depreciation = opening accumulated depreciation + charge - depreciation on disposals
+closing net block = closing gross block - closing accumulated depreciation
+```
+
+The user must split assets into separate rows when rates, methods, addition dates, or disposal dates differ. A single aggregated row with mixed rates cannot produce a defensible calculation.
+
+### Finance-lease obligation workpaper
+
+The Guidance Note presentation places long-term finance-lease obligations with borrowings, current maturities in Note 10, finance charges in Note 24, and leased assets separately within Note 11. The product captures one roll-forward per finance lease:
+
+```text
+closing obligation = opening obligation + new obligations + finance charge - lease payments
+non-current obligation = closing obligation - current maturity
+```
+
+The user supplies the effective interest rate, finance charge from the detailed lease calculation, repayment terms, and agreement/calculation reference. The product does not pretend that a single annual roll-forward replaces a payment-by-payment present-value schedule. Where the entity uses a detailed external schedule, its reference must be retained.
+
+### Trade payable workpaper
+
+Imported payable bills prefill supplier, bill reference, due date, amount, and the source channel. The user confirms the supplier and MSME status. The product derives:
+
+- Total outstanding dues of micro and small enterprises
+- Total outstanding dues of creditors other than micro and small enterprises
+- Total trade payables
+
+The separate MSMED Act disclosure remains a user confirmation because the trial balance and normal Tally bill export do not establish all statutory facts. The nil choice and all five disclosure items are mutually exclusive states, not optional decorative fields.
+
+### Trade receivable workpaper
+
+Imported receivable bills prefill customer, bill, due date, amount, and source ageing. The user confirms secured/unsecured, considered-good/doubtful, unbilled status, allowance, and evidence reference. The product groups the rows into the official Note 16 sections:
+
+- Outstanding up to six months from due date
+- Outstanding over six months from due date
+- Secured, considered good
+- Unsecured, considered good
+- Doubtful
+- Allowance for doubtful receivables
+- Unbilled receivables
+
+### Workpaper decision matrix
+
+| Situation | User experience | Validation result |
+| --- | --- | --- |
+| Imported supporting rows exist | Prefill rows and label their source; require confirmation of judgement fields | No block merely because a row was imported |
+| No supporting file but the note can be prepared manually | Show an empty workpaper and the required fields | No import hard block; final release depends on note completeness and reconciliation |
+| Applicable balance has no schedule/workpaper | Link the blocker directly to the relevant note tab | Final-release hard block |
+| Workpaper total differs from the classified ledger balance | Show source total, calculated total, and difference | Hard block unless that validation code explicitly permits reviewer override |
+| Calculated depreciation is overridden without a reason | Keep both calculated and entered values visible | Hard block until a reason is entered |
+| Asset deductions exceed available gross block | Identify the exact asset row | Hard block; cannot be overridden as a presentation choice |
+| Receivable allowance exceeds the bill balance | Identify the exact customer/bill row | Hard block |
+| Finance-lease current maturity exceeds closing obligation | Identify the exact lease row | Hard block |
+| Note or working is genuinely not applicable | User records N/A at applicability level with an entity-specific reason | No note-data block; fixed note number remains reserved |
+
 ## Frontend page map
 
-The current frontend is a single workbench with public entry screens and authenticated sections. The "pages" below are the actual user-facing surfaces the product exposes today.
+The frontend must expose the accounting workflow rather than mirror backend modules. Pages are divided into firm-level work and a seven-stage engagement file.
 
 ### Public entry pages
 
 | Page | Need | Use | Relevance |
 | --- | --- | --- | --- |
-| Login | Authenticate an existing firm user | Enter email and password to restore the workspace session | Entry point for returning users and the only path to the authenticated workbench |
-| Signup | Create the first workspace and engagement | Capture firm details, first client, statement basis, and optional reviewer | Initial setup path that creates the tenant, users, entity, and first engagement |
+| Login | Authenticate a firm user | Enter credentials and restore the last authorised engagement with canonical backend state | Returning users must resume real work rather than an empty shell |
+| Signup | Create the first firm, client, users, and engagement | Capture firm details, statement basis, period, and reviewer requirement | Establishes the tenant and first accountable workflow |
 
-### Authenticated workflow pages
-
-| Page | Need | Use | Relevance |
-| --- | --- | --- | --- |
-| Data Ingestion | Bring source accounting data into the engagement | Upload Tally XML or import from Zoho Books, review import status, inspect the trial balance, and see the preprocessing notice | This is the source-of-truth intake screen; without it no notes or statements can be prepared |
-| User Data | Collect manual note data and compare prior-year linkage | Review missing fields, inspect prior-year comparative source, open a note, enter manual disclosure data, and submit or approve notes | This is where the user fills all disclosures the trial balance cannot provide and confirms note-level content |
-| Draft Preview | Check statement readiness and produce reviewable output | Review the draft Balance Sheet, P&L, and Cash Flow readiness, inspect note previews, confirm NCE format where needed, and generate draft exports | This is the gate before reviewer submission; it proves the statements are complete enough for review |
-| Approval & Final | Complete reviewer sign-off and final release | Return the draft with comments, approve the draft, enter signing details, generate final exports, and produce the MRL | This is the final compliance and release screen; no final output should be possible without it |
-
-### Workbench section pages
+### Firm-level pages
 
 | Page | Need | Use | Relevance |
 | --- | --- | --- | --- |
-| Dashboard | At-a-glance progress | Show backend status, client count, active engagement, and workflow status | A navigation summary, not a data-entry surface |
-| Clients | Pick and open engagements | List client engagements with status, period, processor, reviewer, and open action | Operational list for managing multiple client engagements |
-| Documents | Inspect generated files | Show generated draft and final outputs for the active engagement | File registry for exported work product |
-| My Tasks | Identify manual work outstanding | Show notes and disclosures that still need processor input | The work queue for the preparer |
-| Review Points | Resolve classification and validation items | Show review findings, low-confidence classifications, and override/approval controls | The main triage screen for uncertainty and exceptions |
-| Approvals | Check reviewer state | Show workflow submission and reviewer approval status and open the approval workflow | A lightweight status and navigation page for approval control |
-| Reports | Review generated outputs | Show the same generated file history in report-oriented language | Reporting view of exported deliverables |
-| Settings | Configure runtime and templates | Show billing state, access state, and firm template text for policies, note wording, signature block, and grouping preferences | Administrative configuration surface for firm-level defaults |
+| Dashboard | Identify portfolio attention | Show engagements needing mapping, information, review, or finalisation | Useful only when it drives work; decorative metrics are not relevant |
+| Clients | Manage permanent entity context | Open entity records and their financial-year engagements | Separates permanent client facts from annual preparation work |
+| Engagements | Enter or resume a preparation file | Select the client, period, basis, processor, reviewer, status, and next action | Primary operational register for a multi-client firm |
+| My Tasks | Find assigned work | Deep-link to missing note fields, mapping reviews, validations, and comments | Reduces searching through every note |
+| Outputs | Find generated deliverables | Inspect version, mode, basis, source revision, integrity state, and download | Replaces duplicated Documents and Reports pages |
+| Settings | Administer the firm | Manage team, roles, templates, integrations, terminology, and subscription | Firm controls must not be mixed into an engagement note form |
 
-### Persistent surfaces
+### Engagement workflow
+
+| Stage | Need | User activity | Product responsibility |
+| --- | --- | --- | --- |
+| Setup | Define what is being prepared | Confirm entity, period, Actual/Provisional/Projected basis, framework, rounding, assignments, first-year status, MSME facts, operations, and cash-flow choice | Persist authoritative preparation and applicability facts and explain downstream impact |
+| Sources | Establish trustworthy current and comparative data | Import Tally, Zoho, Excel/CSV, package schedules, link a prior engagement, or enter manual comparatives | Preserve every source, role, version, hash, period, and lineage; never alter accounting meaning |
+| Mapping | Decide where every ledger belongs | Review unmapped or low-confidence ledgers, rationale, balances, comparative mapping, and overrides | Ensure no ledger disappears and every classification is confirmed or escalated |
+| Prepare | Build the statements and notes | Complete policies, note schedules, cash flow, manual disclosures, projected assumptions, and provisional adjustments | Derive what can be derived; ask only for facts the source cannot provide |
+| Validate | Test the current revision | Resolve reconciliations, hard blockers, warnings, stale decisions, and permitted overrides | Name the exact gate effect and link each issue to its corrective field |
+| Review | Record independent review | Submit a revision, discuss findings, return or approve notes/sections, and approve the engagement | Enforce role and lifecycle rules and retain a complete event history |
+| Finalise | Authorise and release outputs | Complete signatories and UDIN, review final blockers, prepare MRL, generate outputs, and inspect versions | Generate final output only from approved canonical state and retain integrity metadata |
+
+### Persistent workbench surfaces
 
 | Surface | Need | Use | Relevance |
 | --- | --- | --- | --- |
-| Engagement Setup drawer | Change the active client context | Create or load an engagement, assign processor/reviewer, and confirm setup data | It controls which engagement every workflow page is editing |
-| Client rail | Fast context switching | Show client forms and existing engagements while keeping the current page open | The always-available workspace control for multi-client firms |
-| Stage tabs | Move through the preparation lifecycle | Switch between Data Ingestion, User Data, Draft Preview, and Approval & Final | The main workflow navigation for the authenticated engagement |
+| Engagement context bar | Prevent cross-client mistakes | Keep client, period, basis, status, processor, and reviewer visible | The user must always know which financial statements are being changed |
+| Seven-stage navigation | Move without losing context | Open Setup through Finalise directly and show open-item counts | A blocker must not trap the user away from the field needed to fix it |
+| Working-paper index | Replace giant note lists | Group notes and statements by needs input, review, ready, and not applicable | One authoritative index prevents duplicate editing surfaces |
+| Evidence inspector | Prove every material amount | Show source, ledger, mapping, calculation, validation, comment, and history | Accuracy and review depend on traceability, not visual confidence |
+| Lifecycle action bar | Prevent invalid transitions | Present the one valid save, submit, return, approve, reopen, or export action with prerequisites | The frontend must not send actions known to violate backend state or role |
 
-The page map matters because engineers should not treat every screen as equal. Some are entry points, some are workflow gates, and some are administrative or informational views.
+### Basis-specific workflow
+
+| Basis | User must provide | Product must do |
+| --- | --- | --- |
+| Actual | Finalised and reconciled reporting-period balances | Apply the normal finalisation gate and actual statement titles |
+| Provisional | Reconciled provisional balances and known outstanding year-end adjustments | Retain the provisional limitation in draft and final output; never label it actual |
+| Projected | Projected balances, assumptions, horizon, and preparation method | Retain the projection limitation, distinguish assumptions from achieved results, and never invent assumptions |
+
+Draft/final is separate from the basis. A final provisional statement is still provisional, and a final projected statement is still projected.
+
+#### Implemented basis-evidence contract
+
+The frontend saves basis evidence through `PUT /engine/engagements/{engagement_id}/state` under `basis_details`. The backend normalises it into the authoritative engagement state; it must never remain only in React state.
+
+| Basis | Canonical object | Fields collected from the user |
+| --- | --- | --- |
+| Actual | `basis_details.actual` | `balances_finalised`, `reconciliation_reference` |
+| Provisional | `basis_details.provisional` | `adjustment_status` (`NONE` or `OUTSTANDING`), `outstanding_adjustments`, `limitation_statement` |
+| Projected | `basis_details.projected` | `projection_horizon`, `methodology`, `assumptions`, `limitation_statement` |
+
+These fields document management inputs; they do not authorise the product to invent adjustments, assumptions, or reconciliations. If the basis changes before source import, the frontend must show and save the corresponding evidence object. After source import, period and basis changes are blocked to protect lineage.
+
+### Product workflow decision matrix
+
+| Situation | UI treatment | User action | Gate effect |
+| --- | --- | --- | --- |
+| No source data | Explain accepted sources and required preprocessing | Import or link a source | Prepare remains unavailable only where the backend requires source data |
+| No note data and applicability undecided | Show `Applicability decision required` | Confirm relevant entity facts or provide a reasoned N/A assertion | Not automatically a hard block |
+| Backend confirms note is not applicable | Move to collapsed Not applicable group with reason | No note entry required | No block; fixed note number remains reserved |
+| Applicable note lacks required information | Show exact missing fields and affected note | Enter the information | Blocks only the gate identified by canonical validation |
+| Note total does not reconcile | Show calculation, difference, source, and affected face line | Correct source, mapping, or schedule | Hard block for the named gate unless an allowed reviewer override exists |
+| Comparative missing for a non-first-year entity | Show comparative source decision | Link, import, or enter comparatives | Blocks review submission when canonical validation requires comparatives |
+| Comparative absent for first financial statements | Show `No comparative: first financial statements` | Confirm first-year status | No block |
+| Invalid lifecycle action | Keep action disabled with prerequisite | Complete the prerequisite or use an authorised role | No HTTP request is sent |
+| Source changes after review | Mark dependent decisions and approvals stale | Revalidate and resubmit affected work | Blocks the affected approval or output gate |
+
+The page map matters because engineers should not treat every screen as equal. Setup and Sources establish facts, Prepare creates working papers, Validate proves them, Review records independent decisions, and Finalise releases immutable output.
 
 ## Practical build order for engineers
 

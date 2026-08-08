@@ -922,7 +922,6 @@ def _apply_preparation_profile_visibility(workbook, profile: dict, notes: dict) 
         statement.row_dimensions[13].hidden = True
     if (
         operations.get("sells_goods") is False
-        and operations.get("trades_goods") is False
         and operations.get("manufactures_goods") is False
         and _amount(notes["note_21"].get("total_cy")) == 0
     ):

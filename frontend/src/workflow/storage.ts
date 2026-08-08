@@ -15,6 +15,7 @@ export function persistFirm(firm: FirmProfile) {
     adminEmail: firm.adminEmail,
     adminName: firm.adminName,
     firmName: firm.firmName,
+    role: firm.role,
     tenantId: firm.tenantId,
     userId: firm.userId,
   };

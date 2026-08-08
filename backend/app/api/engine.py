@@ -216,7 +216,6 @@ class ZohoAuthorizeUrlResponse(BaseModel):
 
 
 class ZohoCallbackImportRequest(BaseModel):
-    tenant_id: UUID | None = None  # deprecated shim; derived from the auth token
     engagement_id: UUID
     organization_id: str
     code: str
@@ -379,9 +378,8 @@ def zoho_authorize_url(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
     accounts_base_url: Annotated[str | None, Query()] = None,
-    tenant_id: UUID | None = None,
 ) -> ZohoAuthorizeUrlResponse:
-    tenant_id = resolve_tenant_id(current_user, tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     settings = get_settings()
     config = _zoho_oauth_config(settings)
     state = str(uuid4())
@@ -417,7 +415,7 @@ def zoho_callback_import(
     storage: Annotated[ObjectStorage, Depends(get_engine_object_storage)],
     http_client: Annotated[httpx.Client, Depends(get_zoho_http_client)],
 ) -> ZohoConnectedImportResponse:
-    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     require_preparer_action(
         session,
         tenant_id=tenant_id,

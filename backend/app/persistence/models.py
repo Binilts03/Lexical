@@ -205,6 +205,7 @@ class Engagement(Base):
     assigned_reviewer_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.user_id"))
     approved_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.user_id"))
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    is_active: Mapped[bool] = mapped_column(default=True, server_default="true")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

@@ -8,6 +8,7 @@ export interface ClientEngagement {
   constitution: string;
   engagementId: string;
   entityId: string;
+  isActive?: boolean;
   periodEnd: string;
   periodStart: string;
   processorId?: string;
@@ -25,6 +26,7 @@ export interface FirmProfile {
   adminName: string;
   adminPassword: string;
   firmName: string;
+  role: string;
   tenantId: string;
   userId: string;
 }
@@ -63,21 +65,22 @@ export const emptyFirm: FirmProfile = {
   adminName: "",
   adminPassword: "",
   firmName: "",
+  role: "",
   tenantId: "",
   userId: "",
 };
 
 export const defaultClientForm = {
+  address: "",
   clientName: "",
   constitution: "PROPRIETORSHIP",
-  engagementCode: "",
+  entityId: "",
   natureOfBusiness: "",
-  notes: "",
+  pan: "",
   periodEnd: "2026-03-31",
   periodLabel: "FY 2025-26",
   periodStart: "2025-04-01",
   statementBasis: "ACTUAL" as StatementBasis,
-  workingDirectory: "",
 };
 
 export const statementBasisOptions: Array<[StatementBasis, string]> = [
@@ -131,6 +134,8 @@ export function reportingFrameworkLabel(state: EngagementState | null) {
 }
 
 export const defaultTeamForm = {
+  processorId: "",
+  reviewerId: "",
   reviewerEmail: "",
   reviewerName: "",
   reviewerPassword: "",
@@ -171,8 +176,8 @@ export function clientConfig(
 }
 
 export function canCreateClient(firm: FirmProfile, clientForm: typeof defaultClientForm, teamForm: typeof defaultTeamForm) {
-  const clientReady = Boolean(clientForm.clientName && clientForm.constitution && clientForm.periodStart && clientForm.periodEnd);
-  const reviewerReady = !teamForm.reviewerRequired || Boolean(teamForm.reviewerName && teamForm.reviewerEmail && teamForm.reviewerPassword);
+  const clientReady = Boolean((clientForm.entityId || clientForm.clientName) && clientForm.constitution && clientForm.periodStart && clientForm.periodEnd);
+  const reviewerReady = !teamForm.reviewerRequired || Boolean(teamForm.reviewerId || (teamForm.reviewerName && teamForm.reviewerEmail && teamForm.reviewerPassword));
   if (firm.tenantId && firm.userId) return Boolean(clientReady && reviewerReady);
 
   const firmReady = Boolean(firm.tenantId || (firm.firmName && firm.adminName && firm.adminEmail));
@@ -196,9 +201,19 @@ export function financialYearLabel(start: string, end: string) {
 
 export function displayDate(value: string) {
   if (!value) return "";
-  const [year, month, day] = value.split("-");
-  const monthName = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][Number(month) - 1] ?? month;
-  return `${day} ${monthName} ${year}`;
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  if (!match) return value;
+  return `${match[3]}/${match[2]}/${match[1]}`;
+}
+
+export function normaliseIndianDateInput(value: string) {
+  const trimmed = value.trim();
+  const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(trimmed);
+  if (!match) return trimmed;
+  const [, day, month, year] = match;
+  const parsed = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
+  if (parsed.getUTCFullYear() !== Number(year) || parsed.getUTCMonth() !== Number(month) - 1 || parsed.getUTCDate() !== Number(day)) return trimmed;
+  return `${year}-${month}-${day}`;
 }
 
 export function sourceProcessed(state: EngagementState | null) {

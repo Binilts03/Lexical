@@ -132,7 +132,7 @@ def test_manual_classification_override_is_audited_and_updates_confirmation() ->
         tenant_id=tenant_id,
         engagement_id=engagement_id,
         ledger_id=ledger.ledger_id,
-        reviewer_id=user_id,
+        changed_by=user_id,
         icai_note="NOTE_18_OTHER_CURRENT_ASSETS",
         icai_subclassification="OTHER_ADVANCES",
         reason="Reviewed supporting schedule.",
@@ -141,10 +141,11 @@ def test_manual_classification_override_is_audited_and_updates_confirmation() ->
     assert classification.icai_note == "NOTE_18_OTHER_CURRENT_ASSETS"
     assert classification.icai_subclassification == "OTHER_ADVANCES"
     assert classification.classification_source == "USER_MANUAL"
-    assert classification.confirmed is True
-    assert classification.reviewed_by == user_id
+    assert classification.confirmed is False
+    assert classification.requires_review is True
+    assert classification.reviewed_by is None
     assert classification.override_reason == "Reviewed supporting schedule."
-    assert classification.reviewed_at is not None
+    assert classification.reviewed_at is None
 
 
 def test_classification_override_invalidates_affected_note_review_approvals() -> None:
@@ -192,7 +193,7 @@ def test_classification_override_invalidates_affected_note_review_approvals() ->
         tenant_id=tenant_id,
         engagement_id=engagement_id,
         ledger_id=ledger.ledger_id,
-        reviewer_id=user_id,
+        changed_by=user_id,
         icai_note="NOTE_18_OTHER_CURRENT_ASSETS",
         icai_subclassification="OTHER_ADVANCES",
         reason="Cash ledger was reclassified after review.",
@@ -244,7 +245,7 @@ def test_manual_classification_balance_refresh_invalidates_note_review_approval(
         tenant_id=tenant_id,
         engagement_id=engagement_id,
         ledger_id=ledger.ledger_id,
-        reviewer_id=user_id,
+        changed_by=user_id,
         icai_note="NOTE_18_OTHER_CURRENT_ASSETS",
         icai_subclassification="OTHER_ADVANCES",
         reason="Manual classification from source schedule.",
