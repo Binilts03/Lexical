@@ -7,9 +7,11 @@
 | Contribution and review workflow | [../CONTRIBUTING.md](../CONTRIBUTING.md) |
 | Security reporting and sensitive areas | [../SECURITY.md](../SECURITY.md) |
 | System architecture and module boundaries | [ARCHITECTURE.md](ARCHITECTURE.md) |
+| End-to-end accountant workflow | [end-to-end-user-flow.md](end-to-end-user-flow.md) |
 | Product requirements and output rules | [handoff/00_MASTER_PRD.md](handoff/00_MASTER_PRD.md) |
 | Data import contract | [handoff/03_DATA_IMPORT_SPECIFICATION.md](handoff/03_DATA_IMPORT_SPECIFICATION.md) |
 | Note applicability | [handoff/04_NOTE_APPLICABILITY_MATRIX.md](handoff/04_NOTE_APPLICABILITY_MATRIX.md) |
+| Notes building guide | [handoff/05_NOTES_BUILDING_GUIDE.md](handoff/05_NOTES_BUILDING_GUIDE.md) |
 | Backend/frontend workbench contract | [BACKEND_WORKBENCH_CONTRACT.md](BACKEND_WORKBENCH_CONTRACT.md) |
 | Local development and verification | [../.agents/skills/dev-local/SKILL.md](../.agents/skills/dev-local/SKILL.md), [../e2e/README.md](../e2e/README.md) |
 | Production deployment | [../README.md](../README.md), [deployment-vercel-supabase.md](deployment-vercel-supabase.md) |
