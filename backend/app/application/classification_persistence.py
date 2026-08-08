@@ -267,12 +267,12 @@ def apply_classification_override(
     tenant_id: UUID,
     engagement_id: UUID,
     ledger_id: UUID,
-    reviewer_id: UUID,
+    changed_by: UUID,
     icai_note: str,
     icai_subclassification: str | None,
     reason: str,
 ) -> LedgerClassification:
-    _validate_reviewer(session, tenant_id=tenant_id, reviewer_id=reviewer_id)
+    _validate_actor(session, tenant_id=tenant_id, actor_id=changed_by)
     classification = _classification_for_ledger(
         session,
         tenant_id=tenant_id,
@@ -287,22 +287,30 @@ def apply_classification_override(
     classification.icai_subclassification = icai_subclassification
     classification.confidence = ClassificationConfidence.HIGH
     classification.classification_source = ClassificationSource.USER_MANUAL
-    classification.confirmed = True
-    classification.requires_review = False
+    classification.confirmed = False
+    classification.requires_review = True
     classification.override_reason = reason
-    classification.reviewed_by = reviewer_id
-    classification.reviewed_at = datetime.now(UTC)
+    classification.reviewed_by = None
+    classification.reviewed_at = None
     if previous_note != icai_note or previous_subclassification != icai_subclassification:
         _invalidate_review_after_classification_change(
             session,
             tenant_id=tenant_id,
             engagement_id=engagement_id,
-            actor_id=reviewer_id,
+            actor_id=changed_by,
             note_numbers=_affected_note_numbers(previous_note, icai_note),
         )
     session.commit()
     session.refresh(classification)
     return classification
+
+
+def _validate_actor(session: Session, *, tenant_id: UUID, actor_id: UUID) -> None:
+    actor = session.scalar(
+        select(User).where(User.user_id == actor_id, User.tenant_id == tenant_id)
+    )
+    if actor is None:
+        raise DomainValidationError("User does not belong to tenant.")
 
 
 def _validate_reviewer(session: Session, *, tenant_id: UUID, reviewer_id: UUID) -> None:

@@ -4,8 +4,8 @@ from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.api.auth import get_current_user, resolve_tenant_id
@@ -41,10 +41,11 @@ class PreparationOwnershipProfileRequest(BaseModel):
 
 
 class PreparationOperationsProfileRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     sells_goods: bool | None = None
     provides_services: bool | None = None
     has_inventory: bool | None = None
-    trades_goods: bool | None = None
     manufactures_goods: bool | None = None
 
 
@@ -63,7 +64,6 @@ class ComparativeBalancesRequest(BaseModel):
 
 
 class EngagementStateUpdateRequest(BaseModel):
-    tenant_id: UUID | None = None  # deprecated shim; derived from the auth token
     comparative_source: str | None = None
     comparative_balances: ComparativeBalancesRequest | None = None
     rounding_basis: str | None = None
@@ -78,23 +78,21 @@ class EngagementStateUpdateRequest(BaseModel):
     msme_exemptions_availed: list[str] | None = None
     preparation_profile: PreparationProfileRequest | None = None
     firm_templates: dict | None = None
+    basis_details: dict | None = None
     note_1: dict = Field(default_factory=dict)
     note_2: dict = Field(default_factory=dict)
     schedules: dict = Field(default_factory=dict)
 
 
 class RollForwardRequest(BaseModel):
-    tenant_id: UUID | None = None  # deprecated shim; derived from the auth token
     prior_engagement_id: UUID
 
 
 class NoteReviewRequest(BaseModel):
-    tenant_id: UUID | None = None  # deprecated shim; derived from the auth token
     comment: str | None = None
 
 
 class ValidationOverrideRequest(BaseModel):
-    tenant_id: UUID | None = None  # deprecated shim; derived from the auth token
     reason: str
 
 
@@ -107,9 +105,8 @@ def get_engagement_state(
     engagement_id: UUID,
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
-    tenant_id: Annotated[UUID | None, Query()] = None,
 ) -> dict:
-    tenant_id = resolve_tenant_id(current_user, tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     require_engagement_participant(
         session,
         tenant_id=tenant_id,
@@ -134,7 +131,7 @@ def submit_note_for_review(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
-    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     require_preparer_action(
         session,
         tenant_id=tenant_id,
@@ -167,7 +164,7 @@ def approve_note_review(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
-    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     require_reviewer_action(
         session,
         tenant_id=tenant_id,
@@ -200,7 +197,7 @@ def return_note_review(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
-    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     require_reviewer_action(
         session,
         tenant_id=tenant_id,
@@ -236,7 +233,7 @@ def submit_note_section_for_review(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
-    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     require_preparer_action(
         session,
         tenant_id=tenant_id,
@@ -271,7 +268,7 @@ def approve_note_section_review(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
-    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     require_reviewer_action(
         session,
         tenant_id=tenant_id,
@@ -306,7 +303,7 @@ def return_note_section_review(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
-    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     require_reviewer_action(
         session,
         tenant_id=tenant_id,
@@ -340,7 +337,7 @@ def override_validation(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
-    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     require_reviewer_action(
         session,
         tenant_id=tenant_id,
@@ -372,9 +369,8 @@ def get_roll_forward_candidates(
     engagement_id: UUID,
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
-    tenant_id: Annotated[UUID | None, Query()] = None,
 ) -> PriorEngagementCandidatesResponse:
-    tenant_id = resolve_tenant_id(current_user, tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     require_engagement_participant(
         session,
         tenant_id=tenant_id,
@@ -402,7 +398,7 @@ def preview_roll_forward_state(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
-    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     require_engagement_participant(
         session,
         tenant_id=tenant_id,
@@ -432,7 +428,7 @@ def roll_forward_state(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
-    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     require_preparer_action(
         session,
         tenant_id=tenant_id,
@@ -464,7 +460,7 @@ def update_engagement_state(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
-    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     require_preparer_action(
         session,
         tenant_id=tenant_id,
@@ -505,6 +501,7 @@ def update_engagement_state(
                     else None
                 ),
                 firm_templates=payload.firm_templates,
+                basis_details=payload.basis_details,
                 note_1=payload.note_1,
                 note_2=payload.note_2,
                 schedules=payload.schedules,

@@ -1,6 +1,6 @@
 import type { Stage } from "./workflow/model";
 
-export type AppSection = "dashboard" | "clients" | "engagements" | "documents" | "tasks" | "review-points" | "approvals" | "reports" | "settings";
+export type AppSection = "dashboard" | "clients" | "engagements" | "mapping" | "validation" | "settings";
 export type PublicPage = "login" | "signup";
 export type AppRoute = { publicPage: PublicPage | null; section: AppSection; stage: Stage };
 
@@ -12,15 +12,12 @@ export const stagePaths: Record<Stage, string> = {
 };
 
 export const sectionPaths: Record<AppSection, string> = {
-  approvals: "/approvals",
   clients: "/clients",
   dashboard: "/dashboard",
-  documents: "/documents",
   engagements: stagePaths["Data Ingestion"],
-  reports: "/reports",
-  "review-points": "/review-points",
+  mapping: "/mapping",
   settings: "/settings",
-  tasks: "/tasks",
+  validation: "/validation",
 };
 
 export function isKnownPath(pathname: string) {

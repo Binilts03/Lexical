@@ -182,7 +182,9 @@ def test_export_api_generates_management_representation_letter_from_state() -> N
     assert state is not None
     notes_json = dict(state.notes_json or {})
     schedules = dict(notes_json.get("schedules", {}))
-    schedules["note_15"] = {"inventory_breakup": {"finished_goods": 25000}}
+    schedules["note_15"] = {
+        "inventory_breakup": {"categories": {"finished_goods": {"current_year": 25000}}}
+    }
     schedules["note_28"] = {
         "related_party_details": {
             "applicable": True,
@@ -1483,7 +1485,7 @@ def test_export_api_generates_draft_pdf_by_converting_draft_workbook(monkeypatch
     assert "Sign-off details" in workbook_text
 
 
-def test_final_export_requires_reviewer_or_firm_admin_role() -> None:
+def test_final_export_requires_engagement_participation() -> None:
     session = _session()
     tenant_id, _user, engagement_id = _seed_exportable_engagement(session)
     processor = User(
@@ -1517,7 +1519,7 @@ def test_final_export_requires_reviewer_or_firm_admin_role() -> None:
         app.dependency_overrides.clear()
 
     assert response.status_code == 403
-    assert "reviewer" in response.json()["detail"]
+    assert "participants" in response.json()["detail"]
     assert storage.objects == {}
 
 
@@ -1638,7 +1640,6 @@ def _seed_exportable_engagement(
                         "sells_goods": False,
                         "provides_services": False,
                         "has_inventory": False,
-                        "trades_goods": False,
                         "manufactures_goods": False,
                     },
                 },

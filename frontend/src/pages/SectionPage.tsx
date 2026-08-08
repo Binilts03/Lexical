@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import type { BillingPlanCode, BillingStatusResponse, ClassificationMapping, ClassificationOverridePayload, EngagementState, GeneratedExportState, ReviewFinding } from "../api/types";
+import type { BillingPlanCode, BillingStatusResponse, ClassificationMapping, ClassificationOverridePayload, EngagementState, EntityResponse, ReviewFinding, UserResponse } from "../api/types";
 import type { ClientEngagement, Stage } from "../workflow/model";
-import { periodLabel } from "../workflow/model";
+import { constitutionOptions, periodLabel, statementBasisLabel } from "../workflow/model";
 import type { manualFieldIssues } from "../workflow/notes";
 import type { AppSection } from "../routes";
 import { humanize } from "../workflow/format";
@@ -12,44 +12,76 @@ type TextAreaValueEvent = { currentTarget: { value: string } };
 interface SectionPageProps {
   activeClient: ClientEngagement | null;
   activeSection: AppSection;
+  archivedClients: ClientEngagement[];
   backendStatus: BackendStatus;
   billing: BillingStatusResponse | null;
   busy: boolean;
   clients: ClientEngagement[];
-  exports: GeneratedExportState[];
+  entities: EntityResponse[];
+  canPrepare: boolean;
+  canReview: boolean;
   manualIssues: ReturnType<typeof manualFieldIssues>;
   onApproveClassification: (ledgerId: string, reason: string) => Promise<void>;
+  onArchiveEngagement: (engagementId: string) => Promise<void>;
+  onRestoreEngagement: (engagementId: string) => Promise<void>;
+  onCreateTeamUser: (payload: { email: string; name: string; password?: string; role: "processor" | "reviewer" }) => Promise<void>;
   onLoadClient: (engagementId?: string) => Promise<void>;
+  onOpenManualIssue: (noteKey: string, field?: string) => void;
+  onOpenSection: (section: AppSection) => void;
   onOpenWorkflow: (stage: Stage) => void;
+  onOpenSetup: () => void;
   onOverrideClassification: (ledgerId: string, payload: ClassificationOverridePayload) => Promise<void>;
+  onOverrideValidation: (code: string, reason: string) => Promise<void>;
   onSaveFirmTemplates: (templates: Record<string, string>) => Promise<void>;
   onStartPayment: (plan: BillingPlanCode) => Promise<void>;
   onSelectClient: (engagementId: string) => void;
+  onUpdateAssignment: (engagementId: string, processorId: string | null, reviewerId: string | null) => Promise<void>;
+  onUpdateEntity: (entityId: string, payload: Partial<Pick<EntityResponse, "name" | "constitution" | "nature_of_business" | "pan" | "address" | "is_active">>) => Promise<void>;
+  onUpdateTeamUser: (userId: string, payload: { name?: string; role?: string; is_active?: boolean }) => Promise<void>;
   reviewPointCount: number;
   state: EngagementState | null;
+  users: UserResponse[];
 }
 
 export function SectionPage({
   activeClient,
   activeSection,
+  archivedClients,
   backendStatus,
   billing,
   busy,
   clients,
-  exports,
+  entities,
+  canPrepare,
+  canReview,
   manualIssues,
   onApproveClassification,
+  onArchiveEngagement,
+  onRestoreEngagement,
+  onCreateTeamUser,
   onLoadClient,
+  onOpenManualIssue,
+  onOpenSection,
   onOpenWorkflow,
+  onOpenSetup,
   onOverrideClassification,
+  onOverrideValidation,
   onSaveFirmTemplates,
   onStartPayment,
   onSelectClient,
+  onUpdateAssignment,
+  onUpdateEntity,
+  onUpdateTeamUser,
   reviewPointCount,
   state,
+  users,
 }: SectionPageProps) {
   const [classificationForms, setClassificationForms] = useState<Record<string, { icaiNote: string; reason: string; subclassification: string }>>({});
+  const [mappingQuery, setMappingQuery] = useState("");
+  const [mappingView, setMappingView] = useState<"decisions" | "all">("decisions");
   const [firmTemplates, setFirmTemplates] = useState<Record<string, string>>(state?.firm_templates ?? {});
+  const [validationOverride, setValidationOverride] = useState({ code: "", reason: "" });
+  const [teamDraft, setTeamDraft] = useState({ email: "", name: "", password: "", role: "processor" as "processor" | "reviewer" });
 
   useEffect(() => {
     setFirmTemplates(state?.firm_templates ?? {});
@@ -70,11 +102,13 @@ export function SectionPage({
           <FactCard label="Workflow status" value={statusLabel(state?.workflow?.status ?? state?.meta.status)} />
         </div>
         <div className="panel">
-          <h3>Next actions</h3>
-          <div className="action-row">
-            <button className="primary" onClick={() => onOpenWorkflow("Data Ingestion")} type="button">Open data ingestion</button>
-            <button onClick={() => onOpenWorkflow("User Data")} type="button">Open user data</button>
-            <button onClick={() => onOpenWorkflow("Draft Preview")} type="button">Open draft preview</button>
+          <h3>Action queue</h3>
+          <p className="muted">Each item opens the page and input needed to resolve it.</p>
+          <div className="dashboard-action-list">
+            {manualIssues.slice(0, 8).map((issue) => <button key={issue.code} onClick={() => onOpenManualIssue(issue.noteKey, issue.field)} type="button"><span>{issue.message}</span><strong>Enter information</strong></button>)}
+            {reviewPointCount ? <button onClick={() => onOpenSection("validation")} type="button"><span>{reviewPointCount} validation check{reviewPointCount === 1 ? "" : "s"} need attention.</span><strong>Review checks</strong></button> : null}
+            {!state?.source_data.trial_balance_summary.ledger_count ? <button onClick={() => onOpenWorkflow("Data Ingestion")} type="button"><span>No source balances have been imported.</span><strong>Import balances</strong></button> : null}
+            {!manualIssues.length && !reviewPointCount && state?.source_data.trial_balance_summary.ledger_count ? <p className="empty-state">No immediate actions. Continue to Review when preparation is complete.</p> : null}
           </div>
         </div>
       </section>
@@ -84,105 +118,93 @@ export function SectionPage({
   if (activeSection === "clients") {
     return (
       <section className="section-page" aria-label="Clients">
-        <PageTitle title="Clients" description="Client engagements available for this firm." />
-        <div className="panel">
-          <table className="compact-table" aria-label="Client engagements">
-            <thead>
-              <tr>
-                <th>Client</th>
-                <th>Period</th>
-                <th>Processor</th>
-                <th>Reviewer</th>
-                <th>Status</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {clients.map((client) => (
-                <tr key={client.engagementId}>
-                  <td>{client.clientName}</td>
-                  <td>{periodLabel(client)}</td>
-                  <td>{client.processorName || "Unassigned"}</td>
-                  <td>{client.reviewerName || "Not required"}</td>
-                  <td>{statusLabel(client.status, "Draft")}</td>
-                  <td>
-                    <button
-                      onClick={() => {
-                        onSelectClient(client.engagementId);
-                        void onLoadClient(client.engagementId);
-                      }}
-                      type="button"
-                    >
-                      Open
-                    </button>
-                  </td>
-                </tr>
-              ))}
-              {!clients.length ? (
-                <tr>
-                  <td colSpan={6}>No clients found. Add a client in Engagement Setup.</td>
-                </tr>
-              ) : null}
-            </tbody>
-          </table>
+        <PageTitle title="Clients" description="Maintain legal entity details, reporting periods, and accountable team assignments." />
+        <ClientManagement
+          busy={busy}
+          archivedClients={archivedClients}
+          clients={clients}
+          entities={entities}
+          onArchiveEngagement={onArchiveEngagement}
+          onRestoreEngagement={onRestoreEngagement}
+          onLoadClient={onLoadClient}
+          onOpenSetup={onOpenSetup}
+          onSelectClient={onSelectClient}
+          onUpdateAssignment={onUpdateAssignment}
+          onUpdateEntity={onUpdateEntity}
+          users={users}
+        />
+      </section>
+    );
+  }
+
+  if (activeSection === "mapping") {
+    const mappings = state?.classification.mappings ?? [];
+    const decisionCount = mappings.filter((item) => item.requires_review || !item.confirmed).length;
+    const visibleMappings = mappings.filter((item) => {
+      const matchesView = mappingView === "all" || item.requires_review || !item.confirmed;
+      const matchesQuery = !mappingQuery.trim() || `${item.ledger_name} ${item.icai_note}`.toLowerCase().includes(mappingQuery.trim().toLowerCase());
+      return matchesView && matchesQuery;
+    });
+    return (
+      <section className="section-page" aria-label="Ledger mapping">
+        <PageTitle title="Ledger mapping" description={`${mappings.length} imported ledger${mappings.length === 1 ? "" : "s"}. ${decisionCount} need${decisionCount === 1 ? "s" : ""} a decision. Select any row to correct an incorrect mapping.`} />
+        <div className="mapping-toolbar">
+          <div className="mapping-view-switch" aria-label="Mapping view">
+            <button aria-pressed={mappingView === "decisions"} onClick={() => setMappingView("decisions")} type="button">Needs decision <span>{decisionCount}</span></button>
+            <button aria-pressed={mappingView === "all"} onClick={() => setMappingView("all")} type="button">All ledgers <span>{mappings.length}</span></button>
+          </div>
+          <label className="field"><span className="sr-only">Search ledger mappings</span><input aria-label="Search ledger mappings" onChange={(event: { target: { value: string } }) => setMappingQuery(event.target.value)} placeholder="Search ledger or note" type="search" value={mappingQuery} /></label>
         </div>
-      </section>
-    );
-  }
-
-  if (activeSection === "tasks") {
-    return (
-      <section className="section-page" aria-label="My Tasks">
-        <PageTitle title="My Tasks" description="Manual disclosures and empty notes that need processor input." />
-        <IssueList empty="No pending manual note inputs." items={manualIssues.map((issue) => issue.message)} />
-      </section>
-    );
-  }
-
-  if (activeSection === "review-points") {
-    const classificationReviews = state?.classification.mappings.filter((item) => item.requires_review || !item.confirmed) ?? [];
-    const reviewFindings = state?.validations.review_findings ?? [];
-    const points = [
-      ...(state?.validations.hard_blockers ?? []).map((item) => item.message),
-      ...(state?.validations.warnings ?? []).map((item) => item.message),
-    ];
-    return (
-      <section className="section-page" aria-label="Review Points">
-        <PageTitle title="Review Points" description={`${reviewPointCount} engine review point${reviewPointCount === 1 ? "" : "s"} for this engagement.`} />
-        <ReviewFindingsPanel items={reviewFindings} />
         <ClassificationReviewPanel
+          canPrepare={canPrepare}
+          canReview={canReview}
           forms={classificationForms}
-          items={classificationReviews}
+          items={visibleMappings}
           onApprove={onApproveClassification}
           onChangeForm={(ledgerId, form) => setClassificationForms((current) => ({ ...current, [ledgerId]: { ...current[ledgerId], ...form } }))}
           onOverride={onOverrideClassification}
         />
-        <IssueList empty="No validation blockers or warnings loaded." items={points} />
       </section>
     );
   }
 
-  if (activeSection === "approvals") {
+  if (activeSection === "validation") {
+    const reviewFindings = state?.validations.review_findings ?? [];
+    const blockers = state?.validations.hard_blockers ?? [];
+    const warnings = state?.validations.warnings ?? [];
+    const openIssue = (code: string, message: string) => {
+      const context = `${code} ${message}`.toUpperCase();
+      if (/CLASSIF|MAPPING|UNCLASSIFIED|LEDGER/.test(context)) return onOpenSection("mapping");
+      if (/IMPORT|SOURCE|TRIAL|COMPARATIVE|OPENING BALANCE/.test(context)) return onOpenWorkflow("Data Ingestion");
+      const noteNumber = context.match(/NOTE[_ -]?(\d+)/)?.[1];
+      if (noteNumber) {
+        const note = Object.entries(state?.note_review ?? {}).find(([, value]) => String(value.note_number) === noteNumber);
+        if (note) return onOpenManualIssue(note[0]);
+      }
+      if (/SIGN|APPROV|COMPLIANCE|UDIN|FINAL/.test(context)) return onOpenWorkflow("Approval & Final");
+      return onOpenWorkflow("User Data");
+    };
     return (
-      <section className="section-page" aria-label="Approvals">
-        <PageTitle title="Approvals" description="Reviewer decisions for the active engagement." />
-        <div className="panel">
-          <dl className="detail-list">
-            <div><dt>Status</dt><dd>{statusLabel(state?.workflow?.status ?? state?.meta.status)}</dd></div>
-            <div><dt>Processor submitted</dt><dd>{String(state?.workflow?.processor_submitted_at ?? "Pending")}</dd></div>
-            <div><dt>Reviewer approved</dt><dd>{String(state?.workflow?.reviewer_approved_at ?? "Pending")}</dd></div>
-          </dl>
-          <button onClick={() => onOpenWorkflow("Approval & Final")} type="button">Open approval workflow</button>
+      <section className="section-page" aria-label="Validation">
+        <PageTitle title="Validation" description="A read-only quality gate. It checks the imported balances, mappings, required disclosures, and approval state; it never changes your figures." />
+        <div className="validation-guide" aria-label="Validation result meanings">
+          <FactCard label="Hard blocks" value={`${blockers.length} must be fixed`} tone={blockers.length ? "danger" : "ok"} />
+          <FactCard label="Warnings" value={`${warnings.length} need judgement`} />
+          <FactCard label="Draft output" value={state?.export.ready_for_draft ? "Ready" : "Not ready"} tone={state?.export.ready_for_draft ? "ok" : "danger"} />
+          <FactCard label="Final output" value={state?.export.ready_for_final ? "Ready" : "Not ready"} tone={state?.export.ready_for_final ? "ok" : "danger"} />
         </div>
-      </section>
-    );
-  }
-
-  if (activeSection === "documents" || activeSection === "reports") {
-    return (
-      <section className="section-page" aria-label={activeSection === "documents" ? "Documents" : "Reports"}>
-        <PageTitle title={activeSection === "documents" ? "Documents" : "Reports"} description="Draft and final files generated by the engine." />
-        <ExportList exports={exports} />
+        <div className="panel validation-explainer">
+          <p><strong>Hard block:</strong> a correctness or completeness failure that prevents the affected draft, review, approval, or final output.</p>
+          <p><strong>Warning:</strong> a matter requiring accountant judgement. It remains visible but only blocks when the governing validation rule says it must.</p>
+        </div>
+        <ValidationActionList blockers={blockers} warnings={warnings} onOpen={openIssue} />
+        <ReviewFindingsPanel items={reviewFindings} />
+        {(state?.validations.override_policy.allowed_codes.length ?? 0) > 0 ? <details className="panel validation-override">
+          <summary>Document an allowed professional override</summary>
+          <p className="muted">Only policy-listed judgement matters can be overridden. Source integrity, balancing, and other non-overridable categories remain hard blocks.</p>
+          <div className="field-grid"><label className="field"><span>Validation code</span><select value={validationOverride.code} onChange={(event: { target: { value: string } }) => setValidationOverride((current) => ({ ...current, code: event.target.value }))}><option value="">Select allowed code</option>{(state?.validations.override_policy.allowed_codes ?? []).map((code) => <option key={code} value={code}>{humanize(code)}</option>)}</select></label><label className="field"><span>Accountant rationale</span><textarea value={validationOverride.reason} onChange={(event: TextAreaValueEvent) => setValidationOverride((current) => ({ ...current, reason: event.currentTarget.value }))} /></label></div>
+          <button className="primary" disabled={busy || !validationOverride.code || !validationOverride.reason.trim()} onClick={() => void onOverrideValidation(validationOverride.code, validationOverride.reason.trim()).then(() => setValidationOverride({ code: "", reason: "" }))} type="button">Record override</button>
+        </details> : null}
       </section>
     );
   }
@@ -200,7 +222,7 @@ export function SectionPage({
         <h3>Lexical subscription</h3>
         <dl className="detail-list">
           <div><dt>Status</dt><dd>{billing ? humanize(billing.subscription_status) : "Loading"}</dd></div>
-          <div><dt>Access through</dt><dd>{billing?.subscription_ends_at ? new Date(billing.subscription_ends_at).toLocaleDateString("en-IN") : "Trial period"}</dd></div>
+          <div><dt>Access through</dt><dd>{billing?.subscription_ends_at ? new Date(billing.subscription_ends_at).toLocaleDateString("en-IN", { day: "2-digit", month: "2-digit", year: "numeric" }) : "Trial period"}</dd></div>
         </dl>
         {!billing?.enabled ? <p className="muted">Razorpay billing is not configured for this deployment.</p> : null}
         <div className="action-row">
@@ -211,6 +233,21 @@ export function SectionPage({
           ))}
         </div>
         {billing?.enabled && !billing.can_purchase ? <p className="muted">Only the firm administrator can purchase or renew the subscription.</p> : null}
+      </div>
+      <div className="panel">
+        <h3>Team access</h3>
+        <p className="muted">Processors prepare engagements; reviewers perform independent review. Firm administrators manage assignments and access.</p>
+        <div className="field-grid">
+          <label className="field"><span>Name</span><input value={teamDraft.name} onChange={(event: { target: { value: string } }) => setTeamDraft((current) => ({ ...current, name: event.target.value }))} /></label>
+          <label className="field"><span>Email</span><input type="email" value={teamDraft.email} onChange={(event: { target: { value: string } }) => setTeamDraft((current) => ({ ...current, email: event.target.value }))} /></label>
+          <label className="field"><span>Temporary password</span><input minLength={12} type="password" value={teamDraft.password} onChange={(event: { target: { value: string } }) => setTeamDraft((current) => ({ ...current, password: event.target.value }))} /></label>
+          <label className="field"><span>Role</span><select value={teamDraft.role} onChange={(event: { target: { value: "processor" | "reviewer" } }) => setTeamDraft((current) => ({ ...current, role: event.target.value }))}><option value="processor">Processor</option><option value="reviewer">Reviewer</option></select></label>
+        </div>
+        <button className="primary" disabled={busy || !teamDraft.name.trim() || !teamDraft.email.trim() || teamDraft.password.length < 12} onClick={() => void onCreateTeamUser({ ...teamDraft }).then(() => setTeamDraft({ email: "", name: "", password: "", role: "processor" }))} type="button">Add team member</button>
+        <table className="compact-table" aria-label="Firm team members">
+          <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Access</th></tr></thead>
+          <tbody>{users.map((user) => <tr key={user.user_id}><td>{user.name}</td><td>{user.email}</td><td>{humanize(user.role)}</td><td><button disabled={busy || (user.is_active && user.role === "firm_admin")} onClick={() => void onUpdateTeamUser(user.user_id, { is_active: !user.is_active })} type="button">{user.is_active ? "Deactivate" : "Restore"}</button></td></tr>)}</tbody>
+        </table>
       </div>
       <div className="panel">
         <h3>Firm Templates</h3>
@@ -238,28 +275,48 @@ export function SectionPage({
   );
 }
 
-const REVIEW_NOTE_OPTIONS = [
-  "NOTE_3A_CAPITAL",
-  "NOTE_3B_CURRENT",
-  "NOTE_5_LT_BORROWINGS",
-  "NOTE_9_TRADE_PAYABLES",
-  "NOTE_10_OTHER_CURRENT_LIABILITIES",
-  "NOTE_11_PPE",
-  "NOTE_13_LOANS_AND_ADVANCES",
-  "NOTE_14_OR_17_DEPOSITS_REVIEW",
-  "NOTE_15_INVENTORIES",
-  "NOTE_16_TRADE_RECEIVABLES",
-  "NOTE_17_CASH_AND_BANK",
-  "NOTE_26_OTHER_EXPENSES",
+const REVIEW_NOTE_OPTIONS: Array<[string, string]> = [
+  ["NOTE_3A_CAPITAL", "Note 3A - Capital"],
+  ["NOTE_3B_CURRENT", "Note 3B - Current accounts"],
+  ["NOTE_4_RESERVES", "Note 4 - Reserves"],
+  ["NOTE_4_UNDISTRIBUTED_SURPLUS", "Note 4 - Undistributed surplus"],
+  ["NOTE_5_BORROWINGS", "Note 5 - Borrowings"],
+  ["NOTE_5_LT_BORROWINGS", "Note 5 - Long-term borrowings"],
+  ["NOTE_5_ST_BORROWINGS", "Note 5 - Short-term borrowings"],
+  ["NOTE_7_OTHER_LONG_TERM_LIABILITIES", "Note 7 - Other long-term liabilities"],
+  ["NOTE_8_PROVISIONS", "Note 8 - Provisions"],
+  ["NOTE_9_TRADE_PAYABLES", "Note 9 - Trade payables"],
+  ["NOTE_10_OTHER_CURRENT_LIABILITIES", "Note 10 - Other current liabilities"],
+  ["NOTE_11_PPE", "Note 11 - Property, plant and equipment"],
+  ["NOTE_11_CWIP", "Note 11 - Capital work in progress"],
+  ["NOTE_11_INTANGIBLES", "Note 11 - Intangible assets"],
+  ["NOTE_12_INVESTMENTS", "Note 12 - Investments"],
+  ["NOTE_13_LOANS_AND_ADVANCES", "Note 13 - Loans and advances"],
+  ["NOTE_14_OTHER_ASSETS", "Note 14 - Other assets"],
+  ["NOTE_15_INVENTORIES", "Note 15 - Inventories"],
+  ["NOTE_16_TRADE_RECEIVABLES", "Note 16 - Trade receivables"],
+  ["NOTE_17_CASH_AND_BANK", "Note 17 - Cash and bank balances"],
+  ["NOTE_18_OTHER_CURRENT_ASSETS", "Note 18 - Other current assets"],
+  ["NOTE_19_REVENUE_FROM_OPERATIONS", "Note 19 - Revenue from operations"],
+  ["NOTE_20_OTHER_INCOME", "Note 20 - Other income"],
+  ["NOTE_21_COST_OF_MATERIALS", "Note 21 - Cost of materials"],
+  ["NOTE_23_EMPLOYEE_BENEFITS", "Note 23 - Employee benefits"],
+  ["NOTE_24_FINANCE_COSTS", "Note 24 - Finance costs"],
+  ["NOTE_25_DEPRECIATION_AND_AMORTIZATION", "Note 25 - Depreciation and amortisation"],
+  ["NOTE_26_OTHER_EXPENSES", "Note 26 - Other expenses"],
 ];
 
 function ClassificationReviewPanel({
+  canPrepare,
+  canReview,
   forms,
   items,
   onApprove,
   onChangeForm,
   onOverride,
 }: {
+  canPrepare: boolean;
+  canReview: boolean;
   forms: Record<string, { icaiNote?: string; reason?: string; subclassification?: string }>;
   items: ClassificationMapping[];
   onApprove: (ledgerId: string, reason: string) => Promise<void>;
@@ -268,16 +325,18 @@ function ClassificationReviewPanel({
 }) {
   return (
     <div className="panel">
-      <h3>Classification Review</h3>
+      <h3>Ledger classifications</h3>
+      <p className="muted">A processor can correct any mapping. A correction is then marked for independent reviewer approval.</p>
+      {!canPrepare && !canReview ? <p className="role-notice">This engagement is not assigned to you. You can inspect mappings but cannot change or approve them.</p> : null}
       {items.length ? (
         <table className="compact-table review-table" aria-label="Classification review queue">
           <thead>
             <tr>
               <th>Ledger</th>
               <th>Amount</th>
-              <th>Suggested note</th>
-              <th>Source</th>
-              <th>Response</th>
+              <th>Current mapping</th>
+              <th>Status</th>
+              <th>Correction and reason</th>
               <th>Action</th>
             </tr>
           </thead>
@@ -294,26 +353,29 @@ function ClassificationReviewPanel({
                   <td>
                     <strong>{item.ledger_name}</strong>
                     <small>{item.reason}</small>
+                    {(item.requires_review || !item.confirmed) ? <small className="mapping-review-explanation">{mappingReviewExplanation(item)}</small> : null}
                     {!hasLedgerReference ? <small>Missing ledger reference</small> : null}
                   </td>
                   <td>{formatAmount(item.closing_balance)}</td>
-                  <td>{item.icai_note}</td>
-                  <td>{item.classification_source}</td>
+                  <td>{REVIEW_NOTE_OPTIONS.find(([value]) => value === item.icai_note)?.[1] ?? humanize(item.icai_note)}</td>
+                  <td><span className={item.requires_review || !item.confirmed ? "mapping-status pending" : "mapping-status confirmed"}>{item.requires_review || !item.confirmed ? "Needs decision" : "Confirmed"}</span><small>{humanize(item.classification_source)}</small></td>
                   <td>
                     <label className="sr-only" htmlFor={`classification-reason-${rowKey}`}>Review response for {item.ledger_name}</label>
                     <input
                       id={`classification-reason-${rowKey}`}
                       onChange={(event: { target: { value: string } }) => onChangeForm(rowKey, { reason: event.target.value })}
-                      placeholder="Document reviewer response"
+                      placeholder="Why is this mapping correct or being changed?"
                       value={reason}
                     />
                     <label className="sr-only" htmlFor={`classification-note-${rowKey}`}>Classification note for {item.ledger_name}</label>
-                    <input
+                    <select
                       id={`classification-note-${rowKey}`}
-                      list="classification-note-options"
                       onChange={(event: { target: { value: string } }) => onChangeForm(rowKey, { icaiNote: event.target.value })}
                       value={selectedNote}
-                    />
+                    >
+                      <option value="">Select financial statement note</option>
+                      {REVIEW_NOTE_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    </select>
                     <label className="sr-only" htmlFor={`classification-sub-${rowKey}`}>Sub-classification for {item.ledger_name}</label>
                     <input
                       id={`classification-sub-${rowKey}`}
@@ -324,8 +386,8 @@ function ClassificationReviewPanel({
                   </td>
                   <td>
                     <div className="table-actions">
-                      <button disabled={!hasLedgerReference || !reason.trim()} onClick={() => ledgerId && void onApprove(ledgerId, reason.trim())} type="button">Approve {item.ledger_name}</button>
-                      <button
+                      {canReview && (item.requires_review || !item.confirmed) ? <button disabled={!hasLedgerReference || !reason.trim()} onClick={() => ledgerId && void onApprove(ledgerId, reason.trim())} type="button">Approve mapping</button> : null}
+                      {canPrepare ? <button
                         disabled={!hasLedgerReference || !reason.trim() || !selectedNote.trim()}
                         onClick={() =>
                           ledgerId && void onOverride(ledgerId, {
@@ -336,8 +398,9 @@ function ClassificationReviewPanel({
                         }
                         type="button"
                       >
-                        Apply classification
+                        Save correction
                       </button>
+                      : null}
                     </div>
                   </td>
                 </tr>
@@ -346,13 +409,32 @@ function ClassificationReviewPanel({
           </tbody>
         </table>
       ) : (
-        <p className="empty-state">No classification review points.</p>
+        <p className="empty-state">No imported ledgers are available. Import a trial balance in Sources first.</p>
       )}
-      <datalist id="classification-note-options">
-        {REVIEW_NOTE_OPTIONS.map((note) => <option key={note} value={note} />)}
-      </datalist>
     </div>
   );
+}
+
+function mappingReviewExplanation(item: ClassificationMapping) {
+  const amountText = formatAmount(item.closing_balance);
+  const nature = humanize(item.balance_nature || "balance").toLowerCase();
+  if (!item.icai_note || item.icai_note === "UNCLASSIFIED") {
+    return `${amountText} ${nature} balance has no reliable ICAI destination. Select the note that reflects what the ledger represents.`;
+  }
+  const destination = REVIEW_NOTE_OPTIONS.find(([value]) => value === item.icai_note)?.[1] ?? humanize(item.icai_note);
+  if (item.classification_source === "KEYWORD") {
+    return `${amountText} ${nature} balance was suggested from words in the ledger name, not supporting evidence. Confirm whether ${destination} is correct.`;
+  }
+  if (item.classification_source === "TALLY_GROUP") {
+    return `${amountText} ${nature} balance inherits its suggestion from the Tally group. Confirm the group is specific enough for ${destination}.`;
+  }
+  if (item.classification_source === "PRIOR_YEAR") {
+    return `${amountText} ${nature} balance follows last year's mapping. Confirm the ledger's nature and use have not changed.`;
+  }
+  if (item.confidence === "LOW" || item.confidence === "MEDIUM") {
+    return `${amountText} ${nature} balance has only ${item.confidence.toLowerCase()}-confidence support for ${destination}; accountant judgement is required.`;
+  }
+  return `${amountText} ${nature} balance needs explicit confirmation before it can flow to ${destination}.`;
 }
 
 function ReviewFindingsPanel({ items }: { items: ReviewFinding[] }) {
@@ -385,6 +467,40 @@ function ReviewFindingsPanel({ items }: { items: ReviewFinding[] }) {
       ) : (
         <p className="empty-state">No deterministic review findings.</p>
       )}
+    </div>
+  );
+}
+
+function ValidationActionList({
+  blockers,
+  onOpen,
+  warnings,
+}: {
+  blockers: Array<{ code: string; message: string }>;
+  onOpen: (code: string, message: string) => void;
+  warnings: Array<{ code: string; message: string }>;
+}) {
+  const items = [
+    ...blockers.map((item) => ({ ...item, kind: "Hard block" })),
+    ...warnings.map((item) => ({ ...item, kind: "Warning" })),
+  ];
+  return (
+    <div className="panel">
+      <h3>Items to resolve</h3>
+      {items.length ? (
+        <ul className="validation-action-list">
+          {items.map((item, index) => (
+            <li key={`${item.code}-${index}`}>
+              <div>
+                <span className={item.kind === "Hard block" ? "validation-kind blocker" : "validation-kind warning"}>{item.kind}</span>
+                <strong>{humanize(item.code)}</strong>
+                <p>{item.message}</p>
+              </div>
+              <button onClick={() => onOpen(item.code, item.message)} type="button">Fix this</button>
+            </li>
+          ))}
+        </ul>
+      ) : <p className="empty-state">No validation blockers or warnings. The validation gate is clear.</p>}
     </div>
   );
 }
@@ -435,35 +551,71 @@ function IssueList({ empty, items }: { empty: string; items: string[] }) {
   );
 }
 
-function ExportList({ exports }: { exports: GeneratedExportState[] }) {
+function ClientManagement({
+  archivedClients,
+  busy,
+  clients,
+  entities,
+  onArchiveEngagement,
+  onRestoreEngagement,
+  onLoadClient,
+  onOpenSetup,
+  onSelectClient,
+  onUpdateAssignment,
+  onUpdateEntity,
+  users,
+}: Pick<SectionPageProps, "archivedClients" | "busy" | "clients" | "entities" | "onArchiveEngagement" | "onLoadClient" | "onOpenSetup" | "onRestoreEngagement" | "onSelectClient" | "onUpdateAssignment" | "onUpdateEntity" | "users">) {
+  const [editingId, setEditingId] = useState("");
+  const [draft, setDraft] = useState({ address: "", constitution: "PROPRIETORSHIP", name: "", nature_of_business: "", pan: "" });
+  const activeUsers = users.filter((user) => user.is_active !== false);
+  const processors = activeUsers.filter((user) => user.role === "firm_admin" || user.role === "processor");
+  const reviewers = activeUsers.filter((user) => user.role === "reviewer");
+  const edit = (entity: EntityResponse) => {
+    setEditingId(entity.entity_id);
+    setDraft({ address: entity.address ?? "", constitution: entity.constitution, name: entity.name, nature_of_business: entity.nature_of_business ?? "", pan: entity.pan ?? "" });
+  };
   return (
-    <div className="panel">
-      <table className="compact-table" aria-label="Generated outputs">
-        <thead>
-          <tr>
-            <th>File</th>
-            <th>Mode</th>
-            <th>Format</th>
-            <th>Status</th>
-          </tr>
-        </thead>
-        <tbody>
-          {exports.map((item) => (
-            <tr key={item.export_id}>
-              <td>{item.file_name}</td>
-              <td>{humanize(item.mode)}</td>
-              <td>{item.format}</td>
-              <td>{humanize(item.status)}</td>
-            </tr>
-          ))}
-          {!exports.length ? (
-            <tr>
-              <td colSpan={4}>No generated outputs loaded for the active engagement.</td>
-            </tr>
-          ) : null}
-        </tbody>
-      </table>
-    </div>
+    <>
+      <div className="panel">
+        <div className="panel-heading"><div><h3>Legal entities</h3><p>One client record can own multiple annual or basis-specific engagements.</p></div><button className="primary" onClick={onOpenSetup} type="button">New engagement</button></div>
+        <table className="compact-table" aria-label="Client entities">
+          <thead><tr><th>Legal name</th><th>Constitution</th><th>PAN</th><th>Business</th><th>Action</th></tr></thead>
+          <tbody>
+            {entities.map((entity) => editingId === entity.entity_id ? (
+              <tr key={entity.entity_id}>
+                <td><input aria-label="Legal name" value={draft.name} onChange={(event: { target: { value: string } }) => setDraft((current) => ({ ...current, name: event.target.value }))} /></td>
+                <td><select aria-label="Constitution" value={draft.constitution} onChange={(event: { target: { value: string } }) => setDraft((current) => ({ ...current, constitution: event.target.value }))}>{constitutionOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></td>
+                <td><input aria-label="PAN" maxLength={10} value={draft.pan} onChange={(event: { target: { value: string } }) => setDraft((current) => ({ ...current, pan: event.target.value.toUpperCase() }))} /></td>
+                <td><input aria-label="Nature of business" value={draft.nature_of_business} onChange={(event: { target: { value: string } }) => setDraft((current) => ({ ...current, nature_of_business: event.target.value }))} /></td>
+                <td><div className="table-actions"><button disabled={busy || !draft.name.trim()} onClick={() => void onUpdateEntity(entity.entity_id, draft).then(() => setEditingId(""))} type="button">Save</button><button onClick={() => setEditingId("")} type="button">Cancel</button></div></td>
+              </tr>
+            ) : (
+              <tr key={entity.entity_id}><td><strong>{entity.name}</strong><small className="table-subline">{entity.is_active ? entity.address || "Address not recorded" : "Archived client"}</small></td><td>{humanize(entity.constitution)}</td><td>{entity.pan || "Not recorded"}</td><td>{entity.nature_of_business || "Not recorded"}</td><td><div className="table-actions">{entity.is_active ? <><button onClick={() => edit(entity)} type="button">Edit</button><button disabled={busy} onClick={() => void onUpdateEntity(entity.entity_id, { is_active: false })} type="button">Archive</button></> : <button disabled={busy} onClick={() => void onUpdateEntity(entity.entity_id, { is_active: true })} type="button">Restore</button>}</div></td></tr>
+            ))}
+            {!entities.length ? <tr><td colSpan={5}>No client entities found.</td></tr> : null}
+          </tbody>
+        </table>
+      </div>
+      <div className="panel">
+        <h3>Engagements</h3>
+        <table className="compact-table" aria-label="Client engagements">
+          <thead><tr><th>Client and period</th><th>Basis</th><th>Processor</th><th>Reviewer</th><th>Status</th><th>Action</th></tr></thead>
+          <tbody>
+            {[...clients, ...archivedClients].map((client) => (
+              <tr key={client.engagementId}>
+                <td><strong>{client.clientName}</strong><small className="table-subline">{periodLabel(client)}</small></td>
+                <td>{statementBasisLabel(client.statementBasis)}</td>
+                <td><select aria-label={`Processor for ${client.clientName}`} disabled={client.isActive === false} value={client.processorId ?? ""} onChange={(event: { target: { value: string } }) => void onUpdateAssignment(client.engagementId, event.target.value || null, client.reviewerId ?? null)}><option value="">Unassigned</option>{processors.map((user) => <option key={user.user_id} value={user.user_id}>{user.name}</option>)}</select></td>
+                <td><select aria-label={`Reviewer for ${client.clientName}`} disabled={client.isActive === false} value={client.reviewerId ?? ""} onChange={(event: { target: { value: string } }) => void onUpdateAssignment(client.engagementId, client.processorId ?? null, event.target.value || null)}><option value="">Not assigned</option>{reviewers.map((user) => <option key={user.user_id} value={user.user_id}>{user.name}</option>)}</select></td>
+                <td>{client.isActive === false ? "Archived" : statusLabel(client.status, "Draft")}</td>
+                <td><div className="table-actions">{client.isActive === false ? <button disabled={busy} onClick={() => void onRestoreEngagement(client.engagementId)} type="button">Restore</button> : <><button onClick={() => { onSelectClient(client.engagementId); void onLoadClient(client.engagementId); }} type="button">Open</button><button disabled={busy || client.status !== "DRAFT"} onClick={() => void onArchiveEngagement(client.engagementId)} type="button">Archive</button></>}</div></td>
+              </tr>
+            ))}
+            {!clients.length ? <tr><td colSpan={6}>No active engagements. Create one from a client entity.</td></tr> : null}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
 

@@ -38,7 +38,7 @@ def signup_provisional_engagement(page: Page) -> None:
         page.get_by_role("button", name="Complete Setup").click()
     token = login.value.json()["access_token"]
     page.wait_for_url(f"{BASE_URL}/upload")
-    page.get_by_role("heading", name="Data Ingestion").wait_for()
+    page.get_by_role("heading", name="Sources").wait_for()
     page.get_by_text("Before importing:", exact=False).wait_for()
 
     auth_headers = {"Authorization": f"Bearer {token}"}

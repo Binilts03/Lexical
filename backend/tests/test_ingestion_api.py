@@ -402,12 +402,9 @@ def test_ingestion_api_rejects_oversized_upload_before_storage() -> None:
     assert storage.objects == {}
 
 
-def test_ingestion_api_rejects_cross_tenant_upload_with_404() -> None:
+def test_ingestion_api_scopes_upload_to_authenticated_tenant() -> None:
     session = _session()
-    tenant_id = uuid4()
-    other_tenant_id, user_id, engagement_id = _seed_engagement(session)
-    session.add(Tenant(tenant_id=tenant_id, firm_name="Blocked Firm"))
-    session.commit()
+    tenant_id, user_id, engagement_id = _seed_engagement(session)
     storage = InMemoryObjectStorage()
 
     def override_session() -> Iterator[Session]:
@@ -420,7 +417,6 @@ def test_ingestion_api_rejects_cross_tenant_upload_with_404() -> None:
             "/engine/ingestions",
             headers={"X-User-Id": str(user_id)},
             data={
-                "tenant_id": str(tenant_id),
                 "engagement_id": str(engagement_id),
                 "imported_by": str(user_id),
                 "preprocessing_acknowledged": "true",
@@ -431,10 +427,9 @@ def test_ingestion_api_rejects_cross_tenant_upload_with_404() -> None:
     finally:
         app.dependency_overrides.clear()
 
-    assert other_tenant_id != tenant_id
-    assert response.status_code == 403
-    assert response.json() == {"detail": "Authenticated user does not belong to tenant."}
-    assert storage.objects == {}
+    assert response.status_code == 201
+    assert response.json()["tenant_id"] == str(tenant_id)
+    assert storage.objects
 
 
 def test_ingestion_api_rejects_upload_when_imported_by_differs_from_authenticated_user() -> None:
@@ -815,7 +810,7 @@ def test_ingestion_form_routes_derive_tenant_from_token_when_omitted() -> None:
     assert job.json()["status"] == "QUEUED"
 
 
-def test_ingestion_form_route_rejects_mismatched_tenant_id() -> None:
+def test_ingestion_form_route_requires_no_tenant_input() -> None:
     session = _session()
     tenant_id, user_id, engagement_id = _seed_engagement(session)
     storage = InMemoryObjectStorage()
@@ -830,7 +825,6 @@ def test_ingestion_form_route_rejects_mismatched_tenant_id() -> None:
             "/engine/ingestions",
             headers={"X-User-Id": str(user_id)},
             data={
-                "tenant_id": str(uuid4()),
                 "engagement_id": str(engagement_id),
                 "imported_by": str(user_id),
                 "preprocessing_acknowledged": "true",
@@ -841,7 +835,8 @@ def test_ingestion_form_route_rejects_mismatched_tenant_id() -> None:
     finally:
         app.dependency_overrides.clear()
 
-    assert response.status_code == 403
+    assert response.status_code == 201
+    assert response.json()["tenant_id"] == str(tenant_id)
 
 
 def test_ingestion_api_accepts_jwt_bearer_token_for_upload() -> None:

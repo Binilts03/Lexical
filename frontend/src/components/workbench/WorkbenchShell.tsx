@@ -1,38 +1,49 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { CheckSquare, FileText, FolderOpen, LayoutDashboard, LogOut, Menu, Settings, Users } from "lucide-react";
-import type { BillingPlanCode, BillingStatusResponse, ClassificationOverridePayload, GeneratedExportState } from "../../api/types";
+import { FolderOpen, LayoutDashboard, LogOut, Menu, Settings, Users } from "lucide-react";
+import type { BillingPlanCode, BillingStatusResponse, ClassificationOverridePayload, EngagementStateUpdatePayload } from "../../api/types";
 import { ClientRail } from "../ClientRail";
 import { SectionPage, type BackendStatus } from "../../pages/SectionPage";
 import type { AppSection } from "../../routes";
-import { financialYearLabel, periodLabel, statementBasisLabel, workflowStages, type ClientEngagement, type Stage } from "../../workflow/model";
+import { financialYearLabel, periodLabel, statementBasisLabel, type ClientEngagement, type Stage } from "../../workflow/model";
 import type { manualFieldIssues } from "../../workflow/notes";
 
 interface WorkbenchShellProps {
   activeClient: ClientEngagement | null;
   activeSection: AppSection;
   activeStage: Stage;
+  archivedClients: ClientEngagement[];
   backendStatus: BackendStatus;
   billing: BillingStatusResponse | null;
   busy: boolean;
+  canPrepare: boolean;
+  canReview: boolean;
+  classificationReviewCount: number;
   clientForm: Parameters<typeof ClientRail>[0]["clientForm"];
   clients: ClientEngagement[];
+  entities: Parameters<typeof SectionPage>[0]["entities"];
   error: string | null;
-  exportCount: number;
-  exports: GeneratedExportState[];
   firm: Parameters<typeof ClientRail>[0]["firm"];
   manualIssues: ReturnType<typeof manualFieldIssues>;
+  onArchiveEngagement: Parameters<typeof SectionPage>[0]["onArchiveEngagement"];
+  onRestoreEngagement: Parameters<typeof SectionPage>[0]["onRestoreEngagement"];
   onApproveClassification: (ledgerId: string, reason: string) => Promise<void>;
   onCreateClient: () => void;
+  onCreateTeamUser: Parameters<typeof SectionPage>[0]["onCreateTeamUser"];
   onLoadClient: (engagementId?: string) => Promise<void>;
+  onOpenManualIssue: (noteKey: string, field?: string) => void;
   onNavigateSection: (section: AppSection) => void;
   onNavigateStage: (stage: Stage) => void;
   onOverrideClassification: (ledgerId: string, payload: ClassificationOverridePayload) => Promise<void>;
+  onOverrideValidation: Parameters<typeof SectionPage>[0]["onOverrideValidation"];
   onSaveFirmTemplates: (templates: Record<string, string>) => Promise<void>;
-  onUpdateState: (payload: Record<string, unknown>) => Promise<void>;
+  onUpdateState: (payload: EngagementStateUpdatePayload) => Promise<void>;
+  onUpdateAssignment: Parameters<typeof SectionPage>[0]["onUpdateAssignment"];
+  onUpdateEntity: Parameters<typeof SectionPage>[0]["onUpdateEntity"];
+  onUpdateTeamUser: Parameters<typeof SectionPage>[0]["onUpdateTeamUser"];
   onStartPayment: (plan: BillingPlanCode) => Promise<void>;
   onSelectClient: (engagementId: string) => void;
   onSignOut: () => void;
-  reviewPointCount: number;
+  validationIssueCount: number;
   runStatus: string;
   setClientForm: Parameters<typeof ClientRail>[0]["setClientForm"];
   setFirm: Parameters<typeof ClientRail>[0]["setFirm"];
@@ -41,34 +52,46 @@ interface WorkbenchShellProps {
   stageContent: ReactNode;
   state: Parameters<typeof SectionPage>[0]["state"];
   teamForm: Parameters<typeof ClientRail>[0]["teamForm"];
+  users: Parameters<typeof SectionPage>[0]["users"];
 }
 
 export function WorkbenchShell({
   activeClient,
   activeSection,
   activeStage,
+  archivedClients,
   backendStatus,
   billing,
   busy,
+  canPrepare,
+  canReview,
+  classificationReviewCount,
   clientForm,
   clients,
+  entities,
   error,
-  exportCount,
-  exports,
   firm,
   manualIssues,
+  onArchiveEngagement,
+  onRestoreEngagement,
   onApproveClassification,
   onCreateClient,
+  onCreateTeamUser,
   onLoadClient,
+  onOpenManualIssue,
   onNavigateSection,
   onNavigateStage,
   onOverrideClassification,
+  onOverrideValidation,
   onSaveFirmTemplates,
   onUpdateState,
+  onUpdateAssignment,
+  onUpdateEntity,
+  onUpdateTeamUser,
   onStartPayment,
   onSelectClient,
   onSignOut,
-  reviewPointCount,
+  validationIssueCount,
   runStatus,
   setClientForm,
   setFirm,
@@ -77,23 +100,30 @@ export function WorkbenchShell({
   stageContent,
   state,
   teamForm,
+  users,
 }: WorkbenchShellProps) {
-  const [setupOpen, setSetupOpen] = useState(() => !(globalThis.matchMedia?.("(max-width: 780px)").matches ?? false));
+  const [setupOpen, setSetupOpen] = useState(() => clients.length === 0 && !(globalThis.matchMedia?.("(max-width: 780px)").matches ?? false));
+  const [previousClientCount, setPreviousClientCount] = useState(clients.length);
   const [navCollapsed, setNavCollapsed] = useState(false);
   const [showMobileNav, setShowMobileNav] = useState(() => globalThis.matchMedia?.("(max-width: 780px)").matches ?? false);
   const userName = firm.adminName || firm.adminEmail || "Signed-in user";
   const userDetail = firm.adminEmail && firm.adminEmail !== userName ? firm.adminEmail : firm.firmName;
   const avatarLabel = initials(userName);
   const menuItems: Array<{ badge?: number; icon: ReactNode; section: AppSection; label: string }> = [
-    { icon: <FolderOpen size={17} />, label: "Engagements", section: "engagements" },
     { icon: <LayoutDashboard size={17} />, label: "Dashboard", section: "dashboard" },
     { badge: clients.length, icon: <Users size={17} />, label: "Clients", section: "clients" },
-    { badge: exportCount, icon: <FileText size={17} />, label: "Documents", section: "documents" },
-    { badge: manualIssues.length, icon: <CheckSquare size={17} />, label: "My Tasks", section: "tasks" },
-    { badge: reviewPointCount, icon: <CheckSquare size={17} />, label: "Review Points", section: "review-points" },
-    { icon: <CheckSquare size={17} />, label: "Approvals", section: "approvals" },
-    { badge: exportCount, icon: <LayoutDashboard size={17} />, label: "Reports", section: "reports" },
+    { icon: <FolderOpen size={17} />, label: "Engagements", section: "engagements" },
     { icon: <Settings size={17} />, label: "Settings", section: "settings" },
+  ];
+  const inEngagementWorkspace = activeSection === "engagements" || activeSection === "mapping" || activeSection === "validation";
+  const engagementSteps = [
+    { active: false, badge: 0, description: "Entity and team", label: "Setup", onClick: () => setSetupOpen(true) },
+    { active: activeSection === "engagements" && activeStage === "Data Ingestion", badge: 0, description: "Imports and evidence", label: "Sources", onClick: () => onNavigateStage("Data Ingestion") },
+    { active: activeSection === "mapping", badge: classificationReviewCount, description: "Ledger classification", label: "Mapping", onClick: () => onNavigateSection("mapping") },
+    { active: activeSection === "engagements" && activeStage === "User Data", badge: manualIssues.length, description: "Notes and schedules", label: "Prepare", onClick: () => onNavigateStage("User Data") },
+    { active: activeSection === "validation", badge: validationIssueCount, description: "Checks and blockers", label: "Validate", onClick: () => onNavigateSection("validation") },
+    { active: activeSection === "engagements" && activeStage === "Draft Preview", badge: 0, description: "Statements and notes", label: "Review", onClick: () => onNavigateStage("Draft Preview") },
+    { active: activeSection === "engagements" && activeStage === "Approval & Final", badge: 0, description: "Approval and outputs", label: "Finalise", onClick: () => onNavigateStage("Approval & Final") },
   ];
 
   useEffect(() => {
@@ -105,6 +135,11 @@ export function WorkbenchShell({
     mediaQuery.addEventListener("change", syncMobileNav);
     return () => mediaQuery.removeEventListener("change", syncMobileNav);
   }, []);
+
+  useEffect(() => {
+    if (previousClientCount === 0 && clients.length > 0) setSetupOpen(false);
+    setPreviousClientCount(clients.length);
+  }, [clients.length]);
 
   return (
     <div className={`${setupOpen ? "app-shell" : "app-shell setup-closed"}${navCollapsed ? " nav-collapsed" : ""}`}>
@@ -203,47 +238,106 @@ export function WorkbenchShell({
 
         <div className="workbench-layout">
           <main className="main-pane">
-            {activeSection === "engagements" ? (
+            {inEngagementWorkspace ? (
               <>
-                <nav aria-label="Preparation workflow" className="stage-tabs">
-                  {workflowStages.map((stage, index) => (
-                    <button aria-current={stage === activeStage ? "page" : undefined} aria-label={stage} key={stage} onClick={() => onNavigateStage(stage)} type="button">
+                <nav aria-label="Engagement workflow" className="stage-tabs engagement-spine">
+                  {engagementSteps.map((step, index) => (
+                    <button
+                      aria-current={step.active ? "step" : undefined}
+                      aria-expanded={step.label === "Setup" ? setupOpen : undefined}
+                      aria-label={step.label}
+                      title={step.description}
+                      key={step.label}
+                      onClick={step.onClick}
+                      type="button"
+                    >
                       <span>{index + 1}</span>
-                      <strong>{stage}</strong>
-                      <small>{stageSubtitles[stage]}</small>
+                      <strong>{step.label}</strong>
+                      {step.badge ? <em aria-label={`${step.badge} open item${step.badge === 1 ? "" : "s"}`}>{step.badge}</em> : null}
                     </button>
                   ))}
                 </nav>
-                <div className="stage-content">{stageContent}</div>
+                <div className="stage-content">
+                  {activeSection === "engagements" ? stageContent : (
+                    <SectionPage
+                      activeClient={activeClient}
+                      activeSection={activeSection}
+                      archivedClients={archivedClients}
+                      backendStatus={backendStatus}
+                      billing={billing}
+                      busy={busy}
+                      canPrepare={canPrepare}
+                      canReview={canReview}
+                      clients={clients}
+                      entities={entities}
+                      manualIssues={manualIssues}
+                      onApproveClassification={onApproveClassification}
+                      onArchiveEngagement={onArchiveEngagement}
+                      onRestoreEngagement={onRestoreEngagement}
+                      onCreateTeamUser={onCreateTeamUser}
+                      onLoadClient={onLoadClient}
+                      onOpenManualIssue={onOpenManualIssue}
+                      onOpenSection={onNavigateSection}
+                      onOpenSetup={() => setSetupOpen(true)}
+                      onOpenWorkflow={onNavigateStage}
+                      onOverrideClassification={onOverrideClassification}
+                      onOverrideValidation={onOverrideValidation}
+                      onSaveFirmTemplates={onSaveFirmTemplates}
+                      onStartPayment={onStartPayment}
+                      onSelectClient={onSelectClient}
+                      onUpdateAssignment={onUpdateAssignment}
+                      onUpdateEntity={onUpdateEntity}
+                      onUpdateTeamUser={onUpdateTeamUser}
+                      reviewPointCount={validationIssueCount}
+                      state={state}
+                      users={users}
+                    />
+                  )}
+                </div>
               </>
             ) : (
               <SectionPage
                 activeClient={activeClient}
                 activeSection={activeSection}
+                archivedClients={archivedClients}
                 backendStatus={backendStatus}
                 billing={billing}
                 busy={busy}
+                canPrepare={canPrepare}
+                canReview={canReview}
                 clients={clients}
-                exports={exports}
+                entities={entities}
                 manualIssues={manualIssues}
                 onApproveClassification={onApproveClassification}
+                onArchiveEngagement={onArchiveEngagement}
+                onRestoreEngagement={onRestoreEngagement}
+                onCreateTeamUser={onCreateTeamUser}
                 onLoadClient={onLoadClient}
+                onOpenManualIssue={onOpenManualIssue}
+                onOpenSection={onNavigateSection}
+                onOpenSetup={() => setSetupOpen(true)}
                 onOpenWorkflow={onNavigateStage}
                 onOverrideClassification={onOverrideClassification}
+                onOverrideValidation={onOverrideValidation}
                 onSaveFirmTemplates={onSaveFirmTemplates}
                 onStartPayment={onStartPayment}
                 onSelectClient={onSelectClient}
-                reviewPointCount={reviewPointCount}
+                onUpdateAssignment={onUpdateAssignment}
+                onUpdateEntity={onUpdateEntity}
+                onUpdateTeamUser={onUpdateTeamUser}
+                reviewPointCount={validationIssueCount}
                 state={state}
+                users={users}
               />
             )}
           </main>
 
-          <ClientRail
+          {setupOpen ? <ClientRail
             activeClient={activeClient}
             busy={busy}
             clientForm={clientForm}
             clients={clients}
+            entities={entities}
             error={error}
             firm={firm}
             onClose={() => setSetupOpen(false)}
@@ -254,19 +348,13 @@ export function WorkbenchShell({
             setFirm={setFirm}
             setTeamForm={setTeamForm}
             teamForm={teamForm}
-          />
+            users={users}
+          /> : null}
         </div>
       </section>
     </div>
   );
 }
-
-const stageSubtitles: Record<Stage, string> = {
-  "Approval & Final": "Approve and publish",
-  "Data Ingestion": "Upload or import source data",
-  "Draft Preview": "Review financial statements",
-  "User Data": "Additional schedules & inputs",
-};
 
 function initials(value: string) {
   return value

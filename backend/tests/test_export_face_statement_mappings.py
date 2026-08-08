@@ -311,7 +311,6 @@ def test_operation_profile_hides_inapplicable_goods_and_inventory_rows() -> None
             "sells_goods": False,
             "provides_services": True,
             "has_inventory": False,
-            "trades_goods": False,
             "manufactures_goods": False,
         }
     }

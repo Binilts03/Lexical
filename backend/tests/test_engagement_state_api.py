@@ -63,6 +63,12 @@ def test_engagement_state_api_persists_setup_controls_and_returns_canonical_sect
                 "as18_as28_exempt": True,
                 "as22_deferred_tax_exemption_availed": True,
                 "cash_flow_included": False,
+                "basis_details": {
+                    "actual": {
+                        "balances_finalised": True,
+                        "reconciliation_reference": "TB reconciliation WP-01",
+                    }
+                },
                 "preparation_profile": {
                     "ownership": {
                         "model": "PROPRIETOR",
@@ -72,7 +78,6 @@ def test_engagement_state_api_persists_setup_controls_and_returns_canonical_sect
                         "sells_goods": False,
                         "provides_services": True,
                         "has_inventory": False,
-                        "trades_goods": False,
                         "manufactures_goods": False,
                     },
                 },
@@ -140,10 +145,17 @@ def test_engagement_state_api_persists_setup_controls_and_returns_canonical_sect
         "export",
     }
     assert payload["entity"]["rounding_basis"] == "THOUSANDS"
+    assert payload["basis_details"] == {
+        "actual": {
+            "balances_finalised": True,
+            "reconciliation_reference": "TB reconciliation WP-01",
+        }
+    }
     assert payload["entity"]["comparative_period"]["source"] == "ZERO_FIRST_YEAR"
     assert payload["entity"]["msme_determination"]["is_msme"] is True
     assert payload["applicability"]["note_6"] is False
     assert payload["notes"]["note_1"]["principal_activity"] == "Trading and professional services"
+    assert payload["notes"]["note_1"]["reporting_period_text"] == "01/04/2025 to 31/03/2026"
     assert payload["note_review"]["note_1"]["status"] == "DRAFT"
     assert payload["note_review"]["note_3"]["title"] == "Proprietor's Capital Account"
     assert payload["source_data"]["import_log"][0]["format"] == "TALLY_XML"
@@ -833,7 +845,6 @@ def test_preparation_profile_drives_note_3_and_operation_applicability() -> None
                         "sells_goods": False,
                         "provides_services": True,
                         "has_inventory": False,
-                        "trades_goods": False,
                         "manufactures_goods": False,
                     },
                 },
@@ -853,6 +864,41 @@ def test_preparation_profile_drives_note_3_and_operation_applicability() -> None
     }
     assert payload["applicability"]["note_21"] is False
     assert payload["applicability"]["note_22"] is False
+
+
+def test_confirming_inventory_exposes_note_15_and_note_22_inputs() -> None:
+    session = _session()
+    tenant_id, user, engagement_id = _seed_engagement(session)
+    access_token = create_access_token(user)
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        response = TestClient(app).put(
+            f"/engine/engagements/{engagement_id}/state",
+            headers={"Authorization": f"Bearer {access_token}"},
+            json={
+                "tenant_id": str(tenant_id),
+                "preparation_profile": {
+                    "ownership": {"has_current_accounts": False},
+                    "operations": {
+                        "sells_goods": True,
+                        "provides_services": False,
+                        "has_inventory": True,
+                        "manufactures_goods": False,
+                    },
+                },
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["applicability"]["note_15"] is True
+    assert payload["applicability"]["note_22"] is True
 
 
 def test_missing_preparation_profile_blocks_export_readiness() -> None:
@@ -880,7 +926,6 @@ def test_missing_preparation_profile_blocks_export_readiness() -> None:
         "sells_goods",
         "provides_services",
         "has_inventory",
-        "trades_goods",
         "manufactures_goods",
     ]
     blocker_codes = {blocker["code"] for blocker in payload["validations"]["hard_blockers"]}
@@ -912,7 +957,6 @@ def test_preparation_profile_rejects_invalid_ownership_model() -> None:
                         "sells_goods": False,
                         "provides_services": True,
                         "has_inventory": False,
-                        "trades_goods": False,
                         "manufactures_goods": False,
                     },
                 },
@@ -948,7 +992,6 @@ def test_preparation_profile_string_booleans_are_normalised() -> None:
                         "sells_goods": "false",
                         "provides_services": "true",
                         "has_inventory": "false",
-                        "trades_goods": "false",
                         "manufactures_goods": "false",
                     },
                 },
@@ -972,6 +1015,8 @@ def test_reviewer_validation_override_removes_effective_hard_blocker_with_audit(
     session = _session()
     tenant_id, user, engagement_id = _seed_engagement(session)
     access_token = create_access_token(user)
+    reviewer = _assign_reviewer(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    reviewer_token = create_access_token(reviewer)
 
     def override_session() -> Iterator[Session]:
         yield session
@@ -991,7 +1036,7 @@ def test_reviewer_validation_override_removes_effective_hard_blocker_with_audit(
         )
         override_response = TestClient(app).post(
             f"/engine/engagements/{engagement_id}/validations/BALANCE_SHEET_NOT_BALANCED/override",
-            headers={"Authorization": f"Bearer {access_token}"},
+            headers={"Authorization": f"Bearer {reviewer_token}"},
             json={
                 "tenant_id": str(tenant_id),
                 "reason": "Reviewer accepted immaterial residual pending rounding policy.",
@@ -1018,7 +1063,7 @@ def test_reviewer_validation_override_removes_effective_hard_blocker_with_audit(
     assert balance_check["override_reason"] == (
         "Reviewer accepted immaterial residual pending rounding policy."
     )
-    assert balance_check["overridden_by"] == str(user.user_id)
+    assert balance_check["overridden_by"] == str(reviewer.user_id)
     assert balance_check["overridden_at"]
     override_policy = payload["validations"]["override_policy"]
     assert override_policy["allowed_codes"] == ["BALANCE_SHEET_NOT_BALANCED"]
@@ -1035,6 +1080,9 @@ def test_validation_override_rejects_missing_required_data_blocker() -> None:
     session = _session()
     tenant_id, user, engagement_id = _seed_engagement(session)
     access_token = create_access_token(user)
+    reviewer_token = create_access_token(
+        _assign_reviewer(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    )
 
     def override_session() -> Iterator[Session]:
         yield session
@@ -1055,7 +1103,7 @@ def test_validation_override_rejects_missing_required_data_blocker() -> None:
         override_response = TestClient(app).post(
             f"/engine/engagements/{engagement_id}/validations/"
             "NOTE_3_OWNER_CAPITAL_SCHEDULE_REQUIRED/override",
-            headers={"Authorization": f"Bearer {access_token}"},
+            headers={"Authorization": f"Bearer {reviewer_token}"},
             json={
                 "tenant_id": str(tenant_id),
                 "reason": "Trying to bypass missing required data.",
@@ -1266,6 +1314,9 @@ def test_note_review_handoff_is_persisted_in_canonical_state_and_workflow() -> N
     session = _session()
     tenant_id, user, engagement_id = _seed_engagement(session)
     access_token = create_access_token(user)
+    reviewer_token = create_access_token(
+        _assign_reviewer(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    )
 
     def override_session() -> Iterator[Session]:
         yield session
@@ -1283,7 +1334,7 @@ def test_note_review_handoff_is_persisted_in_canonical_state_and_workflow() -> N
         )
         approve_response = client.post(
             f"/engine/engagements/{engagement_id}/notes/17/approve",
-            headers={"Authorization": f"Bearer {access_token}"},
+            headers={"Authorization": f"Bearer {reviewer_token}"},
             json={
                 "tenant_id": str(tenant_id),
                 "comment": "Cash and bank disclosures checked.",
@@ -1291,7 +1342,7 @@ def test_note_review_handoff_is_persisted_in_canonical_state_and_workflow() -> N
         )
         return_response = client.post(
             f"/engine/engagements/{engagement_id}/notes/17/return",
-            headers={"Authorization": f"Bearer {access_token}"},
+            headers={"Authorization": f"Bearer {reviewer_token}"},
             json={
                 "tenant_id": str(tenant_id),
                 "comment": "Add lender confirmation reference.",
@@ -1342,7 +1393,9 @@ def test_note_review_handoff_rejects_approved_engagement() -> None:
 def test_note_review_approval_rejects_incomplete_note_data() -> None:
     session = _session()
     tenant_id, user, engagement_id = _seed_engagement(session)
-    access_token = create_access_token(user)
+    access_token = create_access_token(
+        _assign_reviewer(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    )
 
     def override_session() -> Iterator[Session]:
         yield session
@@ -1374,6 +1427,9 @@ def test_note_section_review_handoff_is_persisted_under_note_review_sections() -
     session = _session()
     tenant_id, user, engagement_id = _seed_engagement(session)
     access_token = create_access_token(user)
+    reviewer_token = create_access_token(
+        _assign_reviewer(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    )
 
     def override_session() -> Iterator[Session]:
         yield session
@@ -1391,7 +1447,7 @@ def test_note_section_review_handoff_is_persisted_under_note_review_sections() -
         )
         approve_response = client.post(
             f"/engine/engagements/{engagement_id}/notes/17/sections/cash_and_bank/approve",
-            headers={"Authorization": f"Bearer {access_token}"},
+            headers={"Authorization": f"Bearer {reviewer_token}"},
             json={
                 "tenant_id": str(tenant_id),
                 "comment": "Cash and bank section agrees to source schedule.",
@@ -1399,7 +1455,7 @@ def test_note_section_review_handoff_is_persisted_under_note_review_sections() -
         )
         return_response = client.post(
             f"/engine/engagements/{engagement_id}/notes/17/sections/cash_and_bank/return",
-            headers={"Authorization": f"Bearer {access_token}"},
+            headers={"Authorization": f"Bearer {reviewer_token}"},
             json={
                 "tenant_id": str(tenant_id),
                 "comment": "Add vehicle block support.",
@@ -1407,7 +1463,7 @@ def test_note_section_review_handoff_is_persisted_under_note_review_sections() -
         )
         invalid_response = client.post(
             f"/engine/engagements/{engagement_id}/notes/17/sections/bad.section/return",
-            headers={"Authorization": f"Bearer {access_token}"},
+            headers={"Authorization": f"Bearer {reviewer_token}"},
             json={"tenant_id": str(tenant_id)},
         )
     finally:
@@ -1438,7 +1494,9 @@ def test_note_section_review_handoff_is_persisted_under_note_review_sections() -
 def test_note_section_approval_rejects_incomplete_note_data() -> None:
     session = _session()
     tenant_id, user, engagement_id = _seed_engagement(session)
-    access_token = create_access_token(user)
+    access_token = create_access_token(
+        _assign_reviewer(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    )
 
     def override_session() -> Iterator[Session]:
         yield session
@@ -2085,6 +2143,22 @@ def _seed_engagement(session: Session) -> tuple[UUID, User, UUID]:
     return tenant_id, user, engagement_id
 
 
+def _assign_reviewer(session: Session, *, tenant_id: UUID, engagement_id: UUID) -> User:
+    reviewer = User(
+        user_id=uuid4(),
+        tenant_id=tenant_id,
+        email=f"reviewer-{uuid4()}@example.test",
+        name="Reviewer",
+        role=UserRole.REVIEWER,
+    )
+    session.add(reviewer)
+    engagement = session.get(Engagement, engagement_id)
+    assert engagement is not None
+    engagement.assigned_reviewer_id = reviewer.user_id
+    session.commit()
+    return reviewer
+
+
 def _seed_empty_engagement(session: Session) -> tuple[UUID, User, UUID]:
     tenant_id = uuid4()
     user_id = uuid4()
@@ -2248,8 +2322,10 @@ def _seed_roll_forward_pair(session: Session) -> tuple[UUID, User, UUID, UUID]:
                         },
                         "note_15": {
                             "inventory_breakup": {
-                                "finished_goods": 42000,
-                                "stock_in_trade": 18000,
+                                "categories": {
+                                    "finished_goods": {"current_year": 42000},
+                                    "stock_in_trade": {"current_year": 18000},
+                                },
                             }
                         },
                         "note_16": {

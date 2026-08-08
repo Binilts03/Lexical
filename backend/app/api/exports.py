@@ -13,7 +13,6 @@ from app.api.ingestions import get_object_storage
 from app.api.workflow_auth import (
     require_engagement_participant,
     require_preparer_action,
-    require_reviewer_action,
 )
 from app.application.billing import effective_subscription_status
 from app.application.engagement_state import build_engagement_state
@@ -60,9 +59,8 @@ def management_representation_letter(
     engagement_id: UUID,
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
-    tenant_id: UUID | None = None,
 ) -> Response:
-    tenant_id = resolve_tenant_id(current_user, tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     require_role(current_user, {UserRole.FIRM_ADMIN, UserRole.PROCESSOR, UserRole.REVIEWER})
     require_engagement_participant(
         session,
@@ -99,11 +97,10 @@ def create_export(
     session: Annotated[Session, Depends(get_session)],
     storage: Annotated[ObjectStorage, Depends(get_object_storage)],
     current_user: Annotated[User, Depends(get_current_user)],
-    tenant_id: Annotated[UUID | None, Form()] = None,
 ) -> ExportResponse:
-    tenant_id = resolve_tenant_id(current_user, tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     if mode == ExportMode.FINAL:
-        require_reviewer_action(
+        require_engagement_participant(
             session,
             tenant_id=tenant_id,
             engagement_id=engagement_id,
@@ -156,9 +153,8 @@ def download_export(
     session: Annotated[Session, Depends(get_session)],
     storage: Annotated[ObjectStorage, Depends(get_object_storage)],
     current_user: Annotated[User, Depends(get_current_user)],
-    tenant_id: UUID | None = None,
 ) -> Response:
-    tenant_id = resolve_tenant_id(current_user, tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     require_engagement_participant(
         session,
         tenant_id=tenant_id,

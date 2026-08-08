@@ -114,9 +114,8 @@ async def create_ingestion(
     current_user: Annotated[User, Depends(get_current_user)],
     positive_values_represent: Annotated[BalanceConvention | None, Form()] = None,
     preprocessing_acknowledged: Annotated[bool, Form()] = False,
-    tenant_id: Annotated[UUID | None, Form()] = None,
 ) -> RawIngestionResponse:
-    tenant_id = resolve_tenant_id(current_user, tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     require_preparer_action(
         session,
         tenant_id=tenant_id,
@@ -191,9 +190,8 @@ async def create_tally_package_ingestion(
     bills_payable: Annotated[UploadFile | None, File()] = None,
     stock_summary: Annotated[UploadFile | None, File()] = None,
     preprocessing_acknowledged: Annotated[bool, Form()] = False,
-    tenant_id: Annotated[UUID | None, Form()] = None,
 ) -> RawIngestionResponse:
-    tenant_id = resolve_tenant_id(current_user, tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     require_preparer_action(
         session,
         tenant_id=tenant_id,
@@ -253,9 +251,8 @@ def get_ingestion(
     engagement_id: UUID,
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
-    tenant_id: UUID | None = None,
 ) -> RawIngestionResponse:
-    tenant_id = resolve_tenant_id(current_user, tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     require_engagement_participant(
         session,
         tenant_id=tenant_id,
@@ -273,9 +270,8 @@ def process_ingestion(
     session: Annotated[Session, Depends(get_session)],
     storage: Annotated[ObjectStorage, Depends(get_object_storage)],
     current_user: Annotated[User, Depends(get_current_user)],
-    tenant_id: Annotated[UUID | None, Form()] = None,
 ) -> ProcessIngestionResponse:
-    tenant_id = resolve_tenant_id(current_user, tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     require_preparer_action(
         session,
         tenant_id=tenant_id,
@@ -317,9 +313,8 @@ def create_processing_job(
     engagement_id: Annotated[UUID, Form()],
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
-    tenant_id: Annotated[UUID | None, Form()] = None,
 ) -> ProcessingJobResponse:
-    tenant_id = resolve_tenant_id(current_user, tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     require_preparer_action(
         session,
         tenant_id=tenant_id,

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
@@ -34,6 +36,8 @@ class ReceivableBillInput:
     ageing_bucket: str
     is_secured: bool
     is_doubtful: bool
+    bill_date: str | None = None
+    due_date: str | None = None
 
 
 @dataclass(frozen=True)
@@ -43,6 +47,8 @@ class PayableBillInput:
     outstanding_amount: Decimal
     ageing_bucket: str
     is_msme: bool
+    bill_date: str | None = None
+    due_date: str | None = None
 
 
 @dataclass(frozen=True)
@@ -107,6 +113,8 @@ def build_note_schedules(
     receivable_bills: list[ReceivableBillInput] | None = None,
     payable_bills: list[PayableBillInput] | None = None,
     asset_sources: list[AssetSourceInput] | None = None,
+    period_start: date | None = None,
+    period_end: date | None = None,
 ) -> dict[str, dict]:
     payable_bills = payable_bills or []
     asset_sources = asset_sources or []
@@ -154,11 +162,23 @@ def build_note_schedules(
                 _note_9_payload(manual_schedule, grouped[number], payable_bills)
             )
         if number == 10:
-            note_5_schedule = note_5 if 'note_5' in locals() else {}
-            schedule_payload.update(_note_10_payload(manual_schedule, grouped[number], note_5_schedule=note_5_schedule))
+            note_5_schedule = note_5 if "note_5" in locals() else {}
+            schedule_payload.update(
+                _note_10_payload(
+                    manual_schedule,
+                    grouped[number],
+                    note_5_schedule=note_5_schedule,
+                )
+            )
         if number == 11:
             schedule_payload.update(
-                _note_11_payload(manual_schedule, grouped[number], asset_sources)
+                _note_11_payload(
+                    manual_schedule,
+                    grouped[number],
+                    asset_sources,
+                    period_start=period_start,
+                    period_end=period_end,
+                )
             )
         if number == 12:
             schedule_payload.update(_note_12_payload(manual_schedule, grouped[number]))
@@ -385,18 +405,123 @@ def _note_5_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> dic
                 ),
             }
         )
-    current_maturity_total_cy = sum(
-        (row["current_maturity_amount_cy"] for row in borrowings),
-        0.0,
+    lease_workings = [
+        _lease_working_row(row)
+        for row in manual_schedule.get("lease_workings", [])
+        if isinstance(row, dict)
+    ]
+    errors.extend(_lease_working_errors(lease_workings))
+    lease_closing_total = sum(
+        (_decimal(row["closing_liability_cy"]) for row in lease_workings),
+        Decimal("0.00"),
     )
+    finance_lease_borrowing_total = sum(
+        (
+            _decimal(row["amount_cy"])
+            for row in borrowings
+            if row["borrowing_kind"] == "finance_lease_obligation"
+        ),
+        Decimal("0.00"),
+    )
+    lease_current_maturity_total = sum(
+        (_decimal(row["current_maturity_cy"]) for row in lease_workings),
+        Decimal("0.00"),
+    )
+    non_lease_current_maturity_total = sum(
+        (
+            _decimal(row["current_maturity_amount_cy"])
+            for row in borrowings
+            if row["borrowing_kind"] != "finance_lease_obligation"
+        ),
+        Decimal("0.00"),
+    )
+    current_maturity_total_cy = (
+        non_lease_current_maturity_total + lease_current_maturity_total
+        if lease_workings
+        else sum(
+            (_decimal(row["current_maturity_amount_cy"]) for row in borrowings),
+            Decimal("0.00"),
+        )
+    )
+    if lease_workings and not _is_decimal_close(
+        lease_closing_total,
+        finance_lease_borrowing_total,
+    ):
+        errors.append(
+            {
+                "code": "NOTE_5_LEASE_RECONCILIATION_FAILED",
+                "message": (
+                    "Finance-lease working closing liabilities must reconcile to the "
+                    "finance-lease obligation rows in Note 5."
+                ),
+            }
+        )
     return {
         "borrowings": borrowings,
+        "lease_workings": lease_workings,
+        "lease_closing_total_cy": float(lease_closing_total),
         "long_term_total_cy": float(long_term_total),
         "short_term_total_cy": float(short_term_total),
-        "current_maturity_total_cy": current_maturity_total_cy,
+        "current_maturity_total_cy": float(current_maturity_total_cy),
         "missing_manual_fields": missing_fields,
         "validation_errors": errors,
     }
+
+
+def _lease_working_row(row: dict) -> dict:
+    opening = _decimal(row.get("opening_liability_cy"))
+    additions = _decimal(row.get("new_obligations_cy"))
+    finance_charge = _decimal(row.get("finance_charge_cy"))
+    payments = _decimal(row.get("payments_cy"))
+    closing = opening + additions + finance_charge - payments
+    current_maturity = _decimal(row.get("current_maturity_cy"))
+    return {
+        "lease_name": str(row.get("lease_name", "")).strip(),
+        "lessor_name": str(row.get("lessor_name", "")).strip(),
+        "interest_rate_percent": float(_decimal(row.get("interest_rate_percent"))),
+        "opening_liability_cy": float(opening),
+        "new_obligations_cy": float(additions),
+        "finance_charge_cy": float(finance_charge),
+        "payments_cy": float(payments),
+        "closing_liability_cy": float(closing),
+        "current_maturity_cy": float(current_maturity),
+        "non_current_liability_cy": float(closing - current_maturity),
+        "repayment_terms": str(row.get("repayment_terms", "")).strip(),
+        "working_reference": str(row.get("working_reference", "")).strip(),
+    }
+
+
+def _lease_working_errors(rows: list[dict]) -> list[dict[str, str]]:
+    errors: list[dict[str, str]] = []
+    for index, row in enumerate(rows, start=1):
+        if not row["lease_name"]:
+            errors.append(
+                {
+                    "code": "NOTE_5_LEASE_NAME_REQUIRED",
+                    "message": f"Finance-lease working row {index} requires a lease name.",
+                }
+            )
+        if _decimal(row["current_maturity_cy"]) > _decimal(row["closing_liability_cy"]):
+            errors.append(
+                {
+                    "code": "NOTE_5_LEASE_CURRENT_MATURITY_INVALID",
+                    "message": (
+                        f"Finance-lease working row {index} current maturity cannot exceed "
+                        "the closing obligation."
+                    ),
+                }
+            )
+        if not row["working_reference"]:
+            errors.append(
+                {
+                    "code": "NOTE_5_LEASE_WORKING_REFERENCE_REQUIRED",
+                    "message": (
+                        f"Finance-lease working row {index} requires a calculation or "
+                        "agreement reference."
+                    ),
+                }
+            )
+    return errors
 
 
 def _borrowing_row(row: dict) -> dict:
@@ -687,8 +812,28 @@ def _note_9_payload(
                 ),
             }
         )
-    if isinstance(manual_schedule.get("trade_payables"), dict):
+    if isinstance(manual_schedule.get("trade_payables"), dict) or isinstance(
+        manual_schedule.get("payable_workings"), list
+    ):
         errors.extend(_manual_trade_payables_source_errors(trade_payables, payable_bills))
+    for index, row in enumerate(trade_payables["payable_workings"], start=1):
+        if _decimal(row["outstanding_amount"]) and not row["party_name"]:
+            errors.append(
+                {
+                    "code": "NOTE_9_PAYABLE_PARTY_REQUIRED",
+                    "message": f"Trade-payable working row {index} requires a supplier name.",
+                }
+            )
+        if _decimal(row["outstanding_amount"]) and not row["working_reference"]:
+            errors.append(
+                {
+                    "code": "NOTE_9_PAYABLE_WORKING_REFERENCE_REQUIRED",
+                    "message": (
+                        f"Trade-payable working row {index} requires a bill or "
+                        "reconciliation reference."
+                    ),
+                }
+            )
     missing_fields: list[str] = []
     if rows:
         if not isinstance(manual_schedule.get("msmed_details"), dict):
@@ -702,6 +847,7 @@ def _note_9_payload(
             )
     return {
         "trade_payables": trade_payables,
+        "payable_workings": trade_payables["payable_workings"],
         "msmed_details": msmed_details,
         "missing_manual_fields": missing_fields,
         "validation_errors": errors,
@@ -713,17 +859,35 @@ def _trade_payables_payload(
     payable_bills: list[PayableBillInput],
 ) -> dict:
     raw_breakup = manual_schedule.get("trade_payables")
-    source_rows = [
+    imported_rows = [
         {
             "party_name": bill.party_name,
             "bill_number": bill.bill_number or "",
+            "bill_date": bill.bill_date,
+            "due_date": bill.due_date,
             "ageing_bucket": bill.ageing_bucket,
             "is_msme": bill.is_msme,
             "outstanding_amount": float(_decimal(bill.outstanding_amount)),
+            "working_reference": "Imported bill-wise payable evidence",
         }
         for bill in payable_bills
     ]
-    if isinstance(raw_breakup, dict):
+    manual_rows = [
+        _payable_working_row(row)
+        for row in manual_schedule.get("payable_workings", [])
+        if isinstance(row, dict)
+    ]
+    working_rows = manual_rows or imported_rows
+    if manual_rows:
+        msme_total = sum(
+            (_decimal(row["outstanding_amount"]) for row in manual_rows if row["is_msme"]),
+            Decimal("0.00"),
+        )
+        other_total = sum(
+            (_decimal(row["outstanding_amount"]) for row in manual_rows if not row["is_msme"]),
+            Decimal("0.00"),
+        )
+    elif isinstance(raw_breakup, dict):
         msme_total = _decimal(
             raw_breakup.get("msme_total_cy")
             or raw_breakup.get("msme")
@@ -748,7 +912,21 @@ def _trade_payables_payload(
         "other_creditors_total_cy": float(other_total),
         "total_trade_payables_cy": float(msme_total + other_total),
         "source_bill_count": len(payable_bills),
-        "source_bills": source_rows,
+        "source_bills": imported_rows,
+        "payable_workings": working_rows,
+    }
+
+
+def _payable_working_row(row: dict) -> dict:
+    return {
+        "party_name": str(row.get("party_name", "")).strip(),
+        "bill_number": str(row.get("bill_number", "")).strip(),
+        "bill_date": str(row.get("bill_date") or "").strip() or None,
+        "due_date": str(row.get("due_date") or "").strip() or None,
+        "ageing_bucket": str(row.get("ageing_bucket", "")).strip(),
+        "is_msme": _bool(row.get("is_msme", False)),
+        "outstanding_amount": float(_decimal(row.get("outstanding_amount"))),
+        "working_reference": str(row.get("working_reference", "")).strip(),
     }
 
 
@@ -802,7 +980,11 @@ NOTE_10_CATEGORIES = (
 )
 
 
-def _note_10_payload(manual_schedule: dict, rows: list[NoteScheduleInput], note_5_schedule: dict = None) -> dict:
+def _note_10_payload(
+    manual_schedule: dict,
+    rows: list[NoteScheduleInput],
+    note_5_schedule: dict | None = None,
+) -> dict:
     manual_rows = manual_schedule.get("other_payables", [])
     categories, other_rows = _ledger_category_payload(
         rows,
@@ -811,12 +993,18 @@ def _note_10_payload(manual_schedule: dict, rows: list[NoteScheduleInput], note_
         manual_rows=manual_rows,
         manual_category="other_payables",
     )
-    
+
     if note_5_schedule and note_5_schedule.get("current_maturity_total_cy"):
-        categories["current_maturities_of_long_term_debt"] = categories.get("current_maturities_of_long_term_debt", 0.0) + note_5_schedule["current_maturity_total_cy"]
-        
+        categories["current_maturities_of_long_term_debt"] = (
+            categories.get(
+                "current_maturities_of_long_term_debt",
+                0.0,
+            )
+            + note_5_schedule["current_maturity_total_cy"]
+        )
+
     scheduled_total = _category_total(categories)
-    
+
     # We must add current maturity to classified total to avoid reconciliation errors
     # because it comes from Note 5 borrowings, not Note 10 ledgers.
     classified_total = _sum_balances(rows)
@@ -891,7 +1079,14 @@ def _note_13_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> di
         category = _loan_advance_category(row)
         amount = row.closing_balance * Decimal("-1.00")
         buckets[bucket][category] += amount
-        details.append(_classified_detail(row, category=category, bucket=bucket, multiplier=Decimal("-1.00")))
+        details.append(
+            _classified_detail(
+                row,
+                category=category,
+                bucket=bucket,
+                multiplier=Decimal("-1.00"),
+            )
+        )
     for index, manual_row in enumerate(
         _manual_rows(manual_schedule.get("loans_and_advances", [])),
         start=1,
@@ -1058,15 +1253,44 @@ def _note_11_payload(
     manual_schedule: dict,
     rows: list[NoteScheduleInput],
     asset_sources: list[AssetSourceInput],
+    *,
+    period_start: date | None,
+    period_end: date | None,
 ) -> dict:
-    tangible_assets = _asset_schedule_payload(
-        manual_schedule.get("tangible_assets", {}),
-        asset_classes=ASSET_CLASS_FIELDS,
-    )
-    intangible_assets = _asset_schedule_payload(
-        manual_schedule.get("intangible_assets", {}),
-        asset_classes=INTANGIBLE_ASSET_CLASS_FIELDS,
-    )
+    manual_workings = manual_schedule.get("asset_workings")
+    if isinstance(manual_workings, list):
+        asset_workings = [
+            _asset_working_row(
+                row,
+                period_start=period_start,
+                period_end=period_end,
+            )
+            for row in manual_workings
+            if isinstance(row, dict)
+        ]
+        tangible_assets, intangible_assets = _asset_schedules_from_workings(asset_workings)
+    else:
+        asset_workings = (
+            _asset_workings_from_sources(
+                asset_sources,
+                period_start=period_start,
+                period_end=period_end,
+            )
+            if asset_sources
+            else _asset_workings_from_classifications(
+                rows,
+                period_start=period_start,
+                period_end=period_end,
+            )
+        )
+        tangible_assets = _asset_schedule_payload(
+            manual_schedule.get("tangible_assets", {}),
+            asset_classes=ASSET_CLASS_FIELDS,
+        )
+        intangible_assets = _asset_schedule_payload(
+            manual_schedule.get("intangible_assets", {}),
+            asset_classes=INTANGIBLE_ASSET_CLASS_FIELDS,
+        )
     cwip = _capital_work_in_progress_payload(manual_schedule.get("cwip", {}))
     intangible_under_development = _capital_work_in_progress_payload(
         manual_schedule.get("intangible_assets_under_development", {}),
@@ -1080,7 +1304,11 @@ def _note_11_payload(
     )
     missing_fields: list[str] = []
     errors: list[dict[str, str]] = []
-    if rows and not isinstance(manual_schedule.get("tangible_assets"), dict):
+    has_manual_schedule = isinstance(manual_schedule.get("tangible_assets"), dict) or isinstance(
+        manual_workings,
+        list,
+    )
+    if rows and not has_manual_schedule:
         missing_fields.append("ppe_schedule")
     elif rows and not _is_decimal_close(scheduled_net_block, expected_net_block):
         errors.append(
@@ -1091,18 +1319,351 @@ def _note_11_payload(
                 ),
             }
         )
-    if asset_sources and isinstance(manual_schedule.get("tangible_assets"), dict):
+    if asset_sources and (
+        isinstance(manual_schedule.get("tangible_assets"), dict)
+        or isinstance(manual_workings, list)
+    ):
         errors.extend(_manual_ppe_source_errors(scheduled_net_block, asset_sources))
+    errors.extend(_asset_working_errors(asset_workings))
     return {
         "tangible_assets": tangible_assets,
         "intangible_assets": intangible_assets,
+        "asset_workings": asset_workings,
         "cwip": cwip,
         "intangible_assets_under_development": intangible_under_development,
         "source_asset_count": len(asset_sources),
+        "source_ledger_count": len(rows) if not asset_sources else 0,
         "source_assets": _asset_source_payload(asset_sources),
         "missing_manual_fields": missing_fields,
         "validation_errors": errors,
     }
+
+
+def _asset_workings_from_sources(
+    assets: list[AssetSourceInput],
+    *,
+    period_start: date | None,
+    period_end: date | None,
+) -> list[dict]:
+    return [
+        _asset_working_row(
+            {
+                "asset_name": asset.asset_name,
+                "asset_number": asset.asset_number,
+                "purchase_price": asset.purchase_price,
+                "current_value_reference": asset.current_value,
+                "purchase_date": asset.purchase_date,
+                "depreciation_method": asset.depreciation_type,
+                "asset_account_id": asset.asset_account_id,
+                "asset_class": _asset_class_from_text(
+                    f"{asset.asset_name} {asset.depreciation_type or ''}"
+                ),
+                "source": "IMPORTED_ASSET_REGISTER",
+                "working_reference": "Imported fixed-asset register",
+            },
+            period_start=period_start,
+            period_end=period_end,
+        )
+        for asset in assets
+    ]
+
+
+def _asset_workings_from_classifications(
+    rows: list[NoteScheduleInput],
+    *,
+    period_start: date | None,
+    period_end: date | None,
+) -> list[dict]:
+    workings = [
+        _asset_working_row(
+            {
+                "asset_name": row.ledger_name,
+                "asset_class": _asset_class_from_text(
+                    f"{row.ledger_name} {row.icai_subclassification or ''}"
+                ),
+                "depreciation_rate_percent": _depreciation_rate_from_text(row.ledger_name),
+                "current_value_reference": abs(row.closing_balance),
+                "source": "CLASSIFIED_TRIAL_BALANCE",
+                "working_reference": f"Trial balance ledger: {row.ledger_name}",
+            },
+            period_start=period_start,
+            period_end=period_end,
+        )
+        for row in rows
+    ]
+    return sorted(
+        workings,
+        key=lambda item: (
+            item["asset_kind"],
+            item["asset_class"],
+            item["asset_name"].casefold(),
+        ),
+    )
+
+
+def _depreciation_rate_from_text(value: str) -> Decimal:
+    match = re.search(r"(?<!\d)(\d+(?:\.\d+)?)\s*%", value)
+    return _decimal(match.group(1)) if match else Decimal("0.00")
+
+
+def _asset_working_row(
+    row: dict,
+    *,
+    period_start: date | None,
+    period_end: date | None,
+) -> dict:
+    purchase_date = _date_value(row.get("purchase_date"))
+    purchase_price = _decimal(row.get("purchase_price"))
+    opening_input = row.get("gross_block_opening_cy")
+    additions_input = row.get("gross_block_additions_cy")
+    opening = (
+        _decimal(opening_input)
+        if opening_input not in {None, ""}
+        else purchase_price
+        if purchase_date and period_start and purchase_date < period_start
+        else Decimal("0.00")
+    )
+    additions = (
+        _decimal(additions_input)
+        if additions_input not in {None, ""}
+        else purchase_price
+        if purchase_date
+        and period_start
+        and period_end
+        and period_start <= purchase_date <= period_end
+        else Decimal("0.00")
+    )
+    deductions = _decimal(row.get("gross_block_deductions_cy"))
+    depn_opening = _decimal(row.get("depn_opening_cy"))
+    depn_deductions = _decimal(row.get("depn_deductions_cy"))
+    rate = _decimal(row.get("depreciation_rate_percent"))
+    method = str(row.get("depreciation_method") or "SLM").strip().upper()
+    if method not in {"SLM", "WDV"}:
+        method = "SLM"
+    calculated_charge = _calculated_depreciation_charge(
+        method=method,
+        rate=rate,
+        residual_value=_decimal(row.get("residual_value")),
+        opening=opening,
+        additions=additions,
+        deductions=deductions,
+        depn_opening=depn_opening,
+        addition_date=_date_value(row.get("addition_date") or row.get("purchase_date")),
+        disposal_date=_date_value(row.get("disposal_date")),
+        period_start=period_start,
+        period_end=period_end,
+    )
+    override = row.get("depn_charge_override_cy")
+    charge = _decimal(override) if override not in {None, ""} else calculated_charge
+    gross_closing = opening + additions - deductions
+    depn_closing = depn_opening + charge - depn_deductions
+    asset_class = str(row.get("asset_class") or "others").strip().lower()
+    known_classes = set(ASSET_CLASS_FIELDS) | set(INTANGIBLE_ASSET_CLASS_FIELDS) | {"others"}
+    if asset_class not in known_classes:
+        asset_class = "others"
+    asset_kind = str(row.get("asset_kind") or "").strip().lower()
+    if asset_kind not in {"tangible", "intangible"}:
+        asset_kind = "intangible" if asset_class in INTANGIBLE_ASSET_CLASS_FIELDS else "tangible"
+    return {
+        "asset_name": str(row.get("asset_name", "")).strip(),
+        "asset_number": str(row.get("asset_number") or "").strip() or None,
+        "asset_account_id": str(row.get("asset_account_id") or "").strip() or None,
+        "asset_kind": asset_kind,
+        "asset_class": asset_class,
+        "other_class_name": str(row.get("other_class_name", "")).strip(),
+        "purchase_date": purchase_date.isoformat() if purchase_date else None,
+        "addition_date": (
+            _date_value(row.get("addition_date") or row.get("purchase_date")).isoformat()
+            if _date_value(row.get("addition_date") or row.get("purchase_date"))
+            else None
+        ),
+        "disposal_date": (
+            _date_value(row.get("disposal_date")).isoformat()
+            if _date_value(row.get("disposal_date"))
+            else None
+        ),
+        "depreciation_method": method,
+        "depreciation_rate_percent": float(rate),
+        "residual_value": float(_decimal(row.get("residual_value"))),
+        "gross_block_opening_cy": float(opening),
+        "gross_block_additions_cy": float(additions),
+        "gross_block_deductions_cy": float(deductions),
+        "gross_block_closing_cy": float(gross_closing),
+        "depn_opening_cy": float(depn_opening),
+        "calculated_depn_charge_cy": float(calculated_charge),
+        "depn_charge_override_cy": (
+            float(_decimal(override)) if override not in {None, ""} else None
+        ),
+        "depn_charge_cy": float(charge),
+        "depn_deductions_cy": float(depn_deductions),
+        "depn_closing_cy": float(depn_closing),
+        "net_block_cy": float(gross_closing - depn_closing),
+        "has_leased_assets": _bool(row.get("has_leased_assets", False)),
+        "override_reason": str(row.get("override_reason", "")).strip(),
+        "working_reference": str(row.get("working_reference", "")).strip(),
+        "current_value_reference": _optional_float(row.get("current_value_reference")),
+        "source": str(row.get("source", "MANUAL")).strip() or "MANUAL",
+    }
+
+
+def _calculated_depreciation_charge(
+    *,
+    method: str,
+    rate: Decimal,
+    residual_value: Decimal,
+    opening: Decimal,
+    additions: Decimal,
+    deductions: Decimal,
+    depn_opening: Decimal,
+    addition_date: date | None,
+    disposal_date: date | None,
+    period_start: date | None,
+    period_end: date | None,
+) -> Decimal:
+    if rate <= 0:
+        return Decimal("0.00")
+    addition_fraction = _period_fraction(addition_date, period_end, period_start, period_end)
+    disposal_fraction = _period_fraction(period_start, disposal_date, period_start, period_end)
+    disposed_cost = min(max(deductions, Decimal("0.00")), max(opening, Decimal("0.00")))
+    if method == "WDV":
+        opening_net = max(opening - depn_opening, Decimal("0.00"))
+        disposed_ratio = disposed_cost / opening if opening > 0 else Decimal("0.00")
+        disposed_base = opening_net * disposed_ratio
+        retained_base = max(opening_net - disposed_base - residual_value, Decimal("0.00"))
+    else:
+        disposed_base = disposed_cost
+        retained_base = max(opening - disposed_cost - residual_value, Decimal("0.00"))
+    addition_base = max(additions, Decimal("0.00"))
+    weighted_base = (
+        retained_base + disposed_base * disposal_fraction + addition_base * addition_fraction
+    )
+    return (weighted_base * rate / Decimal("100.00")).quantize(Decimal("0.01"))
+
+
+def _period_fraction(
+    start: date | None,
+    end: date | None,
+    period_start: date | None,
+    period_end: date | None,
+) -> Decimal:
+    if period_start is None or period_end is None:
+        return Decimal("1.00")
+    effective_start = max(start or period_start, period_start)
+    effective_end = min(end or period_end, period_end)
+    if effective_end < effective_start:
+        return Decimal("0.00")
+    period_days = Decimal((period_end - period_start).days + 1)
+    return Decimal((effective_end - effective_start).days + 1) / period_days
+
+
+def _date_value(value: Any) -> date | None:
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value)) if value else None
+    except ValueError:
+        return None
+
+
+def _asset_class_from_text(value: str) -> str:
+    text = value.casefold()
+    rules = (
+        ("goodwill", ("goodwill",)),
+        ("brands_trademarks", ("brand", "trademark")),
+        ("computer_software", ("software",)),
+        ("mining_rights", ("mining",)),
+        ("copyrights_patents", ("copyright", "patent")),
+        ("licenses_franchise", ("license", "licence", "franchise")),
+        ("freehold_land", ("land",)),
+        ("buildings", ("building",)),
+        ("plant_and_equipment", ("plant", "machinery", "machine")),
+        ("office_equipment", ("office", "computer", "laptop", "printer")),
+        ("furniture_and_fixtures", ("furniture", "fixture")),
+        ("vehicles", ("vehicle", "car", "truck")),
+    )
+    for asset_class, terms in rules:
+        if any(term in text for term in terms):
+            return asset_class
+    return "others"
+
+
+def _asset_schedules_from_workings(rows: list[dict]) -> tuple[dict, dict]:
+    tangible_raw: dict[str, Any] = {}
+    intangible_raw: dict[str, Any] = {}
+    for kind, target, classes in (
+        ("tangible", tangible_raw, ASSET_CLASS_FIELDS),
+        ("intangible", intangible_raw, INTANGIBLE_ASSET_CLASS_FIELDS),
+    ):
+        grouped = defaultdict(_empty_asset_block)
+        other_names: dict[str, dict] = {}
+        for row in rows:
+            if row["asset_kind"] != kind:
+                continue
+            block = _asset_block_payload(row)
+            if row["asset_class"] in classes:
+                grouped[row["asset_class"]] = _add_asset_blocks(grouped[row["asset_class"]], block)
+            else:
+                name = row["other_class_name"] or row["asset_name"] or "Other assets"
+                other_names[name] = _add_asset_blocks(
+                    other_names.get(name, _empty_asset_block()), block
+                )
+        target.update(grouped)
+        target["others"] = [{"name": name, "block": block} for name, block in other_names.items()]
+    return (
+        _asset_schedule_payload(tangible_raw, asset_classes=ASSET_CLASS_FIELDS),
+        _asset_schedule_payload(intangible_raw, asset_classes=INTANGIBLE_ASSET_CLASS_FIELDS),
+    )
+
+
+def _asset_working_errors(rows: list[dict]) -> list[dict[str, str]]:
+    errors: list[dict[str, str]] = []
+    for index, row in enumerate(rows, start=1):
+        if not row["asset_name"]:
+            errors.append(
+                {
+                    "code": "NOTE_11_ASSET_NAME_REQUIRED",
+                    "message": f"Asset working row {index} requires an asset description.",
+                }
+            )
+        if not 0 <= _decimal(row["depreciation_rate_percent"]) <= 100:
+            errors.append(
+                {
+                    "code": "NOTE_11_DEPRECIATION_RATE_INVALID",
+                    "message": f"Asset working row {index} depreciation rate must be 0% to 100%.",
+                }
+            )
+        if _decimal(row["gross_block_closing_cy"]) < 0:
+            errors.append(
+                {
+                    "code": "NOTE_11_NEGATIVE_GROSS_BLOCK",
+                    "message": (
+                        f"Asset working row {index} deductions exceed available gross block."
+                    ),
+                }
+            )
+        if (
+            _decimal(row["gross_block_opening_cy"]) or _decimal(row["gross_block_additions_cy"])
+        ) and not row["working_reference"]:
+            errors.append(
+                {
+                    "code": "NOTE_11_ASSET_WORKING_REFERENCE_REQUIRED",
+                    "message": (
+                        f"Asset working row {index} requires a fixed-asset register or "
+                        "calculation reference."
+                    ),
+                }
+            )
+        if row["depn_charge_override_cy"] is not None and not row["override_reason"]:
+            errors.append(
+                {
+                    "code": "NOTE_11_DEPRECIATION_OVERRIDE_REASON_REQUIRED",
+                    "message": (
+                        f"Asset working row {index} requires a reason for overriding "
+                        "calculated depreciation."
+                    ),
+                }
+            )
+    return errors
 
 
 def _asset_source_payload(asset_sources: list[AssetSourceInput]) -> list[dict]:
@@ -1372,7 +1933,10 @@ def _note_15_payload(
     scheduled_total = _decimal(inventory_breakup["total_cy"])
     missing_fields: list[str] = []
     errors: list[dict[str, str]] = []
-    has_manual_breakup = isinstance(manual_schedule.get("inventory_breakup"), dict)
+    raw_breakup = manual_schedule.get("inventory_breakup")
+    has_manual_breakup = isinstance(raw_breakup, dict) and isinstance(
+        raw_breakup.get("categories"), dict
+    )
     if rows and not inventory_items and not has_manual_breakup:
         missing_fields.append("inventory_breakup")
     elif rows and not _is_decimal_close(scheduled_total, expected_total):
@@ -1386,6 +1950,11 @@ def _note_15_payload(
         )
     if inventory_items and has_manual_breakup:
         errors.extend(_manual_inventory_source_errors(inventory_breakup, inventory_items))
+    if (
+        _decimal(inventory_breakup["categories"]["others"]["current_year"]) != 0
+        and not inventory_breakup["other_description"]
+    ):
+        missing_fields.append("inventory_breakup.other_description")
     return {
         "inventory_breakup": inventory_breakup,
         "source_item_count": len(inventory_items),
@@ -1409,11 +1978,22 @@ def _inventory_breakup_payload(
         }
         for item in inventory_items
     ]
-    if isinstance(raw_breakup, dict):
+    raw_categories = raw_breakup.get("categories") if isinstance(raw_breakup, dict) else None
+    if isinstance(raw_categories, dict):
         categories = {
             category: {
-                "current_year": float(_decimal(raw_breakup.get(category))),
-                "previous_year": _optional_float(raw_breakup.get(f"{category}_py")),
+                "current_year": float(
+                    _decimal(
+                        raw_categories.get(category, {}).get("current_year")
+                        if isinstance(raw_categories.get(category), dict)
+                        else None
+                    )
+                ),
+                "previous_year": _optional_float(
+                    raw_categories.get(category, {}).get("previous_year")
+                    if isinstance(raw_categories.get(category), dict)
+                    else None
+                ),
             }
             for category in INVENTORY_CATEGORIES
         }
@@ -1429,11 +2009,21 @@ def _inventory_breakup_payload(
         (_decimal(row["current_year"]) for row in categories.values()),
         Decimal("0.00"),
     )
+    previous_values = [
+        _decimal(row["previous_year"])
+        for row in categories.values()
+        if row["previous_year"] is not None
+    ]
     return {
         "categories": categories,
         "items": items,
+        "other_description": (
+            str(raw_breakup.get("other_description") or "").strip()
+            if isinstance(raw_breakup, dict)
+            else ""
+        ),
         "total_cy": float(total_cy),
-        "total_py": None,
+        "total_py": float(sum(previous_values, Decimal("0.00"))) if previous_values else None,
     }
 
 
@@ -1492,12 +2082,19 @@ def _note_16_payload(
     receivable_bills: list[ReceivableBillInput],
 ) -> dict:
     ageing = _receivables_ageing_payload(manual_schedule, receivable_bills)
-    allowance = _decimal(manual_schedule.get("allowance_for_doubtful_receivables"))
+    allowance_input = manual_schedule.get("allowance_for_doubtful_receivables")
+    allowance = (
+        _decimal(allowance_input)
+        if allowance_input not in {None, ""}
+        else _decimal(ageing.get("allowance_total_cy"))
+    )
     expected_total = abs(_sum_balances(rows))
     scheduled_total = _decimal(ageing["gross_total_cy"]) - allowance
     missing_fields: list[str] = []
     errors: list[dict[str, str]] = []
-    has_manual_ageing = isinstance(manual_schedule.get("ageing"), dict)
+    has_manual_ageing = isinstance(manual_schedule.get("ageing"), dict) or isinstance(
+        manual_schedule.get("receivable_workings"), list
+    )
     if rows and not receivable_bills and not has_manual_ageing:
         missing_fields.append("receivables_ageing")
     elif rows and not _is_decimal_close(scheduled_total, expected_total):
@@ -1512,8 +2109,37 @@ def _note_16_payload(
         )
     if receivable_bills and has_manual_ageing:
         errors.extend(_manual_receivable_ageing_source_errors(ageing, receivable_bills))
+    for index, row in enumerate(ageing["bills"], start=1):
+        if _decimal(row["outstanding_amount"]) and not row["party_name"] and not row["is_unbilled"]:
+            errors.append(
+                {
+                    "code": "NOTE_16_RECEIVABLE_PARTY_REQUIRED",
+                    "message": f"Trade-receivable working row {index} requires a customer name.",
+                }
+            )
+        if _decimal(row["outstanding_amount"]) and not row["working_reference"]:
+            errors.append(
+                {
+                    "code": "NOTE_16_RECEIVABLE_WORKING_REFERENCE_REQUIRED",
+                    "message": (
+                        f"Trade-receivable working row {index} requires a bill or "
+                        "reconciliation reference."
+                    ),
+                }
+            )
+        if _decimal(row["allowance_amount"]) > _decimal(row["outstanding_amount"]):
+            errors.append(
+                {
+                    "code": "NOTE_16_ALLOWANCE_EXCEEDS_BALANCE",
+                    "message": (
+                        f"Trade-receivable working row {index} allowance cannot exceed "
+                        "the outstanding amount."
+                    ),
+                }
+            )
     return {
         "ageing": ageing,
+        "receivable_workings": ageing["bills"],
         "allowance_for_doubtful_receivables": float(allowance),
         "net_total_cy": float(scheduled_total),
         "source_bill_count": len(receivable_bills),
@@ -1527,15 +2153,32 @@ def _receivables_ageing_payload(
     receivable_bills: list[ReceivableBillInput],
 ) -> dict:
     raw_ageing = manual_schedule.get("ageing")
-    if isinstance(raw_ageing, dict):
+    raw_workings = manual_schedule.get("receivable_workings")
+    if isinstance(raw_workings, list):
+        bills = [_receivable_working_row(row) for row in raw_workings if isinstance(row, dict)]
+        sections = {bucket: _empty_receivable_section() for bucket in RECEIVABLE_BUCKETS.values()}
+        unbilled = Decimal("0.00")
+        for bill in bills:
+            amount = _decimal(bill["outstanding_amount"])
+            if bill["is_unbilled"]:
+                unbilled += amount
+                continue
+            sections[bill["ageing_bucket"]][bill["classification"]] += amount
+        sections = {
+            bucket: {key: float(value) for key, value in section.items()}
+            for bucket, section in sections.items()
+        }
+    elif isinstance(raw_ageing, dict):
         sections = {
             bucket: _receivable_section_payload(raw_ageing.get(bucket, {}))
             for bucket in RECEIVABLE_BUCKETS.values()
         }
         bills: list[dict] = []
+        unbilled = _decimal(raw_ageing.get("unbilled_receivables"))
     else:
         sections = {bucket: _empty_receivable_section() for bucket in RECEIVABLE_BUCKETS.values()}
         bills = []
+        unbilled = Decimal("0.00")
         for bill in receivable_bills:
             bucket = RECEIVABLE_BUCKETS.get(
                 bill.ageing_bucket,
@@ -1553,16 +2196,23 @@ def _receivables_ageing_payload(
                 {
                     "party_name": bill.party_name,
                     "bill_number": bill.bill_number or "",
+                    "bill_date": bill.bill_date,
+                    "due_date": bill.due_date,
                     "ageing_bucket": bucket,
                     "classification": classification,
+                    "is_secured": bill.is_secured,
+                    "is_doubtful": bill.is_doubtful,
+                    "is_unbilled": False,
+                    "allowance_amount": 0.0,
                     "outstanding_amount": float(amount),
+                    "working_reference": "Imported bill-wise receivable evidence",
                 }
             )
         sections = {
             bucket: {key: float(value) for key, value in section.items()}
             for bucket, section in sections.items()
         }
-    gross_total = sum(
+    gross_total = unbilled + sum(
         (
             _decimal(section["secured_considered_good"])
             + _decimal(section["unsecured_considered_good"])
@@ -1574,8 +2224,42 @@ def _receivables_ageing_payload(
     return {
         "sections": sections,
         "bills": bills,
+        "unbilled_receivables_cy": float(unbilled),
+        "allowance_total_cy": float(
+            sum((_decimal(row.get("allowance_amount")) for row in bills), Decimal("0.00"))
+        ),
         "gross_total_cy": float(gross_total),
         "gross_total_py": None,
+    }
+
+
+def _receivable_working_row(row: dict) -> dict:
+    bucket = str(row.get("ageing_bucket", "not_due_over_six_months")).strip()
+    bucket = RECEIVABLE_BUCKETS.get(bucket, bucket)
+    if bucket not in RECEIVABLE_BUCKETS.values():
+        bucket = "over_six_months"
+    is_secured = _bool(row.get("is_secured", False))
+    is_doubtful = _bool(row.get("is_doubtful", False))
+    classification = (
+        "doubtful"
+        if is_doubtful
+        else "secured_considered_good"
+        if is_secured
+        else "unsecured_considered_good"
+    )
+    return {
+        "party_name": str(row.get("party_name", "")).strip(),
+        "bill_number": str(row.get("bill_number", "")).strip(),
+        "bill_date": str(row.get("bill_date") or "").strip() or None,
+        "due_date": str(row.get("due_date") or "").strip() or None,
+        "ageing_bucket": bucket,
+        "classification": classification,
+        "is_secured": is_secured,
+        "is_doubtful": is_doubtful,
+        "is_unbilled": _bool(row.get("is_unbilled", False)),
+        "allowance_amount": float(_decimal(row.get("allowance_amount"))),
+        "outstanding_amount": float(_decimal(row.get("outstanding_amount"))),
+        "working_reference": str(row.get("working_reference", "")).strip(),
     }
 
 
@@ -1651,7 +2335,14 @@ def _note_17_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> di
             cash_equivalents[category] += amount
         else:
             other_bank_balances[category] += amount
-        details.append(_classified_detail(row, category=category, bucket=section, multiplier=Decimal("-1.00")))
+        details.append(
+            _classified_detail(
+                row,
+                category=category,
+                bucket=section,
+                multiplier=Decimal("-1.00"),
+            )
+        )
     for manual_row in _manual_rows(manual_schedule.get("cash_and_bank_balances", [])):
         section = str(manual_row.get("section", "other_bank_balances"))
         amount = _decimal(manual_row.get("amount_cy"))
@@ -1672,7 +2363,10 @@ def _note_17_payload(manual_schedule: dict, rows: list[NoteScheduleInput]) -> di
     scheduled_total = cash_equivalent_total + other_bank_total
     errors = _reconciliation_errors(
         code="NOTE_17_RECONCILIATION_FAILED",
-        message=f"Note 17 cash and bank balances must reconcile. S={scheduled_total}, C={abs(_sum_balances(rows))}",
+        message=(
+            "Note 17 cash and bank balances must reconcile. "
+            f"S={scheduled_total}, C={abs(_sum_balances(rows))}"
+        ),
         scheduled_total=scheduled_total,
         classified_total=abs(_sum_balances(rows)),
     )

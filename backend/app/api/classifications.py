@@ -2,7 +2,7 @@ from decimal import Decimal
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Form, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -55,14 +55,12 @@ class ClassificationGenerateResponse(BaseModel):
 
 
 class ClassificationOverrideRequest(BaseModel):
-    tenant_id: UUID | None = None  # deprecated shim; derived from the auth token
     icai_note: str
     icai_subclassification: str | None = None
     reason: str
 
 
 class ClassificationApproveRequest(BaseModel):
-    tenant_id: UUID | None = None  # deprecated shim; derived from the auth token
     reason: str
 
 
@@ -74,9 +72,8 @@ def generate_classifications(
     engagement_id: UUID,
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
-    tenant_id: Annotated[UUID | None, Form()] = None,
 ) -> ClassificationGenerateResponse:
-    tenant_id = resolve_tenant_id(current_user, tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     require_preparer_action(
         session,
         tenant_id=tenant_id,
@@ -107,9 +104,8 @@ def classification_review_queue(
     engagement_id: UUID,
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
-    tenant_id: UUID | None = None,
 ) -> list[ClassificationResponse]:
-    tenant_id = resolve_tenant_id(current_user, tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     require_engagement_participant(
         session,
         tenant_id=tenant_id,
@@ -137,7 +133,7 @@ def approve_classification(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> ClassificationResponse:
-    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     require_reviewer_action(
         session,
         tenant_id=tenant_id,
@@ -179,8 +175,8 @@ def override_classification(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> ClassificationResponse:
-    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
-    require_reviewer_action(
+    tenant_id = resolve_tenant_id(current_user)
+    require_preparer_action(
         session,
         tenant_id=tenant_id,
         engagement_id=engagement_id,
@@ -197,7 +193,7 @@ def override_classification(
             tenant_id=tenant_id,
             engagement_id=engagement_id,
             ledger_id=ledger_id,
-            reviewer_id=current_user.user_id,
+            changed_by=current_user.user_id,
             icai_note=payload.icai_note,
             icai_subclassification=payload.icai_subclassification,
             reason=payload.reason,

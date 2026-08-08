@@ -536,7 +536,10 @@ def _reclassify_by_sign(result: ClassificationResult) -> ClassificationResult:
             confirmed=False,
             closing_balance=result.closing_balance,
             balance_nature=result.balance_nature,
-            reason="Debit-balance current liability reclassified as other current asset; review required.",
+            reason=(
+                "Debit-balance current liability reclassified as other current asset; "
+                "review required."
+            ),
         )
     if result.icai_note == "NOTE_18_OTHER_CURRENT_ASSETS" and result.balance_nature == "CREDIT":
         return ClassificationResult(
@@ -548,7 +551,10 @@ def _reclassify_by_sign(result: ClassificationResult) -> ClassificationResult:
             confirmed=False,
             closing_balance=result.closing_balance,
             balance_nature=result.balance_nature,
-            reason="Credit-balance other current asset reclassified as current liability; review required.",
+            reason=(
+                "Credit-balance other current asset reclassified as current liability; "
+                "review required."
+            ),
         )
     return result
 

@@ -427,7 +427,7 @@ def _apply_fixture_review_actions(
             tenant_id=tenant_id,
             engagement_id=engagement_id,
             ledger_id=row.ledger_id,
-            reviewer_id=user_id,
+            changed_by=user_id,
             icai_note=str(override["icai_note"]),
             icai_subclassification=(
                 str(override["icai_subclassification"])
@@ -435,6 +435,14 @@ def _apply_fixture_review_actions(
                 else None
             ),
             reason="Reviewed official-shape Tally fixture against note schedule.",
+        )
+        approve_classification_mapping(
+            session,
+            tenant_id=tenant_id,
+            engagement_id=engagement_id,
+            ledger_id=row.ledger_id,
+            reviewer_id=user_id,
+            reason="Approved corrected fixture classification.",
         )
 
     for ledger_name in approve_review_ledgers:
@@ -481,7 +489,6 @@ def _complete_official_tally_fixture_state(
                 "sells_goods": True,
                 "provides_services": False,
                 "has_inventory": True,
-                "trades_goods": True,
                 "manufactures_goods": False,
             },
         },
@@ -558,7 +565,6 @@ def _complete_minimum_final_export_state(
                 "sells_goods": True,
                 "provides_services": False,
                 "has_inventory": True,
-                "trades_goods": True,
                 "manufactures_goods": False,
             },
         },
@@ -610,7 +616,7 @@ def _complete_minimum_final_export_state(
     state = session.get(EngagementStateRecord, engagement_id)
     assert state is not None
     notes_json = dict(state.notes_json or {})
-    notes_json["review"] = _approved_note_review(1, 2, 3, 9, 15, 16, 17)
+    notes_json["review"] = _approved_note_review(1, 2, 3, 9, 15, 16, 17, 22)
     state.notes_json = notes_json
     session.add(
         EngagementComplianceProfile(

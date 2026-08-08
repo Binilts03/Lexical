@@ -324,6 +324,7 @@ def upsert_engagement_state(
     msme_exemptions_availed: list[str] | None = None,
     preparation_profile: dict | None = None,
     firm_templates: dict | None = None,
+    basis_details: dict | None = None,
     note_1: dict | None = None,
     note_2: dict | None = None,
     schedules: dict | None = None,
@@ -377,6 +378,8 @@ def upsert_engagement_state(
         notes_json["preparation_profile"] = updated_profile
     if firm_templates is not None:
         notes_json["firm_templates"] = _normalised_firm_templates(firm_templates)
+    if basis_details is not None:
+        notes_json["basis_details"] = _normalised_basis_details(basis_details)
     if note_1 is not None:
         existing_note_1 = dict(notes_json.get("note_1", {}))
         updated_note_1 = {**existing_note_1, **note_1}
@@ -689,6 +692,9 @@ def build_engagement_state(
             "version_summary": _version_summary(exports),
         },
         "firm_templates": _firm_templates_payload(state.notes_json or {}),
+        "basis_details": _normalised_basis_details(
+            (state.notes_json or {}).get("basis_details", {})
+        ),
     }
     # Staleness flags hash the canonical state; the "export" section is
     # excluded from that hash, so enriching it here is safe.
@@ -802,7 +808,7 @@ def _notes_payload(
         "address": entity.address or "",
         "pan": entity.pan,
         "reporting_period_text": (
-            f"{engagement.period_start.isoformat()} to {engagement.period_end.isoformat()}"
+            f"{engagement.period_start:%d/%m/%Y} to {engagement.period_end:%d/%m/%Y}"
         ),
         **notes_json.get("note_1", {}),
     }
@@ -853,6 +859,8 @@ def _notes_payload(
                 ageing_bucket=row.ageing_bucket,
                 is_secured=row.is_secured,
                 is_doubtful=row.is_doubtful,
+                bill_date=row.bill_date.isoformat() if row.bill_date else None,
+                due_date=row.due_date.isoformat() if row.due_date else None,
             )
             for row in receivable_bills
         ],
@@ -863,6 +871,8 @@ def _notes_payload(
                 outstanding_amount=row.outstanding_amount,
                 ageing_bucket=row.ageing_bucket,
                 is_msme=row.is_msme,
+                bill_date=row.bill_date.isoformat() if row.bill_date else None,
+                due_date=row.due_date.isoformat() if row.due_date else None,
             )
             for row in payable_bills
         ],
@@ -878,6 +888,8 @@ def _notes_payload(
             )
             for row in zoho_asset_references
         ],
+        period_start=engagement.period_start,
+        period_end=engagement.period_end,
     )
     payload = {"note_1": note_1, "note_2": note_2}
     for number in range(3, 31):
@@ -924,7 +936,9 @@ def _applicability_payload(
         payload[f"note_{number}"] = definition.visible or number in visible_notes
     for number in range(3, 31):
         note = notes.get(f"note_{number}", {})
-        if note.get("visible") is False and not note.get("rows"):
+        if note.get("visible") is True:
+            payload[f"note_{number}"] = True
+        elif note.get("visible") is False and not note.get("rows"):
             payload[f"note_{number}"] = False
     if state.is_msme and state.as22_deferred_tax_exemption_availed:
         payload["note_6"] = False
@@ -961,7 +975,6 @@ PREPARATION_OPERATION_KEYS = (
     "sells_goods",
     "provides_services",
     "has_inventory",
-    "trades_goods",
     "manufactures_goods",
 )
 
@@ -1030,6 +1043,45 @@ def _firm_templates_payload(notes_json: dict) -> dict:
     return _normalised_firm_templates(notes_json.get("firm_templates", {}))
 
 
+def _normalised_basis_details(raw_details: object) -> dict:
+    if not isinstance(raw_details, dict):
+        return {}
+    result: dict[str, dict] = {}
+    actual = raw_details.get("actual")
+    if isinstance(actual, dict):
+        result["actual"] = {
+            "balances_finalised": bool(actual.get("balances_finalised", False)),
+            "reconciliation_reference": str(
+                actual.get("reconciliation_reference", "") or ""
+            ).strip(),
+        }
+    provisional = raw_details.get("provisional")
+    if isinstance(provisional, dict):
+        status = str(provisional.get("adjustment_status", "NONE") or "NONE").upper()
+        result["provisional"] = {
+            "adjustment_status": status if status in {"NONE", "OUTSTANDING"} else "NONE",
+            "outstanding_adjustments": _normalised_evidence_items(
+                provisional.get("outstanding_adjustments")
+            ),
+            "limitation_statement": str(provisional.get("limitation_statement", "") or "").strip(),
+        }
+    projected = raw_details.get("projected")
+    if isinstance(projected, dict):
+        result["projected"] = {
+            "projection_horizon": str(projected.get("projection_horizon", "") or "").strip(),
+            "methodology": str(projected.get("methodology", "") or "").strip(),
+            "assumptions": _normalised_evidence_items(projected.get("assumptions")),
+            "limitation_statement": str(projected.get("limitation_statement", "") or "").strip(),
+        }
+    return result
+
+
+def _normalised_evidence_items(raw_items: object) -> list[str]:
+    if not isinstance(raw_items, list):
+        return []
+    return [item for value in raw_items if (item := str(value or "").strip())]
+
+
 def _preparation_profile_payload(entity: ClientEntity, notes_json: dict) -> dict:
     stored = _normalised_preparation_profile(notes_json.get("preparation_profile", {}))
     ownership = dict(stored.get("ownership", {}))
@@ -1079,7 +1131,12 @@ def _apply_preparation_profile_to_notes(notes: dict, profile: dict) -> None:
     if not note_3["note_3b"]["visible"] and not note_3["note_3b"].get("partners"):
         note_3["note_3b"]["hidden_reason"] = "Current account schedule is not applicable."
 
-    if operations.get("has_inventory") is False and _decimal_note_total(notes["note_15"]) == 0:
+    if operations.get("has_inventory") is True:
+        notes["note_15"]["visible"] = True
+        notes["note_15"].pop("hidden_reason", None)
+        notes["note_22"]["visible"] = True
+        notes["note_22"].pop("hidden_reason", None)
+    elif operations.get("has_inventory") is False and _decimal_note_total(notes["note_15"]) == 0:
         notes["note_15"]["visible"] = False
         notes["note_15"]["hidden_reason"] = "User confirmed that inventory is not applicable."
     if operations.get("has_inventory") is False and _decimal_note_total(notes["note_22"]) == 0:
@@ -1089,7 +1146,6 @@ def _apply_preparation_profile_to_notes(notes: dict, profile: dict) -> None:
         )
     if (
         operations.get("sells_goods") is False
-        and operations.get("trades_goods") is False
         and operations.get("manufactures_goods") is False
         and _decimal_note_total(notes["note_21"]) == 0
     ):
@@ -2408,6 +2464,10 @@ def _classification_payload(row: LedgerClassification) -> dict:
         "confidence": row.confidence.value,
         "classification_source": row.classification_source.value,
         "confirmed": row.confirmed,
+        "requires_review": row.requires_review,
+        "reason": row.reason,
+        "closing_balance": float(row.closing_balance),
+        "balance_nature": row.balance_nature,
         "confirmed_by": str(row.reviewed_by) if row.reviewed_by else None,
         "confirmed_at": _iso(row.reviewed_at),
         "override_reason": row.override_reason,

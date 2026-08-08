@@ -11,7 +11,7 @@ from app.api.auth import get_current_user, resolve_tenant_id
 from app.api.workflow_auth import (
     require_engagement_participant,
     require_mutable_engagement,
-    require_reviewer_action,
+    require_preparer_action,
 )
 from app.persistence.models import EngagementComplianceProfile, User
 from app.persistence.session import get_session
@@ -20,7 +20,6 @@ router = APIRouter(prefix="/engine", tags=["compliance"])
 
 
 class ComplianceProfileRequest(BaseModel):
-    tenant_id: UUID | None = None  # deprecated shim; derived from the auth token
     entity_signatory_name: str | None = None
     entity_signatory_designation: str | None = None
     entity_signing_place: str | None = None
@@ -51,8 +50,8 @@ def upsert_compliance_profile(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> ComplianceProfileResponse:
-    tenant_id = resolve_tenant_id(current_user, payload.tenant_id)
-    require_reviewer_action(
+    tenant_id = resolve_tenant_id(current_user)
+    require_preparer_action(
         session,
         tenant_id=tenant_id,
         engagement_id=engagement_id,
@@ -81,9 +80,8 @@ def get_compliance_profile(
     engagement_id: UUID,
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
-    tenant_id: UUID | None = None,
 ) -> ComplianceProfileResponse:
-    tenant_id = resolve_tenant_id(current_user, tenant_id)
+    tenant_id = resolve_tenant_id(current_user)
     require_engagement_participant(
         session,
         tenant_id=tenant_id,

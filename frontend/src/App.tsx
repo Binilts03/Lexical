@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { EngineApi } from "./api/client";
-import type { BillingPlanCode, BillingStatusResponse, ClassificationOverridePayload, EngagementState, ExportResponse, TallyPackageFiles, WorkbenchConfig } from "./api/types";
+import type { BillingPlanCode, BillingStatusResponse, ClassificationOverridePayload, EngagementState, EngagementStateUpdatePayload, EntityResponse, ExportResponse, PriorEngagementCandidate, TallyPackageFiles, UserResponse, WorkbenchConfig, WorkflowEventResponse } from "./api/types";
 import { WorkbenchShell } from "./components/workbench/WorkbenchShell";
 import { ApprovalFinalPage } from "./pages/ApprovalFinalPage";
 import { AuthPage, type AuthForm } from "./pages/AuthPage";
@@ -24,10 +24,6 @@ import { emptyStructuredSchedule, getNotePayload, manualFieldIssues, manualField
 import { loadFirm, persistFirm } from "./workflow/storage";
 import { openRazorpayCheckout } from "./workflow/razorpay";
 
-// Shared across React StrictMode remounts so only one /auth/refresh attempt
-// runs at a time; the second mount waits for the first instead of racing it.
-let sessionRestorePromise: Promise<void> | null = null;
-
 type Feedback = { message: string; scope: "client" | Stage };
 type PendingReimport = "xml" | "zoho" | null;
 type ZohoForm = { authorizationCode: string; authorizationState: string; authorizationUrl: string; organizationId: string };
@@ -43,16 +39,22 @@ export function App() {
   const [sessionChecked, setSessionChecked] = useState(false);
   const [firm, setFirm] = useState(loadFirm);
   const [clients, setClients] = useState<ClientEngagement[]>([]);
+  const [archivedClients, setArchivedClients] = useState<ClientEngagement[]>([]);
+  const [entities, setEntities] = useState<EntityResponse[]>([]);
+  const [users, setUsers] = useState<UserResponse[]>([]);
   const [selectedEngagementId, setSelectedEngagementId] = useState(() => localStorage.getItem("nce.selectedEngagementId") ?? "");
   const [clientForm, setClientForm] = useState(defaultClientForm);
   const [teamForm, setTeamForm] = useState(defaultTeamForm);
   const [authForm, setAuthForm] = useState<AuthForm>({ email: "", password: "" });
   const [state, setState] = useState<EngagementState | null>(null);
+  const [priorCandidates, setPriorCandidates] = useState<PriorEngagementCandidate[]>([]);
+  const [rollForwardPreview, setRollForwardPreview] = useState<Record<string, unknown> | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("Select or create a client engagement to begin.");
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [files, setFiles] = useState<TallyPackageFiles>({});
   const [lastExport, setLastExport] = useState<ExportResponse | null>(null);
+  const [workflowEvents, setWorkflowEvents] = useState<WorkflowEventResponse[]>([]);
   const [selectedNoteKey, setSelectedNoteKey] = useState("note_1");
   const [manualInputs, setManualInputs] = useState<Record<string, string>>({});
   const [structuredSchedule, setStructuredSchedule] = useState<StructuredSchedule | undefined>(undefined);
@@ -77,9 +79,15 @@ export function App() {
     setCsrfToken("");
     setFirm(emptyFirm);
     setClients([]);
+    setArchivedClients([]);
+    setEntities([]);
+    setUsers([]);
     setSelectedEngagementId("");
     setState(null);
+    setPriorCandidates([]);
+    setRollForwardPreview(null);
     setLastExport(null);
+    setWorkflowEvents([]);
     setBilling(null);
     setManualInputs({});
     setReviewerComments("");
@@ -95,10 +103,11 @@ export function App() {
   const notes = visibleNotes(state);
   const selectedNote = notes.find(([key]) => key === selectedNoteKey) ?? notes[0];
   const canUseBackend = Boolean(activeClient?.tenantId && activeClient.engagementId && config.currentUserId);
+  const canPrepare = Boolean(firm.role === "firm_admin" || (firm.role === "processor" && activeClient?.processorId === firm.userId));
+  const canReview = Boolean(activeClient?.reviewerId === firm.userId && firm.role === "reviewer");
   const manualIssues = manualFieldIssues(state);
   const classificationReviewCount = state?.classification.mappings.filter((mapping) => mapping.requires_review || !mapping.confirmed).length ?? 0;
-  const reviewPointCount = (state?.validations.hard_blockers.length ?? 0) + (state?.validations.warnings.length ?? 0) + (state?.validations.review_findings?.length ?? 0) + classificationReviewCount;
-  const exportCount = state?.export.exports?.length ?? 0;
+  const validationIssueCount = (state?.validations.hard_blockers.length ?? 0) + (state?.validations.warnings.length ?? 0) + (state?.validations.review_findings?.length ?? 0);
 
   useEffect(() => {
     const onPopState = () => setRoute(routeFromPath(window.location.pathname));
@@ -131,7 +140,11 @@ export function App() {
 
   useEffect(() => {
     if (!firm.tenantId || !firm.userId || !accessToken) return;
-    void refreshEngagements(new EngineApi(clientConfig(null, firm, accessToken, csrfToken, onTokensRefreshed, clearSession)), firm.tenantId, firm.userId).catch(() => undefined);
+    const firmApi = new EngineApi(clientConfig(null, firm, accessToken, csrfToken, onTokensRefreshed, clearSession));
+    void Promise.all([
+      refreshEngagements(firmApi, firm.tenantId, firm.userId),
+      refreshFirmResources(firmApi),
+    ]).catch(() => undefined);
   }, [accessToken, csrfToken, firm.tenantId, firm.userId]);
 
   useEffect(() => {
@@ -170,16 +183,37 @@ export function App() {
       adminName: user.name,
       adminPassword: "",
       firmName: user.firm_name,
+      role: user.role,
       tenantId: user.tenant_id,
       userId: user.user_id,
     };
     persistFirm(nextFirm);
     setFirm(nextFirm);
     const scopedApi = new EngineApi(clientConfig(null, nextFirm, token, csrf, onTokensRefreshed, clearSession));
-    await Promise.all([
+    const [nextClients, billingStatus, nextEntities, nextUsers] = await Promise.all([
       refreshEngagements(scopedApi, user.tenant_id, user.user_id),
-      scopedApi.getBillingStatus().then(setBilling),
+      scopedApi.getBillingStatus(),
+      scopedApi.listEntities(true),
+      scopedApi.listUsers(undefined, true),
     ]);
+    setBilling(billingStatus);
+    setEntities(nextEntities);
+    setUsers(nextUsers);
+    const preferredEngagementId = localStorage.getItem("nce.selectedEngagementId");
+    const selectedClient = nextClients.find((client) => client.engagementId === preferredEngagementId) ?? nextClients[0];
+    if (selectedClient) {
+      setSelectedEngagementId(selectedClient.engagementId);
+      localStorage.setItem("nce.selectedEngagementId", selectedClient.engagementId);
+      const engagementApi = new EngineApi(clientConfig(selectedClient, nextFirm, token, csrf, onTokensRefreshed, clearSession));
+      const [nextState, candidates, events] = await Promise.all([
+        engagementApi.getState(),
+        engagementApi.getPriorEngagementCandidates(),
+        engagementApi.getWorkflowEvents(),
+      ]);
+      setState(nextState);
+      setPriorCandidates(candidates);
+      setWorkflowEvents(events);
+    }
   }
 
   async function run(scope: Feedback["scope"], label: string, action: () => Promise<void>) {
@@ -234,19 +268,25 @@ export function App() {
         user_id: adminId,
       };
       const reviewer = teamForm.reviewerRequired
-        ? await scopedApi.createUser({
+        ? teamForm.reviewerId
+          ? users.find((user) => user.user_id === teamForm.reviewerId) ?? null
+          : await scopedApi.createUser({
             email: teamForm.reviewerEmail,
             name: teamForm.reviewerName,
             password: teamForm.reviewerPassword,
             role: "reviewer",
-            tenant_id: tenantId,
           })
         : null;
-      const entity = await scopedApi.createEntity({
-        constitution: clientForm.constitution,
-        name: clientForm.clientName,
-        nature_of_business: clientForm.natureOfBusiness || undefined,
-      });
+      const entity = clientForm.entityId
+        ? entities.find((item) => item.entity_id === clientForm.entityId)
+        : await scopedApi.createEntity({
+            address: clientForm.address || undefined,
+            constitution: clientForm.constitution,
+            name: clientForm.clientName,
+            nature_of_business: clientForm.natureOfBusiness || undefined,
+            pan: clientForm.pan || undefined,
+          });
+      if (!entity) throw new Error("Select a valid client entity.");
       const engagement = await scopedApi.createEngagement({
         entity_id: entity.entity_id,
         period_end: clientForm.periodEnd,
@@ -263,12 +303,13 @@ export function App() {
         csrfToken: nextCsrfToken,
         tenantId,
       });
+      const processor = users.find((user) => user.user_id === teamForm.processorId) ?? currentUser;
       await engagementApi.assignEngagement({
         comment: reviewer ? "Initial processor and reviewer assignment from frontend setup." : "Initial processor assignment from frontend setup.",
-        processor_id: currentUser.user_id,
+        processor_id: processor.user_id,
         ...(reviewer ? { reviewer_id: reviewer.user_id } : {}),
       });
-      const nextFirm = { ...firm, adminPassword: "", tenantId, userId: adminId };
+      const nextFirm = { ...firm, adminPassword: "", role: "firm_admin", tenantId, userId: adminId };
       const nextClient: ClientEngagement = {
         clientName: entity.name,
         constitution: entity.constitution,
@@ -276,8 +317,8 @@ export function App() {
         entityId: entity.entity_id,
         periodEnd: engagement.period_end,
         periodStart: engagement.period_start,
-        processorId: currentUser.user_id,
-        processorName: currentUser.name,
+        processorId: processor.user_id,
+        processorName: processor.name,
         reviewerId: reviewer?.user_id,
         reviewerName: reviewer?.name ?? "",
         statementBasis: engagement.statement_basis,
@@ -293,8 +334,13 @@ export function App() {
       localStorage.setItem("nce.selectedEngagementId", nextClient.engagementId);
       setClientForm(defaultClientForm);
       setTeamForm(defaultTeamForm);
-      await refreshEngagements(engagementApi, tenantId, adminId);
+      await Promise.all([
+        refreshEngagements(engagementApi, tenantId, adminId),
+        refreshFirmResources(engagementApi),
+      ]);
       setState(await engagementApi.getState());
+      setPriorCandidates([]);
+      setRollForwardPreview(null);
       setRoute({ publicPage: null, section: "engagements", stage: "Data Ingestion" });
       pushRoute(stagePaths["Data Ingestion"]);
     });
@@ -338,13 +384,14 @@ export function App() {
   }
 
   async function refreshEngagements(sourceApi = api, tenantId = firm.tenantId, userId = firm.userId) {
-    if (!tenantId || !userId) return;
-    const backendEngagements = await sourceApi.listEngagements();
-    const nextClients: ClientEngagement[] = backendEngagements.map((engagement) => ({
+    if (!tenantId || !userId) return [];
+    const backendEngagements = await sourceApi.listEngagements(true);
+    const allClients: ClientEngagement[] = backendEngagements.map((engagement) => ({
       clientName: engagement.entity_name,
       constitution: engagement.constitution,
       engagementId: engagement.engagement_id,
       entityId: engagement.entity_id,
+      isActive: engagement.is_active,
       periodEnd: engagement.period_end,
       periodStart: engagement.period_start,
       processorId: engagement.assigned_processor_id ?? undefined,
@@ -356,11 +403,24 @@ export function App() {
       tenantId,
       userId,
     }));
+    const nextClients = allClients.filter((client) => client.isActive !== false);
     setClients(nextClients);
+    setArchivedClients(allClients.filter((client) => client.isActive === false));
     if (!selectedEngagementId && nextClients[0]) {
       setSelectedEngagementId(nextClients[0].engagementId);
       localStorage.setItem("nce.selectedEngagementId", nextClients[0].engagementId);
     }
+    return nextClients;
+  }
+
+  async function refreshFirmResources(sourceApi = api) {
+    const [entityResponse, userResponse] = await Promise.all([
+      sourceApi.listEntities(true),
+      sourceApi.listUsers(undefined, true),
+    ]);
+    setEntities(entityResponse);
+    setUsers(userResponse);
+    return { entities: entityResponse, users: userResponse };
   }
 
   async function loadSelectedClient(engagementId = activeClient?.engagementId) {
@@ -370,7 +430,15 @@ export function App() {
       const clientApi = new EngineApi(clientConfig(client, firm, accessToken, csrfToken, onTokensRefreshed, clearSession));
       setSelectedEngagementId(client.engagementId);
       localStorage.setItem("nce.selectedEngagementId", client.engagementId);
-      setState(await clientApi.getState());
+      const [nextState, candidates, events] = await Promise.all([
+        clientApi.getState(),
+        clientApi.getPriorEngagementCandidates(),
+        clientApi.getWorkflowEvents(),
+      ]);
+      setState(nextState);
+      setPriorCandidates(candidates);
+      setWorkflowEvents(events);
+      setRollForwardPreview(null);
     });
   }
 
@@ -378,8 +446,94 @@ export function App() {
     setSelectedEngagementId(engagementId);
     localStorage.setItem("nce.selectedEngagementId", engagementId);
     setState(null);
+    setPriorCandidates([]);
+    setRollForwardPreview(null);
     setLastExport(null);
+    setWorkflowEvents([]);
     setFiles({});
+  }
+
+  async function updateClientEntity(entityId: string, payload: Parameters<EngineApi["updateEntity"]>[1]) {
+    await run("client", "Update client", async () => {
+      await api.updateEntity(entityId, payload);
+      await Promise.all([refreshFirmResources(), refreshEngagements()]);
+      if (activeClient?.entityId === entityId) setState(await api.getState());
+    });
+  }
+
+  async function archiveEngagement(engagementId: string) {
+    await run("client", "Archive engagement", async () => {
+      await api.updateEngagement(engagementId, { is_active: false });
+      const nextClients = await refreshEngagements();
+      const next = nextClients[0];
+      setSelectedEngagementId(next?.engagementId ?? "");
+      if (next) {
+        localStorage.setItem("nce.selectedEngagementId", next.engagementId);
+        const nextApi = new EngineApi(clientConfig(next, firm, accessToken, csrfToken, onTokensRefreshed, clearSession));
+        const [nextState, candidates, events] = await Promise.all([
+          nextApi.getState(),
+          nextApi.getPriorEngagementCandidates(),
+          nextApi.getWorkflowEvents(),
+        ]);
+        setState(nextState);
+        setPriorCandidates(candidates);
+        setWorkflowEvents(events);
+      } else {
+        localStorage.removeItem("nce.selectedEngagementId");
+        setState(null);
+      }
+    });
+  }
+
+  async function restoreEngagement(engagementId: string) {
+    await run("client", "Restore engagement", async () => {
+      await api.updateEngagement(engagementId, { is_active: true });
+      await refreshEngagements();
+    });
+  }
+
+  async function updateAssignment(engagementId: string, processorId: string | null, reviewerId: string | null) {
+    await run("client", "Update assignment", async () => {
+      const target = clients.find((client) => client.engagementId === engagementId);
+      if (!target) throw new Error("Engagement not found.");
+      const targetApi = new EngineApi(clientConfig(target, firm, accessToken, csrfToken, onTokensRefreshed, clearSession));
+      await targetApi.assignEngagement({ processor_id: processorId, reviewer_id: reviewerId, comment: "Assignment updated from engagement management." });
+      await refreshEngagements();
+      if (engagementId === activeClient?.engagementId) {
+        const events = await targetApi.getWorkflowEvents();
+        setWorkflowEvents(events);
+      }
+    });
+  }
+
+  async function createTeamUser(payload: { email: string; name: string; password?: string; role: "processor" | "reviewer" }) {
+    await run("client", "Add team member", async () => {
+      await api.createUser(payload);
+      await refreshFirmResources();
+    });
+  }
+
+  async function updateTeamUser(userId: string, payload: Parameters<EngineApi["updateUser"]>[1]) {
+    await run("client", payload.is_active === false ? "Deactivate team member" : "Update team member", async () => {
+      await api.updateUser(userId, payload);
+      await refreshFirmResources();
+    });
+  }
+
+  async function overrideValidation(code: string, reason: string) {
+    await run("client", "Record validation override", async () => {
+      setState(await api.overrideValidation(code, reason));
+    });
+  }
+
+  async function reopenExportedEngagement() {
+    await run("Approval & Final", "Reopen engagement", async () => {
+      await api.reopenEngagement();
+      const [nextState, events] = await Promise.all([api.getState(), api.getWorkflowEvents()]);
+      setState(nextState);
+      setWorkflowEvents(events);
+      await refreshEngagements();
+    });
   }
 
   function pickFile(role: keyof TallyPackageFiles, fileList: FileList | null) {
@@ -511,9 +665,28 @@ export function App() {
     });
   }
 
-  async function updateEngagementState(payload: Record<string, unknown>) {
+  async function updateEngagementState(payload: EngagementStateUpdatePayload) {
     await run(activeStage, "Update engagement state", async () => {
       setState(await api.updateState(payload));
+    });
+  }
+
+  async function previewPriorEngagement(priorEngagementId: string) {
+    await run("User Data", "Preview prior-year roll-forward", async () => {
+      setRollForwardPreview(await api.previewRollForward(priorEngagementId));
+    });
+  }
+
+  async function applyPriorEngagement(priorEngagementId: string) {
+    await run("User Data", "Apply prior-year roll-forward", async () => {
+      await api.executeRollForward(priorEngagementId);
+      const [nextState, candidates] = await Promise.all([
+        api.getState(),
+        api.getPriorEngagementCandidates(),
+      ]);
+      setState(nextState);
+      setPriorCandidates(candidates);
+      setRollForwardPreview(null);
     });
   }
 
@@ -539,6 +712,25 @@ export function App() {
     setManualInputs(stringMap(initialInputs));
     setStructuredSchedule(structuredScheduleFromPayload(key, payload) ?? emptyStructuredSchedule(key));
     setNoteReviewComment("");
+  }
+
+  function openManualIssue(noteKey: string, field?: string) {
+    chooseNote(noteKey);
+    navigateStage("User Data");
+    let attempts = 0;
+    const focusInput = () => {
+      const target = field
+        ? document.getElementById(`manual-field-${noteKey}-${field}`)
+        : document.querySelector(".note-detail input, .note-detail textarea, .note-detail select, .note-detail button");
+      if (target instanceof HTMLElement) {
+        target.scrollIntoView({ behavior: "smooth", block: "center" });
+        target.focus({ preventScroll: true });
+        return;
+      }
+      attempts += 1;
+      if (attempts < 30) window.requestAnimationFrame(focusInput);
+    };
+    window.requestAnimationFrame(focusInput);
   }
 
   if (!sessionChecked) return null;
@@ -592,25 +784,36 @@ export function App() {
         backendStatus={backendStatus}
         billing={billing}
         busy={busy}
+        canPrepare={canPrepare}
+        canReview={canReview}
+        classificationReviewCount={classificationReviewCount}
         clientForm={clientForm}
         clients={clients}
+        archivedClients={archivedClients}
+        entities={entities}
         error={feedback?.scope === "client" ? feedback.message : null}
-        exportCount={exportCount}
-        exports={state?.export.exports ?? []}
         firm={firm}
         manualIssues={manualIssues}
+        onArchiveEngagement={archiveEngagement}
+        onRestoreEngagement={restoreEngagement}
         onCreateClient={createClientEngagement}
+        onCreateTeamUser={createTeamUser}
         onApproveClassification={approveClassification}
         onLoadClient={loadSelectedClient}
+        onOpenManualIssue={openManualIssue}
         onNavigateSection={navigateSection}
         onNavigateStage={navigateStage}
         onOverrideClassification={overrideClassification}
+        onOverrideValidation={overrideValidation}
         onSaveFirmTemplates={saveFirmTemplates}
         onUpdateState={updateEngagementState}
+        onUpdateAssignment={updateAssignment}
+        onUpdateEntity={updateClientEntity}
+        onUpdateTeamUser={updateTeamUser}
         onStartPayment={startPayment}
         onSelectClient={selectClient}
         onSignOut={() => void signOut()}
-        reviewPointCount={reviewPointCount}
+        validationIssueCount={validationIssueCount}
         runStatus={status}
         setClientForm={setClientForm}
         setFirm={setFirm}
@@ -618,18 +821,25 @@ export function App() {
         showRunError={Boolean(feedback)}
         state={state}
         teamForm={teamForm}
+        users={users}
         stageContent={
           <>
         {activeStage === "Data Ingestion" ? (
           <DataIngestionPage
             busy={busy}
+            canPrepare={canPrepare}
             canUseBackend={canUseBackend}
             error={feedback?.scope === "Data Ingestion" ? feedback.message : null}
             files={files}
             onAuthorizeZoho={authorizeZoho}
+            onApplyPrior={applyPriorEngagement}
             onImportZoho={() => void importZoho()}
             onPickFile={pickFile}
+            onPreviewPrior={previewPriorEngagement}
             onProcessXml={() => void processXmlPackage()}
+            onUpdateState={updateEngagementState}
+            priorCandidates={priorCandidates}
+            rollForwardPreview={rollForwardPreview}
             setZohoForm={setZohoForm}
             state={state}
             zohoForm={zohoForm}
@@ -639,11 +849,14 @@ export function App() {
         {activeStage === "User Data" ? (
           <UserDataPage
             busy={busy}
+            canPrepare={canPrepare}
+            canReview={canReview}
             canUseBackend={canUseBackend}
             error={feedback?.scope === "User Data" ? feedback.message : null}
             manualInputs={manualInputs}
             notes={notes}
             onChooseNote={chooseNote}
+            onOpenIssue={openManualIssue}
             onApproveNote={approveNoteForReview}
             onReturnNote={returnNoteForReview}
             onSave={saveManualData}
@@ -664,34 +877,25 @@ export function App() {
             busy={busy}
             canUseBackend={canUseBackend}
             error={feedback?.scope === "Draft Preview" ? feedback.message : null}
-            manualInputs={manualInputs}
             notes={notes}
-            onChooseNote={chooseNote}
-            onApproveNote={approveNoteForReview}
             onConfirmNceFormat={confirmNceFormatApplies}
             onCreateExport={createExport}
-            onReturnNote={returnNoteForReview}
-            onSave={saveManualData}
+            onOpenPreparation={() => navigateStage("User Data")}
             onSubmit={() =>
               run("Draft Preview", "Submit draft for approval", async () => {
                 await api.submitEngagementForReview();
                 setState(await api.getState());
               })
             }
-            onSubmitNote={submitNoteForReview}
-            reviewComment={noteReviewComment}
-            selectedNote={selectedNote}
-            setReviewComment={setNoteReviewComment}
-            setManualInputs={setManualInputs}
-            setStructuredSchedule={setStructuredSchedule}
             state={state}
-            structuredSchedule={structuredSchedule}
           />
         ) : null}
 
         {activeStage === "Approval & Final" ? (
           <ApprovalFinalPage
             busy={busy}
+            canPrepare={canPrepare}
+            canReview={canReview}
             canUseBackend={canUseBackend}
             compliance={compliance}
             error={feedback?.scope === "Approval & Final" ? feedback.message : null}
@@ -707,6 +911,7 @@ export function App() {
               if (lastExport) downloadBlobFile(lastExport.file_name, await api.downloadExport(lastExport.export_id));
             })}
             onGenerateMrl={generateMrl}
+            onReopen={reopenExportedEngagement}
             onReturn={() =>
               run("Approval & Final", "Return to processor", async () => {
                 if (reviewerComments.trim()) await api.addEngagementComment(reviewerComments);
@@ -724,6 +929,7 @@ export function App() {
             setCompliance={setCompliance}
             setReviewerComments={setReviewerComments}
             state={state}
+            workflowEvents={workflowEvents}
           />
         ) : null}
           </>
