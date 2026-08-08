@@ -56,13 +56,15 @@ export function DataIngestionPage({
   const hasSourceData = sourceProcessed(state);
   const noticeText = statementBasisImportNotice(state?.meta.statement_basis);
   const supportingNeeds = supportingFileNeeds(state);
+  const engagementLoaded = state !== null;
 
   return (
     <Page title="Sources">
       {error ? <Alert tone="error">{error}</Alert> : null}
+      {!engagementLoaded ? <Alert>Loading the selected engagement before source inputs become available.</Alert> : null}
       {!canPrepare && canUseBackend ? <Alert>This engagement is read-only for your account. Only its assigned processor can import or change source data.</Alert> : null}
 
-      <BasisWorkflow busy={busy} canPrepare={canPrepare} onUpdateState={onUpdateState} state={state} />
+      <BasisWorkflow busy={busy} canPrepare={canPrepare && engagementLoaded} onUpdateState={onUpdateState} state={state} />
       {/* Collapsible notice — compact by default */}
       <ImportNotice text={noticeText} />
 
@@ -154,7 +156,7 @@ export function DataIngestionPage({
               </div>
             ) : null}
             {hasPrimaryXml || hasSourceData ? (
-              <button className="primary" disabled={busy || !canUseBackend || !canPrepare || !hasPrimaryXml} onClick={onProcessXml} type="button">
+              <button className="primary" disabled={busy || !canUseBackend || !canPrepare || !engagementLoaded || !hasPrimaryXml} onClick={onProcessXml} type="button">
                 <UploadCloud aria-hidden="true" size={16} />
                 {hasSourceData ? "Re-import and replace source" : "Import and classify balances"}
               </button>
@@ -212,7 +214,7 @@ export function DataIngestionPage({
       <SourceSummary state={state} />
       <ComparativePanel
         busy={busy}
-        canPrepare={canPrepare}
+        canPrepare={canPrepare && engagementLoaded}
         onApplyPrior={onApplyPrior}
         onPreviewPrior={onPreviewPrior}
         onUpdateState={onUpdateState}

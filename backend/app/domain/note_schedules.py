@@ -802,13 +802,21 @@ def _note_9_payload(
     scheduled_total = _decimal(trade_payables["total_trade_payables_cy"])
     classified_total = abs(_sum_balances(rows))
     errors: list[dict[str, str]] = []
-    if rows and payable_bills and not _is_decimal_close(scheduled_total, classified_total):
+    has_manual_payable_detail = isinstance(manual_schedule.get("trade_payables"), dict) or (
+        isinstance(manual_schedule.get("payable_workings"), list)
+        and bool(manual_schedule.get("payable_workings"))
+    )
+    if (
+        rows
+        and (payable_bills or has_manual_payable_detail)
+        and not _is_decimal_close(scheduled_total, classified_total)
+    ):
         errors.append(
             {
                 "code": "NOTE_9_TRADE_PAYABLES_RECONCILIATION_FAILED",
                 "message": (
-                    "Note 9 bill-wise trade payables must reconcile to classified "
-                    "trade payable balances."
+                    "Note 9 trade payable workings must reconcile to classified trade "
+                    "payable balances."
                 ),
             }
         )
@@ -2083,10 +2091,9 @@ def _note_16_payload(
 ) -> dict:
     ageing = _receivables_ageing_payload(manual_schedule, receivable_bills)
     allowance_input = manual_schedule.get("allowance_for_doubtful_receivables")
+    workings_allowance = _decimal(ageing.get("allowance_total_cy"))
     allowance = (
-        _decimal(allowance_input)
-        if allowance_input not in {None, ""}
-        else _decimal(ageing.get("allowance_total_cy"))
+        _decimal(allowance_input) if allowance_input not in {None, ""} else workings_allowance
     )
     expected_total = abs(_sum_balances(rows))
     scheduled_total = _decimal(ageing["gross_total_cy"]) - allowance
@@ -2095,6 +2102,21 @@ def _note_16_payload(
     has_manual_ageing = isinstance(manual_schedule.get("ageing"), dict) or isinstance(
         manual_schedule.get("receivable_workings"), list
     )
+    if (
+        isinstance(manual_schedule.get("receivable_workings"), list)
+        and manual_schedule.get("receivable_workings")
+        and allowance_input not in {None, ""}
+        and not _is_decimal_close(allowance, workings_allowance)
+    ):
+        errors.append(
+            {
+                "code": "NOTE_16_ALLOWANCE_WORKINGS_RECONCILIATION_FAILED",
+                "message": (
+                    "Note 16 allowance for doubtful receivables must equal the allowance "
+                    "recorded in the receivable workings."
+                ),
+            }
+        )
     if rows and not receivable_bills and not has_manual_ageing:
         missing_fields.append("receivables_ageing")
     elif rows and not _is_decimal_close(scheduled_total, expected_total):
@@ -2913,6 +2935,11 @@ def _note_26_payload(
     threshold_disclosures = _note_26_threshold_disclosures_payload(
         manual_schedule.get("threshold_disclosures", []),
     )
+    threshold_disclosures = _merge_note_26_manual_field_disclosures(
+        threshold_items,
+        threshold_disclosures,
+        manual_schedule.get("manual_fields", {}),
+    )
     auditors_remuneration = _auditors_remuneration_payload(
         manual_schedule.get("auditors_remuneration", {})
     )
@@ -2978,6 +3005,34 @@ def _missing_note_26_threshold_disclosures(
         if disclosure is None or not disclosure.get("particulars"):
             missing.append(f"threshold_disclosures.{ledger_name or 'item'}")
     return missing
+
+
+def _merge_note_26_manual_field_disclosures(
+    threshold_items: list[dict],
+    threshold_disclosures: list[dict],
+    raw_manual_fields: Any,
+) -> list[dict]:
+    manual_fields = raw_manual_fields if isinstance(raw_manual_fields, dict) else {}
+    existing = {
+        str(disclosure.get("ledger_name", "")).strip().casefold()
+        for disclosure in threshold_disclosures
+    }
+    merged = list(threshold_disclosures)
+    for item in threshold_items:
+        ledger_name = str(item.get("ledger_name", "")).strip()
+        if not ledger_name or ledger_name.casefold() in existing:
+            continue
+        particulars = str(manual_fields.get(f"threshold_disclosures.{ledger_name}", "")).strip()
+        if not particulars:
+            continue
+        merged.append(
+            {
+                "ledger_name": ledger_name,
+                "particulars": particulars,
+                "amount_cy": float(_decimal(item.get("amount_cy"))),
+            }
+        )
+    return merged
 
 
 def _note_26_category(row: NoteScheduleInput) -> str:

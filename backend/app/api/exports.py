@@ -13,6 +13,7 @@ from app.api.ingestions import get_object_storage
 from app.api.workflow_auth import (
     require_engagement_participant,
     require_preparer_action,
+    require_reviewer_action,
 )
 from app.application.billing import effective_subscription_status
 from app.application.engagement_state import build_engagement_state
@@ -100,12 +101,20 @@ def create_export(
 ) -> ExportResponse:
     tenant_id = resolve_tenant_id(current_user)
     if mode == ExportMode.FINAL:
-        require_engagement_participant(
-            session,
-            tenant_id=tenant_id,
-            engagement_id=engagement_id,
-            current_user=current_user,
-        )
+        if current_user.role == UserRole.FIRM_ADMIN:
+            require_engagement_participant(
+                session,
+                tenant_id=tenant_id,
+                engagement_id=engagement_id,
+                current_user=current_user,
+            )
+        else:
+            require_reviewer_action(
+                session,
+                tenant_id=tenant_id,
+                engagement_id=engagement_id,
+                current_user=current_user,
+            )
         tenant = session.get(Tenant, tenant_id)
         if tenant is not None and effective_subscription_status(tenant) == "EXPIRED":
             raise HTTPException(
@@ -142,6 +151,11 @@ def create_export(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Canonical engagement state failed internal schema validation.",
+        ) from exc
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
         ) from exc
     return _export_response(export)
 

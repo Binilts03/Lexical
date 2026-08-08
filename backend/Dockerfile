@@ -6,7 +6,12 @@ ENV PYTHONUNBUFFERED=1
 WORKDIR /app
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends build-essential libxml2 libxslt1.1 \
+    && apt-get install -y --no-install-recommends \
+        build-essential \
+        fonts-dejavu-core \
+        libreoffice-calc \
+        libxml2 \
+        libxslt1.1 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY backend/pyproject.toml ./

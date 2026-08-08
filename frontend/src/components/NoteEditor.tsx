@@ -16,8 +16,8 @@ interface NoteEditorProps {
   onChooseNote: (key: string) => void;
   onApproveNote: (noteNumber: number) => void;
   onReturnNote: (noteNumber: number, reason: string) => void;
-  onSave: () => Promise<void>;
-  onSubmitNote: (noteNumber: number) => void;
+  onSave: () => Promise<boolean | undefined>;
+  onSubmitNote: (noteNumber: number) => Promise<void>;
   reviewComment: string;
   saveLabel: string;
   selectedNote: VisibleNote | undefined;
@@ -65,8 +65,15 @@ export function NoteEditor({
 
   const saveNote = async () => {
     setSaveMessage("");
-    await onSave();
+    const saved = await onSave();
+    if (!saved) return false;
     setSaveMessage("Note and working saved.");
+    return true;
+  };
+
+  const saveAndSubmitNote = async () => {
+    if (!selectedNoteNumber || !(await saveNote())) return;
+    await onSubmitNote(selectedNoteNumber);
   };
 
   return (
@@ -155,9 +162,9 @@ export function NoteEditor({
               {review?.comment ? <p className="muted">{review.comment}</p> : null}
               {canReview ? <Field label="Review comment" help="Required when returning the note to the processor." value={reviewComment} onChange={setReviewComment} /> : null}
               <div className="action-row">
-                {canPrepare ? <button disabled={busy || !selectedNoteNumber} onClick={() => selectedNoteNumber && onSubmitNote(selectedNoteNumber)} type="button">
+                {canPrepare ? <button disabled={busy || !selectedNoteNumber} onClick={() => void saveAndSubmitNote()} type="button">
                   <Send aria-hidden="true" size={16} />
-                  Submit for review
+                  Save and submit for review
                 </button> : null}
                 {canReview ? <button disabled={busy || !selectedNoteNumber} onClick={() => selectedNoteNumber && onApproveNote(selectedNoteNumber)} type="button">
                   <CheckCircle2 aria-hidden="true" size={16} />

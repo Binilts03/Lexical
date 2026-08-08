@@ -210,6 +210,70 @@ def test_asset_workings_calculate_depreciation_and_build_icai_note_11_matrix() -
     assert note["validation_errors"] == []
 
 
+def test_manual_payable_workings_must_reconcile_without_billwise_xml() -> None:
+    note = build_note_schedules(
+        [
+            NoteScheduleInput(
+                ledger_id="creditors",
+                ledger_name="Sundry Creditors",
+                icai_note="NOTE_9_TRADE_PAYABLES",
+                icai_subclassification=None,
+                closing_balance=Decimal("1000.00"),
+                requires_review=False,
+                confirmed=True,
+            )
+        ],
+        {
+            "note_9": {
+                "payable_workings": [
+                    {
+                        "party_name": "Supplier A",
+                        "outstanding_amount": 600,
+                        "working_reference": "AP-01",
+                    }
+                ]
+            }
+        },
+    )["note_9"]
+
+    assert "NOTE_9_TRADE_PAYABLES_RECONCILIATION_FAILED" in {
+        error["code"] for error in note["validation_errors"]
+    }
+
+
+def test_receivable_allowance_rows_cannot_disagree_with_published_allowance() -> None:
+    note = build_note_schedules(
+        [
+            NoteScheduleInput(
+                ledger_id="debtors",
+                ledger_name="Sundry Debtors",
+                icai_note="NOTE_16_TRADE_RECEIVABLES",
+                icai_subclassification=None,
+                closing_balance=Decimal("-900.00"),
+                requires_review=False,
+                confirmed=True,
+            )
+        ],
+        {
+            "note_16": {
+                "allowance_for_doubtful_receivables": 0,
+                "receivable_workings": [
+                    {
+                        "party_name": "Customer A",
+                        "outstanding_amount": 1000,
+                        "allowance_amount": 100,
+                        "working_reference": "AR-01",
+                    }
+                ],
+            }
+        },
+    )["note_16"]
+
+    assert "NOTE_16_ALLOWANCE_WORKINGS_RECONCILIATION_FAILED" in {
+        error["code"] for error in note["validation_errors"]
+    }
+
+
 def test_note_11_prefills_asset_rows_from_classified_trial_balance_ledgers() -> None:
     note = build_note_schedules(
         [
@@ -910,6 +974,47 @@ def test_note_26_material_threshold_items_require_disclosure_particulars() -> No
     assert completed_response.status_code == 200
     note_26 = completed_response.json()["notes"]["note_26"]
     assert note_26["threshold_disclosures"][0]["ledger_name"] == "Audit Fees"
+    assert "threshold_disclosures.Audit Fees" not in note_26["missing_manual_fields"]
+
+
+def test_note_26_generic_manual_field_builds_threshold_disclosure() -> None:
+    session = _session()
+    tenant_id, user, engagement_id = _seed_note_schedule_engagement(session)
+    access_token = create_access_token(user)
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        response = TestClient(app).put(
+            f"/engine/engagements/{engagement_id}/state",
+            headers={"Authorization": f"Bearer {access_token}"},
+            json={
+                "tenant_id": str(tenant_id),
+                "schedules": {
+                    "note_26": {
+                        "manual_fields": {
+                            "threshold_disclosures.Audit Fees": (
+                                "Audit fees exceed the separate disclosure threshold."
+                            )
+                        }
+                    }
+                },
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    note_26 = response.json()["notes"]["note_26"]
+    assert note_26["threshold_disclosures"] == [
+        {
+            "ledger_name": "Audit Fees",
+            "particulars": "Audit fees exceed the separate disclosure threshold.",
+            "amount_cy": 150000.0,
+        }
+    ]
     assert "threshold_disclosures.Audit Fees" not in note_26["missing_manual_fields"]
 
 

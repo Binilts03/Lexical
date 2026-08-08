@@ -175,6 +175,15 @@ describe("CA financial statement preparation workflow", () => {
     );
   });
 
+  it("does not request the firm user directory when a reviewer signs in", async () => {
+    const state = sampleState();
+    mockStateFetch(state, { me: reviewerUser() });
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { name: "Sources" })).toBeInTheDocument();
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/users?include_inactive=true"))).toBe(false);
+  });
+
   it("redirects protected workflow routes to login when there is no session", async () => {
     window.history.pushState(null, "", "/upload");
 
@@ -397,13 +406,17 @@ describe("CA financial statement preparation workflow", () => {
     expect(screen.getByText("Review status")).toBeInTheDocument();
     expect(screen.getAllByText("CHANGES_REQUESTED").length).toBeGreaterThan(0);
     expect(screen.getByText("Please confirm the registered office address.")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Submit for review" }));
+    await user.click(screen.getByRole("button", { name: "Save and submit for review" }));
 
     await waitFor(() =>
       expect(fetch).toHaveBeenCalledWith(
         "/engine/engagements/engagement-1/notes/1/submit-review",
         expect.objectContaining({ method: "POST" }),
       ),
+    );
+    const calls = vi.mocked(fetch).mock.calls.map(([url, init]) => [String(url), init?.method]);
+    expect(calls.findIndex(([url, method]) => url.endsWith("/state") && method === "PUT")).toBeLessThan(
+      calls.findIndex(([url]) => url.endsWith("/notes/1/submit-review")),
     );
   });
 

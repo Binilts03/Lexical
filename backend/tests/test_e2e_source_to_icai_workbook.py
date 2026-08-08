@@ -237,7 +237,9 @@ def test_official_shape_tally_xml_package_produces_icai_xlsx_workbook() -> None:
     blocker_codes = {blocker["code"] for blocker in canonical_state["validations"]["hard_blockers"]}
     print("\n===NOTE17===\n", canonical_state["notes"]["note_17"], "\n==========\n")
     assert blocker_codes == set()
-    assert canonical_state["export"]["ready_for_final"] is True
+    assert canonical_state["export"]["ready_for_final"] is True, canonical_state["export"][
+        "final_blockers"
+    ]
     assert canonical_state["source_data"]["import_log"][0]["format"] == "TALLY_XML"
     assert (
         canonical_state["source_data"]["trade_receivables_billwise"][0]["party_name"]
@@ -480,6 +482,12 @@ def _complete_official_tally_fixture_state(
         as18_as28_exempt=bool(raw_state["as18_as28_exempt"]),
         as22_deferred_tax_exemption_availed=bool(raw_state["as22_deferred_tax_exemption_availed"]),
         cash_flow_included=bool(raw_state["cash_flow_included"]),
+        basis_details={
+            "actual": {
+                "balances_finalised": True,
+                "reconciliation_reference": "E2E official Tally fixture reconciliation",
+            }
+        },
         preparation_profile={
             "ownership": {
                 "model": "PROPRIETOR",
@@ -556,6 +564,12 @@ def _complete_minimum_final_export_state(
         as18_as28_exempt=True,
         as22_deferred_tax_exemption_availed=True,
         cash_flow_included=False,
+        basis_details={
+            "actual": {
+                "balances_finalised": True,
+                "reconciliation_reference": f"{source_label} reconciliation",
+            }
+        },
         preparation_profile={
             "ownership": {
                 "model": "PROPRIETOR",
