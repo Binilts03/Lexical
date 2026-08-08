@@ -2,7 +2,8 @@ import type { ReactNode } from "react";
 import type { EngagementState } from "../api/types";
 import { Alert, IssueList, Page } from "../components/Primitives";
 import { NoteEditor } from "../components/NoteEditor";
-import { manualFieldIssues, type VisibleNote } from "../workflow/notes";
+import { EngagementProfileForm } from "../components/EngagementProfileForm";
+import { manualFieldIssues, type StructuredSchedule, type VisibleNote } from "../workflow/notes";
 import { CheckCircle2, AlertCircle } from "lucide-react";
 
 export function UserDataPage({
@@ -20,7 +21,10 @@ export function UserDataPage({
   selectedNote,
   setReviewComment,
   setManualInputs,
+  setStructuredSchedule,
   state,
+  structuredSchedule,
+  onUpdateState,
 }: {
   busy: boolean;
   canUseBackend: boolean;
@@ -36,7 +40,10 @@ export function UserDataPage({
   selectedNote: VisibleNote | undefined;
   setReviewComment: (value: string) => void;
   setManualInputs: (setter: (current: Record<string, string>) => Record<string, string>) => void;
+  setStructuredSchedule: (schedule: StructuredSchedule | undefined) => void;
   state: EngagementState | null;
+  structuredSchedule: StructuredSchedule | undefined;
+  onUpdateState: (payload: Record<string, unknown>) => Promise<void>;
 }) {
   const missingIssues = manualFieldIssues(state);
   const capitalFindings = (state?.validations.review_findings ?? []).filter((f) => f.source === "note_3");
@@ -71,6 +78,28 @@ export function UserDataPage({
               <span className="ud-prior-val">{priorSource ?? <em className="muted">Not selected</em>}</span>
               <span className="ud-prior-label">Prior engagement</span>
               <span className="ud-prior-val">{priorLinked ? "Linked" : <em className="muted">Not linked</em>}</span>
+              {!priorLinked && (
+                <div style={{ gridColumn: "1 / -1", marginTop: 8 }}>
+                  <select
+                    className="field"
+                    disabled={busy}
+                    value={priorSource ?? ""}
+                    onChange={(e: React.ChangeEvent<HTMLSelectElement>) => {
+                      const val = e.target.value;
+                      if (!val) return;
+                      if (val === "ZERO_FIRST_YEAR") {
+                        onUpdateState({ is_first_year: true, comparative_source: val });
+                      } else {
+                        onUpdateState({ is_first_year: false, comparative_source: val });
+                      }
+                    }}
+                  >
+                    <option value="">— Select comparative source —</option>
+                    <option value="ZERO_FIRST_YEAR">First year entity (zero comparatives)</option>
+                    <option value="MANUAL_ENTRY">Manual comparative entry</option>
+                  </select>
+                </div>
+              )}
             </div>
           }
         />
@@ -84,6 +113,8 @@ export function UserDataPage({
             : null}
         />
       </div>
+
+      <EngagementProfileForm state={state} onUpdateState={onUpdateState} busy={busy} />
 
       {/* Note editor */}
       <NoteEditor
@@ -100,7 +131,9 @@ export function UserDataPage({
         selectedNote={selectedNote}
         setReviewComment={setReviewComment}
         setManualInputs={setManualInputs}
+        setStructuredSchedule={setStructuredSchedule}
         state={state}
+        structuredSchedule={structuredSchedule}
       />
     </Page>
   );
