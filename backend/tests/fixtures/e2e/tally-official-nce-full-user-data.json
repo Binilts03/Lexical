@@ -22,7 +22,11 @@
   "approve_review_ledgers": [
     "Secured Term Loan",
     "Fixed Deposit",
-    "Purchases"
+    "Purchases",
+    "Depreciation",
+    "Interest on Loan",
+    "Rent",
+    "Salaries"
   ],
   "note_review_numbers": [
     1,

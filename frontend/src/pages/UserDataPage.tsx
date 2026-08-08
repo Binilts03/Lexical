@@ -40,8 +40,8 @@ export function UserDataPage({
   onOpenIssue: (noteKey: string, field?: string) => void;
   onApproveNote: (noteNumber: number) => void;
   onReturnNote: (noteNumber: number, reason: string) => void;
-  onSave: () => Promise<void>;
-  onSubmitNote: (noteNumber: number) => void;
+  onSave: () => Promise<boolean | undefined>;
+  onSubmitNote: (noteNumber: number) => Promise<void>;
   onUpdateState: (payload: EngagementStateUpdatePayload) => Promise<void>;
   reviewComment: string;
   selectedNote: VisibleNote | undefined;

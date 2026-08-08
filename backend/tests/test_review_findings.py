@@ -43,6 +43,28 @@ def test_review_findings_flag_inventory_without_breakup() -> None:
     assert _codes(findings) == {"INVENTORY_BREAKUP_MISSING"}
 
 
+def test_review_findings_accept_nested_inventory_category_breakup() -> None:
+    findings = build_review_findings(
+        {
+            "notes": {
+                "note_15": {
+                    "total_cy": -250000,
+                    "inventory_breakup": {
+                        "categories": {
+                            "raw_materials": {"current_year": 250000, "previous_year": 0}
+                        },
+                        "total_cy": 250000,
+                    },
+                }
+            },
+            "statements": {},
+        },
+        [],
+    )
+
+    assert "INVENTORY_BREAKUP_MISSING" not in _codes(findings)
+
+
 def test_review_findings_warn_on_credit_bank_without_reclassification() -> None:
     debit_bank = SimpleNamespace(
         ledger_name="HDFC Bank",

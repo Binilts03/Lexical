@@ -143,9 +143,9 @@ export function App() {
     const firmApi = new EngineApi(clientConfig(null, firm, accessToken, csrfToken, onTokensRefreshed, clearSession));
     void Promise.all([
       refreshEngagements(firmApi, firm.tenantId, firm.userId),
-      refreshFirmResources(firmApi),
+      refreshFirmResources(firmApi, firm.role),
     ]).catch(() => undefined);
-  }, [accessToken, csrfToken, firm.tenantId, firm.userId]);
+  }, [accessToken, csrfToken, firm.role, firm.tenantId, firm.userId]);
 
   useEffect(() => {
     if (!csrfToken) {
@@ -194,7 +194,7 @@ export function App() {
       refreshEngagements(scopedApi, user.tenant_id, user.user_id),
       scopedApi.getBillingStatus(),
       scopedApi.listEntities(true),
-      scopedApi.listUsers(undefined, true),
+      user.role === "firm_admin" ? scopedApi.listUsers(undefined, true) : Promise.resolve([]),
     ]);
     setBilling(billingStatus);
     setEntities(nextEntities);
@@ -223,9 +223,11 @@ export function App() {
     try {
       await action();
       setStatus(`${label} completed.`);
+      return true;
     } catch (caught) {
       setFeedback({ message: `${label} failed. ${errorMessage(caught)}`, scope });
       setStatus(`${label} failed.`);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -413,10 +415,10 @@ export function App() {
     return nextClients;
   }
 
-  async function refreshFirmResources(sourceApi = api) {
+  async function refreshFirmResources(sourceApi = api, role = firm.role) {
     const [entityResponse, userResponse] = await Promise.all([
       sourceApi.listEntities(true),
-      sourceApi.listUsers(undefined, true),
+      role === "firm_admin" ? sourceApi.listUsers(undefined, true) : Promise.resolve([]),
     ]);
     setEntities(entityResponse);
     setUsers(userResponse);
@@ -597,7 +599,7 @@ export function App() {
 
   async function saveManualData() {
     if (!selectedNote) return;
-    await run(activeStage, "Save user data", async () => {
+    return run(activeStage, "Save user data", async () => {
       setState(await api.updateState(noteUpdatePayload(selectedNote[0], selectedNote[1].note_number, manualInputs, structuredSchedule)));
     });
   }

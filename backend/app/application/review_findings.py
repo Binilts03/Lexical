@@ -41,12 +41,13 @@ def _disclosure_findings(notes: dict) -> list[dict]:
     inventory_total = _amount(note_15.get("total_cy")) or _amount(
         (note_15.get("inventory_breakup") or {}).get("total_cy")
     )
-    breakup = note_15.get("inventory_breakup") if isinstance(note_15, dict) else {}
+    breakup = (note_15.get("inventory_breakup") or {}) if isinstance(note_15, dict) else {}
+    categories = breakup.get("categories", {}) if isinstance(breakup, dict) else {}
     has_breakup = any(
-        _amount(value) != 0
-        for key, value in (breakup or {}).items()
-        if key not in {"total_cy", "total_py"}
-    )
+        _amount(category.get("current_year")) != 0 or _amount(category.get("previous_year")) != 0
+        for category in categories.values()
+        if isinstance(category, dict)
+    ) or bool(breakup.get("items"))
     if inventory_total != 0 and not has_breakup:
         findings.append(
             _finding(

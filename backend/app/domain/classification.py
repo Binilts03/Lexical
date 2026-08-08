@@ -53,23 +53,6 @@ class MappingRule:
     requires_review: bool = False
 
 
-LEDGER_NAME_RULES: dict[str, MappingRule] = {
-    # Trialbalance.xml edge-case overrides: specific ledger names that should
-    # win over group-level mappings so they land in real notes.
-    "purchase of rubble": MappingRule("NOTE_21_COST_OF_MATERIALS"),
-    "purchase of granite rubble": MappingRule("NOTE_21_COST_OF_MATERIALS"),
-    "purchase of quarry waste": MappingRule("NOTE_21_COST_OF_MATERIALS"),
-    "wages": MappingRule("NOTE_23_EMPLOYEE_BENEFITS"),
-    "opening stock": MappingRule("NOTE_18_OTHER_CURRENT_ASSETS"),
-    "ksfe chitty": MappingRule("NOTE_18_OTHER_CURRENT_ASSETS"),
-    "ict available": MappingRule("NOTE_18_OTHER_CURRENT_ASSETS"),
-    "deposits (asset)": MappingRule("NOTE_17_CASH_AND_BANK", "FIXED_DEPOSITS_REVIEW"),
-    "depreciation": MappingRule("NOTE_25_DEPRECIATION_AND_AMORTIZATION"),
-    "rental (plant and machinery)": MappingRule("NOTE_19_REVENUE_FROM_OPERATIONS"),
-    "gst payable": MappingRule("NOTE_10_OTHER_CURRENT_LIABILITIES"),
-    "tds collection": MappingRule("NOTE_10_OTHER_CURRENT_LIABILITIES"),
-}
-
 TALLY_GROUP_RULES: dict[str, MappingRule] = {
     "capital account": MappingRule("NOTE_3A_CAPITAL"),
     "partners' capital account": MappingRule("NOTE_3A_CAPITAL"),
@@ -133,12 +116,6 @@ TALLY_GROUP_RULES: dict[str, MappingRule] = {
     "indirect income": MappingRule("NOTE_20_OTHER_INCOME"),
     "indirect incomes": MappingRule("NOTE_20_OTHER_INCOME"),
     "suspense a/c": MappingRule("NOTE_18_OTHER_CURRENT_ASSETS"),
-    "purchase accounts": MappingRule("NOTE_21_OR_26_PURCHASES_REVIEW", None, "MEDIUM", True),
-    "direct expenses": MappingRule("NOTE_21_23_OR_26_EXPENSES_REVIEW", None, "MEDIUM", True),
-    "salaries": MappingRule("NOTE_23_EMPLOYEE_BENEFITS"),
-    "interest on loan": MappingRule("NOTE_24_FINANCE_COSTS"),
-    "depreciation": MappingRule("NOTE_25_DEPRECIATION_AND_AMORTIZATION"),
-    "indirect expenses": MappingRule("NOTE_26_OTHER_EXPENSES"),
     "miscellaneous expenses (asset)": MappingRule("NOTE_18_OTHER_CURRENT_ASSETS"),
     "misc. expenses (asset)": MappingRule("NOTE_18_OTHER_CURRENT_ASSETS"),
 }
@@ -154,6 +131,17 @@ TALLY_REPORT_GROUP_RULES: dict[str, MappingRule] = {
         confidence="MEDIUM",
         requires_review=True,
     ),
+    "purchase accounts": MappingRule(
+        "NOTE_21_OR_26_PURCHASES_REVIEW",
+        confidence="MEDIUM",
+        requires_review=True,
+    ),
+    "direct expenses": MappingRule(
+        "NOTE_21_23_OR_26_EXPENSES_REVIEW",
+        confidence="MEDIUM",
+        requires_review=True,
+    ),
+    "indirect expenses": MappingRule("NOTE_26_OTHER_EXPENSES"),
 }
 
 ZOHO_ACCOUNT_TYPE_RULES: dict[str, MappingRule] = {
@@ -316,7 +304,7 @@ KEYWORD_RULES: tuple[tuple[tuple[str, ...], MappingRule], ...] = (
     # G3: Partner current account sub-ledger names (TB report shape has no PARENT tag)
     # Match "(current)" inside a name or suffix "current a/c"
     (
-        ("(current)", "current a/c"),
+        ("partners current account", "partner current account", "current a/c"),
         MappingRule("NOTE_3B_CURRENT", confidence="LOW", requires_review=True),
     ),
     # G3: Round Off — common single-cent rounding ledger in Indirect Expenses
@@ -374,23 +362,6 @@ def classify_ledger(row: LedgerRow) -> ClassificationResult:
             )
         )
 
-    # Ledger-name overrides take precedence over group/keyword fallbacks.
-    ledger_name_rule = LEDGER_NAME_RULES.get(_normalise_group(row.ledger_name))
-    if ledger_name_rule is not None:
-        return _apply_reclassifications(
-            ClassificationResult(
-                ledger_name=row.ledger_name,
-                icai_note=ledger_name_rule.note,
-                icai_subclassification=ledger_name_rule.subclassification,
-                confidence=ledger_name_rule.confidence,
-                classification_source="USER_MANUAL",
-                confirmed=not ledger_name_rule.requires_review,
-                closing_balance=row.closing_balance,
-                balance_nature=balance_nature(row.closing_balance),
-                reason="Mapped from explicit ledger-name rule.",
-            )
-        )
-
     lookup_keys = [
         _normalise_group(row.parent_group),
         _normalise_group(row.primary_group),
@@ -399,23 +370,18 @@ def classify_ledger(row: LedgerRow) -> ClassificationResult:
     rule = next((TALLY_GROUP_RULES[key] for key in lookup_keys if key in TALLY_GROUP_RULES), None)
     if rule is None and tally_derived_channel:
         rule = TALLY_GROUP_RULES.get(_normalise_group(row.ledger_name))
-    if rule is None:
-        rule = next(
-            (
-                TALLY_REPORT_GROUP_RULES[key]
-                for key in lookup_keys
-                if key in TALLY_REPORT_GROUP_RULES
-            ),
-            None,
-        )
-    if rule is None and tally_derived_channel:
-        report_group = _normalise_group(row.ledger_name)
-        rule = TALLY_REPORT_GROUP_RULES.get(report_group)
-
-    if rule is None:
-        keyword_rule = _keyword_rule(row.ledger_name)
-        if keyword_rule is not None:
-            result = ClassificationResult(
+    report_group = next((key for key in lookup_keys if key in TALLY_REPORT_GROUP_RULES), None)
+    if report_group is None and tally_derived_channel:
+        candidate = _normalise_group(row.ledger_name)
+        report_group = candidate if candidate in TALLY_REPORT_GROUP_RULES else None
+    keyword_rule = _keyword_rule(row.ledger_name)
+    if (
+        keyword_rule is not None
+        and keyword_rule.note == "NOTE_3B_CURRENT"
+        and any(key in {"capital account", "partners' capital account"} for key in lookup_keys)
+    ):
+        return _apply_reclassifications(
+            ClassificationResult(
                 ledger_name=row.ledger_name,
                 icai_note=keyword_rule.note,
                 icai_subclassification=keyword_rule.subclassification,
@@ -424,9 +390,32 @@ def classify_ledger(row: LedgerRow) -> ClassificationResult:
                 confirmed=False,
                 closing_balance=row.closing_balance,
                 balance_nature=balance_nature(row.closing_balance),
-                reason="Mapped from ledger-name keyword fallback; user review is required.",
+                reason=(
+                    "Partner current-account ledger identified within the Tally capital "
+                    "group; user review is required."
+                ),
             )
-            return _apply_reclassifications(result)
+        )
+    if (
+        rule is None
+        and keyword_rule is not None
+        and _keyword_refines_report_group(keyword_rule, report_group)
+    ):
+        result = ClassificationResult(
+            ledger_name=row.ledger_name,
+            icai_note=keyword_rule.note,
+            icai_subclassification=keyword_rule.subclassification,
+            confidence=keyword_rule.confidence,
+            classification_source="KEYWORD",
+            confirmed=False,
+            closing_balance=row.closing_balance,
+            balance_nature=balance_nature(row.closing_balance),
+            reason="Mapped from ledger-name keyword fallback; user review is required.",
+        )
+        return _apply_reclassifications(result)
+
+    if rule is None and report_group is not None:
+        rule = TALLY_REPORT_GROUP_RULES[report_group]
 
     if rule is None:
         return _apply_reclassifications(
@@ -493,6 +482,19 @@ def _keyword_rule(ledger_name: str) -> MappingRule | None:
         (rule for keywords, rule in KEYWORD_RULES if any(matches(keyword) for keyword in keywords)),
         None,
     )
+
+
+def _keyword_refines_report_group(rule: MappingRule, report_group: str | None) -> bool:
+    if report_group not in {"direct expenses", "indirect expenses", "purchase accounts"}:
+        return True
+    return rule.note in {
+        "NOTE_10_OTHER_CURRENT_LIABILITIES",
+        "NOTE_21_OR_26_PURCHASES_REVIEW",
+        "NOTE_23_EMPLOYEE_BENEFITS",
+        "NOTE_24_FINANCE_COSTS",
+        "NOTE_25_DEPRECIATION_AND_AMORTIZATION",
+        "NOTE_26_OTHER_EXPENSES",
+    }
 
 
 def _reclassify_debit_balance_payable(result: ClassificationResult) -> ClassificationResult:

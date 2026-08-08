@@ -590,7 +590,14 @@ def build_engagement_state(
     )
     applicability = _applicability_payload(state, classifications, notes)
     note_review = _note_review_payload(state, notes)
-    raw_hard_blockers = _hard_blockers(classifications, notes, statements, compliance, state)
+    raw_hard_blockers = _hard_blockers(
+        classifications,
+        notes,
+        statements,
+        compliance,
+        state,
+        statement_basis=engagement.statement_basis.value,
+    )
     validation_overrides = _validation_overrides(state.notes_json or {})
     validation_checks = _validation_checks(raw_hard_blockers, validation_overrides)
     hard_blockers = _effective_hard_blockers(raw_hard_blockers, validation_overrides)
@@ -1258,9 +1265,12 @@ def _hard_blockers(
     statements: dict,
     compliance: EngagementComplianceProfile | None,
     state: EngagementStateRecord,
+    *,
+    statement_basis: str,
 ) -> list[dict]:
     blockers: list[dict] = []
     blockers.extend(_setup_state_blockers(state, statements))
+    blockers.extend(_basis_details_blockers(statement_basis, state.notes_json or {}))
     blockers.extend(_comparative_source_blockers(state))
     blockers.extend(_rounding_basis_blockers(state, notes))
     if not classifications:
@@ -1345,6 +1355,64 @@ def _hard_blockers(
             }
         )
     return blockers
+
+
+def _basis_details_blockers(statement_basis: str, notes_json: dict) -> list[dict]:
+    details = _normalised_basis_details(notes_json.get("basis_details", {}))
+    basis = statement_basis.upper()
+    if basis == "ACTUAL":
+        if details.get("actual", {}).get("balances_finalised") is True:
+            return []
+        return [
+            {
+                "code": "ACTUAL_BALANCES_FINALISATION_REQUIRED",
+                "severity": "ERROR",
+                "message": (
+                    "Confirm that all year-end entries are posted and the reporting-period "
+                    "trial balance is final."
+                ),
+            }
+        ]
+    if basis == "PROVISIONAL":
+        provisional = details.get("provisional", {})
+        blockers: list[dict] = []
+        if not provisional.get("limitation_statement"):
+            blockers.append(
+                {
+                    "code": "PROVISIONAL_LIMITATION_REQUIRED",
+                    "severity": "ERROR",
+                    "message": "Provisional statements require the limitation shown to readers.",
+                }
+            )
+        if provisional.get("adjustment_status") == "OUTSTANDING" and not provisional.get(
+            "outstanding_adjustments"
+        ):
+            blockers.append(
+                {
+                    "code": "PROVISIONAL_ADJUSTMENTS_REQUIRED",
+                    "severity": "ERROR",
+                    "message": (
+                        "List each outstanding year-end adjustment for provisional statements."
+                    ),
+                }
+            )
+        return blockers
+    projected = details.get("projected", {})
+    requirements = {
+        "projection_horizon": "Projection period is required.",
+        "methodology": "Projection methodology is required.",
+        "assumptions": "At least one projection assumption is required.",
+        "limitation_statement": "Projected statements require the limitation shown to readers.",
+    }
+    return [
+        {
+            "code": f"PROJECTED_{field.upper()}_REQUIRED",
+            "severity": "ERROR",
+            "message": message,
+        }
+        for field, message in requirements.items()
+        if not projected.get(field)
+    ]
 
 
 def _detail_completion_blockers(notes: dict) -> list[dict]:

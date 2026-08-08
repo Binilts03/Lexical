@@ -1519,7 +1519,43 @@ def test_final_export_requires_engagement_participation() -> None:
         app.dependency_overrides.clear()
 
     assert response.status_code == 403
-    assert "participants" in response.json()["detail"]
+    assert "reviewer" in response.json()["detail"].lower()
+    assert storage.objects == {}
+
+
+def test_assigned_processor_cannot_generate_final_export() -> None:
+    session = _session()
+    tenant_id, _user, engagement_id = _seed_exportable_engagement(session)
+    processor = User(
+        user_id=uuid4(),
+        tenant_id=tenant_id,
+        email="assigned-processor@example.test",
+        name="Assigned Processor",
+        role="processor",
+    )
+    session.add(processor)
+    engagement = session.get(Engagement, engagement_id)
+    assert engagement is not None
+    engagement.assigned_processor_id = processor.user_id
+    session.commit()
+    storage = InMemoryObjectStorage()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    app.dependency_overrides[get_object_storage] = lambda: storage
+    try:
+        response = TestClient(app).post(
+            f"/engine/engagements/{engagement_id}/exports",
+            headers={"Authorization": f"Bearer {create_access_token(processor)}"},
+            data={"export_format": "XLSX", "mode": "FINAL"},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 403
+    assert "reviewer" in response.json()["detail"].lower()
     assert storage.objects == {}
 
 
@@ -1628,6 +1664,19 @@ def _seed_exportable_engagement(
             as22_deferred_tax_exemption_availed=False,
             cash_flow_included=False,
             notes_json={
+                "basis_details": {
+                    "actual": {"balances_finalised": True},
+                    "provisional": {
+                        "adjustment_status": "NONE",
+                        "limitation_statement": "Prepared from provisional balances.",
+                    },
+                    "projected": {
+                        "projection_horizon": "FY 2026-27",
+                        "methodology": "Projected from management budgets.",
+                        "assumptions": ["Volumes remain consistent with the approved budget."],
+                        "limitation_statement": "Actual results may differ from projections.",
+                    },
+                },
                 "cash_flow_decline_reason": (
                     "Management declined AS 3 cash flow preparation for this engagement."
                 ),

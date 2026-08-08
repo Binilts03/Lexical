@@ -47,6 +47,22 @@ def test_partner_current_account_abbreviation_maps_to_note_3b() -> None:
     assert result.confidence == "HIGH"
 
 
+def test_partner_current_ledger_refines_capital_parent_group() -> None:
+    result = classify_ledger(
+        LedgerRow(
+            ledger_name="Partners Current Account",
+            parent_group="Capital Account",
+            primary_group="Capital Account",
+            closing_balance=125000,
+            source_channel="TALLY_XML",
+        )
+    )
+
+    assert result.icai_note == "NOTE_3B_CURRENT"
+    assert result.classification_source == "KEYWORD"
+    assert result.confirmed is False
+
+
 def test_unmapped_ledger_is_preserved_for_user_review() -> None:
     row = LedgerRow(
         ledger_name="Founder suspense",
@@ -80,20 +96,78 @@ def test_keyword_fallback_maps_common_ledger_names_when_group_data_is_missing() 
         ("NOTE_23_EMPLOYEE_BENEFITS", "KEYWORD", False),
         ("NOTE_17_CASH_AND_BANK", "KEYWORD", False),
         ("NOTE_16_TRADE_RECEIVABLES", "KEYWORD", False),
-        ("NOTE_10_OTHER_CURRENT_LIABILITIES", "USER_MANUAL", True),
+        ("NOTE_10_OTHER_CURRENT_LIABILITIES", "KEYWORD", False),
     ]
     assert summary.unclassified_balance == 0
 
 
-def test_tally_report_parent_group_takes_precedence_over_ledger_name_guessing() -> None:
+def test_specific_ledger_keyword_beats_ambiguous_tally_report_group() -> None:
     result = classify_ledger(
         LedgerRow("CONSTRUCTION EXPENSES", "Current Assets", "Current Assets", -2525641.52)
     )
 
-    assert result.icai_note == "NOTE_13_OR_18_OTHER_CURRENT_ASSET_REVIEW"
-    assert result.classification_source == "TALLY_GROUP"
+    assert result.icai_note == "NOTE_11_CWIP"
+    assert result.classification_source == "KEYWORD"
     assert result.confirmed is False
     assert result.confidence == "MEDIUM"
+
+
+def test_trial_balance_ledger_names_are_not_fabricated_as_manual_confirmations() -> None:
+    rows = [
+        LedgerRow("Opening Stock", "Current Assets", None, -5225690, source_channel="TALLY_XML"),
+        LedgerRow("Wages", "Direct Expenses", None, -25105439, source_channel="TALLY_XML"),
+        LedgerRow(
+            "Depreciation",
+            "Indirect Expenses",
+            None,
+            -12250170.72,
+            source_channel="TALLY_XML",
+        ),
+        LedgerRow(
+            "Purchase of Granite Rubble",
+            "Purchase Accounts",
+            None,
+            -44507.56,
+            source_channel="TALLY_XML",
+        ),
+    ]
+
+    mappings = classify_trial_balance(rows).mappings
+
+    assert [(row.icai_note, row.classification_source, row.confirmed) for row in mappings] == [
+        ("NOTE_15_INVENTORIES", "KEYWORD", False),
+        ("NOTE_23_EMPLOYEE_BENEFITS", "KEYWORD", False),
+        ("NOTE_25_DEPRECIATION_AND_AMORTIZATION", "KEYWORD", False),
+        ("NOTE_21_OR_26_PURCHASES_REVIEW", "KEYWORD", False),
+    ]
+
+
+def test_asset_keywords_do_not_override_indirect_expense_context() -> None:
+    rows = [
+        LedgerRow(
+            "Bank Charges",
+            "Indirect Expenses",
+            None,
+            -408762.10,
+            source_channel="TALLY_XML",
+        ),
+        LedgerRow(
+            "Vehicle Maintenance",
+            "Indirect Expenses",
+            None,
+            -2880615.88,
+            source_channel="TALLY_XML",
+        ),
+        LedgerRow("Vehicle Tax", "Indirect Expenses", None, -201397, source_channel="TALLY_XML"),
+    ]
+
+    mappings = classify_trial_balance(rows).mappings
+
+    assert [(row.icai_note, row.classification_source, row.confirmed) for row in mappings] == [
+        ("NOTE_26_OTHER_EXPENSES", "TALLY_GROUP", True),
+        ("NOTE_26_OTHER_EXPENSES", "TALLY_GROUP", True),
+        ("NOTE_26_OTHER_EXPENSES", "TALLY_GROUP", True),
+    ]
 
 
 def test_specific_tally_group_name_beats_generic_report_parent_group() -> None:

@@ -3,7 +3,7 @@ import type { Dispatch, SetStateAction } from "react";
 import type { EngagementState, ExportResponse, WorkflowEventResponse } from "../api/types";
 import { Alert, Field, IssueList, Page } from "../components/Primitives";
 import { humanize } from "../workflow/format";
-import { isPdfSupported, reportingFrameworkLabel, statementBasisLabel, type ComplianceFields } from "../workflow/model";
+import { displayDate, isPdfSupported, normaliseIndianDateInput, reportingFrameworkLabel, statementBasisLabel, type ComplianceFields } from "../workflow/model";
 
 export function ApprovalFinalPage({
   busy,
@@ -117,7 +117,7 @@ export function ApprovalFinalPage({
             <Field label="Entity signatory" value={compliance.entity_signatory_name} onChange={(value) => setCompliance((current) => ({ ...current, entity_signatory_name: value }))} />
             <Field label="Designation" value={compliance.entity_signatory_designation} onChange={(value) => setCompliance((current) => ({ ...current, entity_signatory_designation: value }))} />
             <Field label="Signing place" value={compliance.entity_signing_place} onChange={(value) => setCompliance((current) => ({ ...current, entity_signing_place: value }))} />
-            <Field label="Signing date" type="date" value={compliance.entity_signing_date} onChange={(value) => setCompliance((current) => ({ ...current, entity_signing_date: value }))} />
+            <Field label="Signing date" placeholder="dd/mm/yyyy" value={displayDate(compliance.entity_signing_date)} onChange={(value) => setCompliance((current) => ({ ...current, entity_signing_date: normaliseIndianDateInput(value) }))} />
           </div>
         </div>
         <div className="af-signing-divider" />
@@ -129,7 +129,7 @@ export function ApprovalFinalPage({
             <Field label="Firm registration number" value={compliance.firm_registration_number} onChange={(value) => setCompliance((current) => ({ ...current, firm_registration_number: value }))} />
             <Field label="UDIN" value={compliance.udin} onChange={(value) => setCompliance((current) => ({ ...current, udin: value }))} />
             <Field label="CA signing place" value={compliance.ca_signing_place} onChange={(value) => setCompliance((current) => ({ ...current, ca_signing_place: value }))} />
-            <Field label="CA signing date" type="date" value={compliance.ca_signing_date} onChange={(value) => setCompliance((current) => ({ ...current, ca_signing_date: value }))} />
+            <Field label="CA signing date" placeholder="dd/mm/yyyy" value={displayDate(compliance.ca_signing_date)} onChange={(value) => setCompliance((current) => ({ ...current, ca_signing_date: normaliseIndianDateInput(value) }))} />
           </div>
         </div>
         <div className="action-row">
