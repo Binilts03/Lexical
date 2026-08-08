@@ -4,7 +4,7 @@ import { Alert, Page } from "../components/Primitives";
 import { NoteEditor } from "../components/NoteEditor";
 import { money } from "../workflow/format";
 import { isPdfSupported, ownersFundsLabel, reportingFrameworkLabel, statementBasisLabel } from "../workflow/model";
-import type { VisibleNote } from "../workflow/notes";
+import type { StructuredSchedule, VisibleNote } from "../workflow/notes";
 
 export function DraftPreviewPage({
   busy,
@@ -24,7 +24,9 @@ export function DraftPreviewPage({
   selectedNote,
   setReviewComment,
   setManualInputs,
+  setStructuredSchedule,
   state,
+  structuredSchedule,
 }: {
   busy: boolean;
   canUseBackend: boolean;
@@ -43,7 +45,9 @@ export function DraftPreviewPage({
   selectedNote: VisibleNote | undefined;
   setReviewComment: (value: string) => void;
   setManualInputs: (setter: (current: Record<string, string>) => Record<string, string>) => void;
+  setStructuredSchedule: (schedule: StructuredSchedule | undefined) => void;
   state: EngagementState | null;
+  structuredSchedule: StructuredSchedule | undefined;
 }) {
   const needsNceConfirmation = Boolean(state?.entity.special_format_required && !state.entity.nce_format_confirmed);
   const pdfSupported = isPdfSupported(state);
@@ -135,7 +139,9 @@ export function DraftPreviewPage({
           selectedNote={selectedNote}
           setReviewComment={setReviewComment}
           setManualInputs={setManualInputs}
+          setStructuredSchedule={setStructuredSchedule}
           state={state}
+          structuredSchedule={structuredSchedule}
         />
       </section>
 

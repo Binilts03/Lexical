@@ -20,7 +20,7 @@ import {
   type ClientEngagement,
   type Stage,
 } from "./workflow/model";
-import { manualFieldIssues, manualFields, noteUpdatePayload, visibleNotes } from "./workflow/notes";
+import { emptyStructuredSchedule, getNotePayload, manualFieldIssues, manualFields, noteUpdatePayload, structuredScheduleFromPayload, type StructuredSchedule, visibleNotes } from "./workflow/notes";
 import { loadFirm, persistFirm } from "./workflow/storage";
 import { openRazorpayCheckout } from "./workflow/razorpay";
 
@@ -55,6 +55,7 @@ export function App() {
   const [lastExport, setLastExport] = useState<ExportResponse | null>(null);
   const [selectedNoteKey, setSelectedNoteKey] = useState("note_1");
   const [manualInputs, setManualInputs] = useState<Record<string, string>>({});
+  const [structuredSchedule, setStructuredSchedule] = useState<StructuredSchedule | undefined>(undefined);
   const [pendingReimport, setPendingReimport] = useState<PendingReimport>(null);
   const [reviewerComments, setReviewerComments] = useState("");
   const [noteReviewComment, setNoteReviewComment] = useState("");
@@ -443,7 +444,7 @@ export function App() {
   async function saveManualData() {
     if (!selectedNote) return;
     await run(activeStage, "Save user data", async () => {
-      setState(await api.updateState(noteUpdatePayload(selectedNote[0], selectedNote[1].note_number, manualInputs)));
+      setState(await api.updateState(noteUpdatePayload(selectedNote[0], selectedNote[1].note_number, manualInputs, structuredSchedule)));
     });
   }
 
@@ -510,6 +511,12 @@ export function App() {
     });
   }
 
+  async function updateEngagementState(payload: Record<string, unknown>) {
+    await run(activeStage, "Update engagement state", async () => {
+      setState(await api.updateState(payload));
+    });
+  }
+
   async function startPayment(plan: BillingPlanCode) {
     await run("client", "Razorpay checkout", async () => {
       const order = await api.createBillingOrder(plan);
@@ -521,7 +528,16 @@ export function App() {
 
   function chooseNote(key: string) {
     setSelectedNoteKey(key);
-    setManualInputs(stringMap(manualFields(state?.notes[key])));
+    const noteNum = state?.note_review?.[key]?.note_number;
+    const payload = getNotePayload(state, key);
+    let initialInputs: Record<string, unknown> = {};
+    if (noteNum === 1 || noteNum === 2) {
+      initialInputs = { ...payload };
+    } else {
+      initialInputs = { ...manualFields(payload) };
+    }
+    setManualInputs(stringMap(initialInputs));
+    setStructuredSchedule(structuredScheduleFromPayload(key, payload) ?? emptyStructuredSchedule(key));
     setNoteReviewComment("");
   }
 
@@ -590,6 +606,7 @@ export function App() {
         onNavigateStage={navigateStage}
         onOverrideClassification={overrideClassification}
         onSaveFirmTemplates={saveFirmTemplates}
+        onUpdateState={updateEngagementState}
         onStartPayment={startPayment}
         onSelectClient={selectClient}
         onSignOut={() => void signOut()}
@@ -631,11 +648,14 @@ export function App() {
             onReturnNote={returnNoteForReview}
             onSave={saveManualData}
             onSubmitNote={submitNoteForReview}
+            onUpdateState={updateEngagementState}
             reviewComment={noteReviewComment}
             selectedNote={selectedNote}
             setReviewComment={setNoteReviewComment}
             setManualInputs={setManualInputs}
+            setStructuredSchedule={setStructuredSchedule}
             state={state}
+            structuredSchedule={structuredSchedule}
           />
         ) : null}
 
@@ -663,7 +683,9 @@ export function App() {
             selectedNote={selectedNote}
             setReviewComment={setNoteReviewComment}
             setManualInputs={setManualInputs}
+            setStructuredSchedule={setStructuredSchedule}
             state={state}
+            structuredSchedule={structuredSchedule}
           />
         ) : null}
 
@@ -692,7 +714,12 @@ export function App() {
                 setState(await api.getState());
               })
             }
-            onSaveCompliance={() => run("Approval & Final", "Save final signing details", async () => void (await api.upsertComplianceProfile(cleanRecord(compliance))))}
+            onSaveCompliance={() =>
+              run("Approval & Final", "Save final signing details", async () => {
+                await api.upsertComplianceProfile(cleanRecord(compliance));
+                setState(await api.getState());
+              })
+            }
             reviewerComments={reviewerComments}
             setCompliance={setCompliance}
             setReviewerComments={setReviewerComments}

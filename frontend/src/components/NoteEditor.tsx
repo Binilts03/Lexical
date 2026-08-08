@@ -1,8 +1,9 @@
 import { CheckCircle2, MousePointerClick, RotateCcw, Save, Send } from "lucide-react";
 import type { EngagementState } from "../api/types";
 import { Field } from "./Primitives";
+import { ScheduleEditor } from "./ScheduleEditor";
 import { humanize, previewValue } from "../workflow/format";
-import { autofillEntries, hasAutofillData, manualFields, missingManualFields, type VisibleNote } from "../workflow/notes";
+import { autofillEntries, getNotePayload, hasAutofillData, hasStructuredSchedule, manualFields, missingManualFields, type StructuredSchedule, type VisibleNote } from "../workflow/notes";
 
 interface NoteEditorProps {
   busy: boolean;
@@ -16,9 +17,11 @@ interface NoteEditorProps {
   reviewComment: string;
   saveLabel: string;
   selectedNote: VisibleNote | undefined;
-  setReviewComment: (value: string) => void;
   setManualInputs: (setter: (current: Record<string, string>) => Record<string, string>) => void;
+  setReviewComment: (value: string) => void;
+  setStructuredSchedule: (schedule: StructuredSchedule | undefined) => void;
   state: EngagementState | null;
+  structuredSchedule: StructuredSchedule | undefined;
 }
 
 export function NoteEditor({
@@ -33,11 +36,13 @@ export function NoteEditor({
   reviewComment,
   saveLabel,
   selectedNote,
-  setReviewComment,
   setManualInputs,
+  setReviewComment,
+  setStructuredSchedule,
   state,
+  structuredSchedule,
 }: NoteEditorProps) {
-  const notePayload = selectedNote ? (state?.notes[selectedNote[0]] ?? {}) : {};
+  const notePayload = selectedNote ? (getNotePayload(state, selectedNote[0]) ?? {}) : {};
   const review = selectedNote ? state?.note_review[selectedNote[0]] : undefined;
   const fieldNames = Array.from(new Set([...missingManualFields(notePayload), ...Object.keys(manualInputs), ...Object.keys(manualFields(notePayload))]));
   const autofilled = hasAutofillData(notePayload);
@@ -106,6 +111,12 @@ export function NoteEditor({
               ) : (
                 <p className="muted">No extra fields are required for the selected note.</p>
               )}
+              {selectedNote && hasStructuredSchedule(selectedNote[0]) ? (
+                <div className="structured-schedule-box" style={{ marginTop: 16 }}>
+                  <strong>Structured schedule</strong>
+                  <ScheduleEditor noteKey={selectedNote[0]} schedule={structuredSchedule} onChange={setStructuredSchedule} />
+                </div>
+              ) : null}
             </div>
             <div aria-label="Review response" className="manual-box">
               <strong>Review status</strong>

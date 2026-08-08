@@ -47,8 +47,14 @@ function apiDetail(detail: unknown) {
   return text(detail);
 }
 
-export function cleanRecord(record: Record<string, string>) {
-  return Object.fromEntries(Object.entries(record).filter(([, value]) => value.trim() !== ""));
+export function cleanRecord(record: Record<string, any>) {
+  return Object.fromEntries(
+    Object.entries(record).filter(([key, value]) => {
+      if (key === "validation_errors" || key === "missing_manual_fields" || key === "visible") return false;
+      if (typeof value === "string") return value.trim() !== "";
+      return value != null;
+    })
+  );
 }
 
 export function stringMap(record: Record<string, unknown>) {

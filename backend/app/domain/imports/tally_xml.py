@@ -43,20 +43,26 @@ TALLY_TRIAL_BALANCE_GROUP_NAMES = {
     "CURRENT LIABILITIES",
     "DEPOSITS (ASSET)",
     "DIRECT EXPENSES",
+    "DIRECT EXPENSE",
     "DIRECT INCOME",
+    "DIRECT INCOMES",
     "DUTIES & TAXES",
     "FIXED ASSETS",
     "INDIRECT EXPENSES",
+    "INDIRECT EXPENSE",
     "INDIRECT INCOMES",
     "INDIRECT INCOME",
     "INVESTMENTS",
     "LOANS & ADVANCES (ASSET)",
     "LOANS (LIABILITY)",
     "PURCHASE ACCOUNTS",
+    "PURCHASE ACCOUNT",
     "SALES ACCOUNTS",
+    "SALES ACCOUNT",
     "STOCK-IN-HAND",
     "SUNDRY CREDITORS",
     "SUNDRY DEBTORS",
+    "SUSPENSE A/C",
 }
 
 
@@ -512,7 +518,28 @@ def _candidate_bill_elements(root: etree._Element) -> Iterable[etree._Element]:
             yield element
 
 
+def _decode_xml_bytes(content: bytes) -> bytes:
+    """Normalize XML bytes to UTF-8, handling UTF-16LE/BE and UTF-8 BOM variants.
+
+    Tally Prime exports are frequently saved as UTF-16LE with a BOM (0xFF 0xFE).
+    lxml rejects these unless they carry an explicit XML declaration with the
+    matching encoding attribute.  Re-encoding to UTF-8 before parsing is the
+    safest path because lxml handles UTF-8 natively without a declaration.
+    """
+    # UTF-16 LE BOM: FF FE
+    if content[:2] == b"\xff\xfe":
+        return content.decode("utf-16-le").encode("utf-8")
+    # UTF-16 BE BOM: FE FF
+    if content[:2] == b"\xfe\xff":
+        return content.decode("utf-16-be").encode("utf-8")
+    # UTF-8 BOM: EF BB BF — strip it so lxml does not choke
+    if content[:3] == b"\xef\xbb\xbf":
+        return content[3:]
+    return content
+
+
 def _parse_xml(file_bytes: bytes) -> etree._Element:
+    file_bytes = _decode_xml_bytes(file_bytes)
     upper_bytes = file_bytes[:2048].upper()
     if b"<!DOCTYPE" in upper_bytes or b"<!ENTITY" in upper_bytes:
         hard_block(

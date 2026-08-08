@@ -165,6 +165,7 @@ export class EngineApi {
   }
 
   async updateState(payload: Record<string, unknown>): Promise<EngagementState> {
+    console.log("PUT PAYLOAD:", JSON.stringify(payload));
     return this.request<EngagementState>(`/engine/engagements/${encodeURIComponent(this.config.engagementId)}/state`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },

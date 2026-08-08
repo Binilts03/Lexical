@@ -80,7 +80,7 @@ def test_keyword_fallback_maps_common_ledger_names_when_group_data_is_missing() 
         ("NOTE_23_EMPLOYEE_BENEFITS", "KEYWORD", False),
         ("NOTE_17_CASH_AND_BANK", "KEYWORD", False),
         ("NOTE_16_TRADE_RECEIVABLES", "KEYWORD", False),
-        ("NOTE_10_OTHER_CURRENT_LIABILITIES", "KEYWORD", False),
+        ("NOTE_10_OTHER_CURRENT_LIABILITIES", "USER_MANUAL", True),
     ]
     assert summary.unclassified_balance == 0
 
@@ -113,7 +113,7 @@ def test_specific_tally_group_name_beats_generic_report_parent_group() -> None:
 
 
 def test_unknown_ledger_without_tally_group_context_stays_unclassified_for_user() -> None:
-    result = classify_ledger(LedgerRow("CONSTRUCTION EXPENSES", None, None, -2525641.52))
+    result = classify_ledger(LedgerRow("SOME UNKNOWN EXPENSE", None, None, -2525641.52))
 
     assert result.icai_note == "UNCLASSIFIED"
     assert result.classification_source == "UNCLASSIFIED"
