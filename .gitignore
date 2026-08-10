@@ -22,6 +22,7 @@ frontend/vite.config.d.ts
 
 .env
 .env.local
+.env.production
 
 .DS_Store
 Thumbs.db
