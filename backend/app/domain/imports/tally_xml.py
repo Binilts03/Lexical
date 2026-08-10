@@ -312,6 +312,7 @@ def _prune_trial_balance_subtotals(ledgers: list[NormalizedLedger]) -> list[Norm
     changed = True
     while changed:
         changed = False
+        current_difference = _trial_balance_abs_difference(result)
         for index in range(len(result) - 2, -1, -1):
             ledger_name = result[index].ledger_name
             # "PROFIT & LOSS A/C" is a real ledger row in a Tally trial
@@ -326,15 +327,13 @@ def _prune_trial_balance_subtotals(ledgers: list[NormalizedLedger]) -> list[Norm
                 subtotal = Decimal(str(result[index].closing_balance))
                 if abs((total - subtotal).quantize(Decimal("0.01"))) > Decimal("0.01"):
                     continue
-                # A row whose balance equals the sum of the contiguous block
-                # that follows it is a Tally group subtotal row (Tally prints
-                # expanded groups immediately above their children). Custom
-                # groups (e.g. "Partners Current A/c") are not in the known
-                # set, so they are only pruned when the block has at least two
-                # rows: a single-row match is indistinguishable from duplicate
-                # ledger balances such as equal partner capital accounts.
-                if not is_known_group and child_index - index < 2:
+                child_count = child_index - index
+                if not is_known_group and child_count < 2:
                     continue
+                if not is_known_group:
+                    candidate = result[:index] + result[index + 1 :]
+                    if _trial_balance_abs_difference(candidate) >= current_difference:
+                        continue
                 parent_group = ledger_name
                 for child_position in range(index + 1, child_index + 1):
                     if result[child_position].source_parent_group is None:

@@ -104,7 +104,7 @@ export function App() {
   const selectedNote = notes.find(([key]) => key === selectedNoteKey) ?? notes[0];
   const canUseBackend = Boolean(activeClient?.tenantId && activeClient.engagementId && config.currentUserId);
   const canPrepare = Boolean(firm.role === "firm_admin" || (firm.role === "processor" && activeClient?.processorId === firm.userId));
-  const canReview = Boolean(activeClient?.reviewerId === firm.userId && firm.role === "reviewer");
+  const canReview = Boolean(firm.role === "firm_admin" || (activeClient?.reviewerId === firm.userId && firm.role === "reviewer"));
   const manualIssues = manualFieldIssues(state);
   const classificationReviewCount = state?.classification.mappings.filter((mapping) => mapping.requires_review || !mapping.confirmed).length ?? 0;
   const validationIssueCount = (state?.validations.hard_blockers.length ?? 0) + (state?.validations.warnings.length ?? 0) + (state?.validations.review_findings?.length ?? 0);
@@ -830,6 +830,7 @@ export function App() {
           <DataIngestionPage
             busy={busy}
             canPrepare={canPrepare}
+            canReview={canReview}
             canUseBackend={canUseBackend}
             error={feedback?.scope === "Data Ingestion" ? feedback.message : null}
             files={files}
@@ -877,6 +878,7 @@ export function App() {
         {activeStage === "Draft Preview" ? (
           <DraftPreviewPage
             busy={busy}
+            canPrepare={canPrepare}
             canUseBackend={canUseBackend}
             error={feedback?.scope === "Draft Preview" ? feedback.message : null}
             notes={notes}
@@ -898,6 +900,7 @@ export function App() {
             busy={busy}
             canPrepare={canPrepare}
             canReview={canReview}
+            canGenerateFinal={canReview}
             canUseBackend={canUseBackend}
             compliance={compliance}
             error={feedback?.scope === "Approval & Final" ? feedback.message : null}

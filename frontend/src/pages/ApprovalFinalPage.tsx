@@ -9,6 +9,7 @@ export function ApprovalFinalPage({
   busy,
   canPrepare,
   canReview,
+  canGenerateFinal,
   canUseBackend,
   compliance,
   error,
@@ -29,6 +30,7 @@ export function ApprovalFinalPage({
   busy: boolean;
   canPrepare: boolean;
   canReview: boolean;
+  canGenerateFinal: boolean;
   canUseBackend: boolean;
   compliance: ComplianceFields;
   error: string | null;
@@ -156,12 +158,12 @@ export function ApprovalFinalPage({
           <p className="muted">Ready to generate final output.</p>
         )}
         <div className="action-row">
-          <button disabled={busy || !canUseBackend || !readyForFinal} onClick={() => onCreateExport("XLSX", "FINAL")} type="button">
+          <button disabled={busy || !canUseBackend || !canGenerateFinal || !readyForFinal} onClick={() => onCreateExport("XLSX", "FINAL")} type="button">
             <FileSpreadsheet aria-hidden="true" size={16} />
             Generate final {basis.toLowerCase()} Excel
           </button>
           <button
-            disabled={busy || !canUseBackend || !readyForFinal || !pdfSupported}
+            disabled={busy || !canUseBackend || !canGenerateFinal || !readyForFinal || !pdfSupported}
             onClick={() => onCreateExport("PDF", "FINAL")}
             type="button"
             title={!pdfSupported ? `${reportingFrameworkLabel(state)} supports Excel export only.` : undefined}

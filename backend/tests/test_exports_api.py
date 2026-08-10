@@ -141,7 +141,10 @@ def test_export_api_generates_downloadable_draft_xlsx_with_validation_sheets() -
     assert workbook["Canonical Note Detail"].sheet_state == "hidden"
     assert workbook["Classification Review"].sheet_state == "hidden"
     assert workbook["Validation Gates"].sheet_state == "hidden"
+    assert all(sheet.oddHeader.center.text == "DRAFT" for sheet in workbook.worksheets)
+    assert all("DRAFT" in str(sheet.oddFooter.center.text) for sheet in workbook.worksheets)
     assert workbook["Note"]["A1"].value == "Projected Financial Statements for Non-Corporate Entity"
+    assert workbook["Note"]["B9"].value == "Working draft generated in Lexical"
     assert "Important Notice to Preparers" in str(workbook["Note"]["B11"].value)
     assert "actual results may differ materially" in str(workbook["Note"]["B12"].value)
     assert workbook["Balance Sheet"]["A2"].value.startswith("Projected Balance Sheet")
@@ -1557,6 +1560,42 @@ def test_assigned_processor_cannot_generate_final_export() -> None:
     assert response.status_code == 403
     assert "reviewer" in response.json()["detail"].lower()
     assert storage.objects == {}
+
+
+def test_assigned_reviewer_can_generate_draft_export() -> None:
+    session = _session()
+    tenant_id, _user, engagement_id = _seed_exportable_engagement(session)
+    reviewer = User(
+        user_id=uuid4(),
+        tenant_id=tenant_id,
+        email="assigned-reviewer@example.test",
+        name="Assigned Reviewer",
+        role="reviewer",
+    )
+    session.add(reviewer)
+    engagement = session.get(Engagement, engagement_id)
+    assert engagement is not None
+    engagement.assigned_reviewer_id = reviewer.user_id
+    session.commit()
+    storage = InMemoryObjectStorage()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    app.dependency_overrides[get_object_storage] = lambda: storage
+    try:
+        response = TestClient(app).post(
+            f"/engine/engagements/{engagement_id}/exports",
+            headers={"Authorization": f"Bearer {create_access_token(reviewer)}"},
+            data={"export_format": "XLSX", "mode": "DRAFT"},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 201
+    assert response.json()["mode"] == "DRAFT"
+    assert len(storage.objects) == 1
 
 
 def _seed_exportable_engagement(

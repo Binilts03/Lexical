@@ -15,6 +15,7 @@ from test_exports_api import _seed_exportable_engagement, _session
 from app.api.auth import create_access_token
 from app.api.ingestions import get_object_storage
 from app.application.export_generation import (
+    MANDATORY_IMPORT_NOTICE,
     _load_official_llp_template,
     _sanitize_llp_template_workbook,
 )
@@ -98,6 +99,9 @@ def test_llp_xlsx_render_uses_llp_template_and_statement_values() -> None:
     workbook = load_workbook(BytesIO(rendered.content), data_only=False)
     assert rendered.framework_id == "LLP_ICAI_GN"
     assert rendered.extension == "xlsx"
+    assert workbook.sheetnames[0] == "Draft Notice"
+    assert workbook["Draft Notice"]["A1"].value == MANDATORY_IMPORT_NOTICE
+    assert all(sheet.oddHeader.center.text == "DRAFT" for sheet in workbook.worksheets)
     assert workbook["Balance Sheet"]["A1"].value == (
         "Name of the Limited Liability Partnership ABC LLP"
     )

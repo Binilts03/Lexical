@@ -75,6 +75,8 @@ def require_reviewer_action(
     current_user: User,
 ) -> Engagement:
     engagement = scoped_engagement(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    if current_user.role == UserRole.FIRM_ADMIN:
+        return engagement
     if current_user.role != UserRole.REVIEWER:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

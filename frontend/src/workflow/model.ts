@@ -125,6 +125,11 @@ export function ownersFundsLabel(state: EngagementState | null) {
   const constitution = state?.entity.constitution;
   if (constitution === "LLP" || constitution === "LIMITED_LIABILITY_PARTNERSHIP") return "Partners' funds";
   if (constitution === "PARTNERSHIP_REGISTERED" || constitution === "PARTNERSHIP_UNREGISTERED") return "Partners' funds";
+  if (constitution === "PROPRIETORSHIP") return "Proprietor's funds";
+  if (constitution === "HUF") return "HUF funds";
+  if (constitution === "AOP" || constitution === "BOI" || constitution === "RESIDENT_WELFARE_ASSOC") return "Members' funds";
+  if (constitution === "TRUST_REGISTERED" || constitution === "TRUST_UNREGISTERED") return "Trust corpus / trustee funds";
+  if (constitution === "SOCIETY_REGISTERED") return "Society funds";
   return "Owners' funds";
 }
 

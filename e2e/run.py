@@ -10,6 +10,9 @@ ROOT = Path(__file__).resolve().parents[1]
 ARTIFACTS = ROOT / "e2e" / "artifacts"
 BASE_URL = os.getenv("E2E_BASE_URL", "http://127.0.0.1:5173")
 API_URL = os.getenv("E2E_API_URL", "http://127.0.0.1:8000")
+TRIAL_BALANCE_FIXTURE = (
+    ROOT / "backend" / "tests" / "fixtures" / "e2e" / "tally-official-nce-full-ledger-master.xml"
+)
 
 
 def signup_provisional_engagement(page: Page) -> None:
@@ -39,7 +42,7 @@ def signup_provisional_engagement(page: Page) -> None:
     token = login.value.json()["access_token"]
     page.wait_for_url(f"{BASE_URL}/upload")
     page.get_by_role("heading", name="Sources").wait_for()
-    page.get_by_text("Before importing:", exact=False).wait_for()
+    page.get_by_text("Important Notice to Preparers:", exact=False).wait_for()
 
     auth_headers = {"Authorization": f"Bearer {token}"}
     me = page.request.get(f"{API_URL}/auth/me", headers=auth_headers)
@@ -55,16 +58,13 @@ def signup_provisional_engagement(page: Page) -> None:
         for row in engagements.json()
     ), "server did not persist the provisional engagement"
 
-    # Verify importing of trial-bal.xml
-    trial_bal_path = ROOT / "trial-bal.xml"
-    if trial_bal_path.exists():
-        page.locator("input[type='file']").set_input_files(str(trial_bal_path))
-        page.get_by_role("button", name="Process XML").click()
-        page.get_by_text("Import Successful", exact=False).wait_for(timeout=30000)
-        page.screenshot(path=ARTIFACTS / "trial-balance-imported.png", full_page=True)
-        print("Successfully verified trial-bal.xml import and UI state update.")
-    else:
-        print(f"Warning: {trial_bal_path} not found for ingestion verification.")
+    if not TRIAL_BALANCE_FIXTURE.exists():
+        raise FileNotFoundError(f"Required E2E fixture is missing: {TRIAL_BALANCE_FIXTURE}")
+    page.get_by_label("Select Trial Balance XML").set_input_files(str(TRIAL_BALANCE_FIXTURE))
+    page.get_by_role("button", name="Import and classify balances").click()
+    page.get_by_text("Import Successful", exact=False).wait_for(timeout=30000)
+    page.screenshot(path=ARTIFACTS / "trial-balance-imported.png", full_page=True)
+    print("Successfully verified sanitized trial-balance fixture import and UI state update.")
 
     page.screenshot(path=ARTIFACTS / "signup-provisional-success.png", full_page=True)
 

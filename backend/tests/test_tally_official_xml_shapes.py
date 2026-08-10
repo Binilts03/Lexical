@@ -155,24 +155,21 @@ def test_prune_subtotals_keeps_unknown_name_with_single_row_match() -> None:
     assert all(row.source_parent_group is None for row in result)
 
 
-def test_prune_subtotals_removes_custom_group_with_multi_row_match() -> None:
-    # Custom Tally groups (e.g. "Partners Current A/c" under Capital Account)
-    # are not in the known-group set but are still printed as subtotal rows
-    # above their children; a match against two or more following rows is a
-    # group signature, not a coincidence.
+def test_prune_subtotals_preserves_unknown_row_with_multi_row_match() -> None:
     ledgers = [
         _trial_balance_ledger("Partners Current A/c", 300.0),
         _trial_balance_ledger("Partner A (Current) A/c", 100.0),
         _trial_balance_ledger("Partner B (Current) A/c", 200.0),
-        _trial_balance_ledger("Profit & Loss A/c", 50.0),
+        _trial_balance_ledger("Balancing ledger", -600.0),
     ]
 
     result = _prune_trial_balance_subtotals(ledgers)
 
     assert [(row.ledger_name, row.source_parent_group) for row in result] == [
-        ("Partner A (Current) A/c", "Partners Current A/c"),
-        ("Partner B (Current) A/c", "Partners Current A/c"),
-        ("Profit & Loss A/c", None),
+        ("Partners Current A/c", None),
+        ("Partner A (Current) A/c", None),
+        ("Partner B (Current) A/c", None),
+        ("Balancing ledger", None),
     ]
 
 

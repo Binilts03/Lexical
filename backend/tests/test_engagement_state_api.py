@@ -22,6 +22,7 @@ from app.persistence.models import (
     EngagementComplianceProfile,
     EngagementStateRecord,
     EngagementStatus,
+    EngagementWorkflowEvent,
     ExportFormat,
     ExportMode,
     ExportStatus,
@@ -230,6 +231,34 @@ def test_engagement_state_api_persists_setup_controls_and_returns_canonical_sect
             "message": "Prepared balance sheet totals do not balance; difference is 2500.00.",
         }
     ]
+
+
+def test_partners_remuneration_line_applies_only_to_partnership_constitutions() -> None:
+    session = _session()
+    tenant_id, _user, engagement_id = _seed_engagement(session)
+    engagement = session.get(Engagement, engagement_id)
+    assert engagement is not None
+    entity = session.get(ClientEntity, engagement.entity_id)
+    assert entity is not None
+
+    entity.constitution = "TRUST_REGISTERED"
+    session.commit()
+    trust_state = build_engagement_state(
+        session,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+    )
+
+    entity.constitution = "PARTNERSHIP_REGISTERED"
+    session.commit()
+    partnership_state = build_engagement_state(
+        session,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+    )
+
+    assert trust_state["applicability"]["partners_remuneration_pnl"] is False
+    assert partnership_state["applicability"]["partners_remuneration_pnl"] is True
 
 
 def test_unassigned_processor_cannot_update_engagement_state() -> None:
@@ -513,6 +542,78 @@ def test_engagement_state_api_populates_manual_comparative_balances() -> None:
     assert payload["source_data"]["trial_balance"][1]["closing_balance_py"] == -90000.0
 
 
+def test_manual_comparatives_lock_after_first_save_and_reviewer_amendments_are_audited() -> None:
+    session = _session()
+    tenant_id, _admin, engagement_id = _seed_engagement(session)
+    processor = User(
+        user_id=uuid4(),
+        tenant_id=tenant_id,
+        email="comparative-processor@example.test",
+        name="Comparative Processor",
+        role=UserRole.PROCESSOR,
+    )
+    session.add(processor)
+    engagement = session.get(Engagement, engagement_id)
+    assert engagement is not None
+    engagement.assigned_processor_id = processor.user_id
+    reviewer = _assign_reviewer(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    session.commit()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    payload = {
+        "tenant_id": str(tenant_id),
+        "comparative_source": "MANUAL_ENTRY",
+        "comparative_balances": {
+            "by_ledger_name": {"Capital Account": 90000, "Cash-in-Hand": -90000}
+        },
+    }
+    try:
+        client = TestClient(app)
+        first_save = client.put(
+            f"/engine/engagements/{engagement_id}/state",
+            headers={"Authorization": f"Bearer {create_access_token(processor)}"},
+            json=payload,
+        )
+        processor_amendment = client.put(
+            f"/engine/engagements/{engagement_id}/state",
+            headers={"Authorization": f"Bearer {create_access_token(processor)}"},
+            json=payload
+            | {
+                "comparative_balances": {
+                    "by_ledger_name": {"Capital Account": 91000, "Cash-in-Hand": -91000}
+                }
+            },
+        )
+        reviewer_amendment = client.put(
+            f"/engine/engagements/{engagement_id}/state",
+            headers={"Authorization": f"Bearer {create_access_token(reviewer)}"},
+            json=payload
+            | {
+                "comparative_balances": {
+                    "by_ledger_name": {"Capital Account": 92000, "Cash-in-Hand": -92000}
+                }
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert first_save.status_code == 200
+    assert processor_amendment.status_code == 403
+    assert reviewer_amendment.status_code == 200
+    assert reviewer_amendment.json()["notes"]["note_3"]["total_py"] == 92000.0
+    event = session.scalar(
+        select(EngagementWorkflowEvent).where(
+            EngagementWorkflowEvent.engagement_id == engagement_id,
+            EngagementWorkflowEvent.action == "COMPARATIVE_AMENDED",
+        )
+    )
+    assert event is not None
+    assert event.actor_id == reviewer.user_id
+
+
 def test_engagement_state_api_rejects_non_numeric_manual_comparative_balances() -> None:
     session = _session()
     tenant_id, user, engagement_id = _seed_engagement(session)
@@ -706,6 +807,35 @@ def test_established_entity_requires_valid_comparative_source() -> None:
     payload = response.json()
     blocker_codes = {blocker["code"] for blocker in payload["validations"]["hard_blockers"]}
     assert "COMPARATIVE_SOURCE_INVALID" in blocker_codes
+    assert payload["export"]["ready_for_draft"] is False
+
+
+def test_established_entity_requires_comparative_evidence_for_selected_source() -> None:
+    session = _session()
+    tenant_id, user, engagement_id = _seed_engagement(session)
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        response = TestClient(app).put(
+            f"/engine/engagements/{engagement_id}/state",
+            headers={"Authorization": f"Bearer {create_access_token(user)}"},
+            json={
+                "tenant_id": str(tenant_id),
+                "is_first_year": False,
+                "comparative_source": "MANUAL_ENTRY",
+                "comparative_balances": {},
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    payload = response.json()
+    blocker_codes = {blocker["code"] for blocker in payload["validations"]["hard_blockers"]}
+    assert "COMPARATIVE_DATA_REQUIRED" in blocker_codes
     assert payload["export"]["ready_for_draft"] is False
 
 

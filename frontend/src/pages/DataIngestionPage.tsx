@@ -12,6 +12,7 @@ type TallySource = "trial_balance" | "nce_xml";
 export function DataIngestionPage({
   busy,
   canPrepare,
+  canReview,
   canUseBackend,
   error,
   files,
@@ -30,6 +31,7 @@ export function DataIngestionPage({
 }: {
   busy: boolean;
   canPrepare: boolean;
+  canReview: boolean;
   canUseBackend: boolean;
   error: string | null;
   files: TallyPackageFiles;
@@ -215,6 +217,7 @@ export function DataIngestionPage({
       <ComparativePanel
         busy={busy}
         canPrepare={canPrepare && engagementLoaded}
+        canReview={canReview && engagementLoaded}
         onApplyPrior={onApplyPrior}
         onPreviewPrior={onPreviewPrior}
         onUpdateState={onUpdateState}
@@ -312,17 +315,11 @@ function evidenceLines(value: string) {
 }
 
 function ImportNotice({ text }: { text: string }) {
-  const [expanded, setExpanded] = useState(false);
   return (
     <div className="import-notice">
       <AlertCircle aria-hidden="true" size={14} />
       <span>
-        <strong>Before importing:</strong> Ensure balances are finalised and reconciled.
-        {expanded ? (
-          <> {text} <button className="notice-toggle" onClick={() => setExpanded(false)} type="button">Show less</button></>
-        ) : (
-          <> <button className="notice-toggle" onClick={() => setExpanded(true)} type="button">Learn more ↓</button></>
-        )}
+        <strong>Important Notice to Preparers:</strong> This engine prepares financial statements from accounting data exported from your ERP or accounting software. The quality and accuracy of the financial statements are directly dependent on the completeness and correctness of the source data. All books of account must be finalised, all year-end adjustments must be passed, and all ledger balances must be verified and reconciled before importing data into this system. Importing unfinalised or unadjusted data will produce sub-optimal or incorrect output. The CA firm is responsible for verifying the source data before importing. {text}
       </span>
     </div>
   );

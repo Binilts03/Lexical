@@ -4,7 +4,7 @@ Date: 2026-07-26
 
 This is the closing report for the full backend audit + remediation engagement: architecture
 dissection, database schema review against product requirements, route-by-route consistency and
-logic verification, and end-to-end proof that `trial-bal.xml` ingests correctly from the upload
+logic verification, and end-to-end proof that the sanitized Tally fixture ingests correctly from the upload
 screen through to the trial balance that feeds the balance sheet.
 
 ## 1. Scope and Method
@@ -63,7 +63,7 @@ compute endpoints, unguarded billing mutations, trial lifecycle never enforced, 
 trusted from request bodies. Error semantics are now uniform: domain code raises typed
 exceptions; `app/api/errors.py` is the single translation layer.
 
-## 5. `trial-bal.xml` End-to-End Verdict: WORKS
+## 5. Sanitized Tally Fixture End-to-End Verdict: WORKS
 
 Confirmed by both tests and a live-stack browser run.
 
@@ -75,7 +75,7 @@ Confirmed by both tests and a live-stack browser run.
   - `test_tally_trial_balance_fallback_requires_manual_opening_balances` (test_import_core_v2.py)
   - `test_engagement_state_api_populates_prior_year_statement_totals` (test_engagement_state_api.py)
 - Live-stack evidence (dev-local + Playwright, this machine): uploaded the actual
-  `trial-bal.xml` through the Data Ingestion screen → `raw_ingestions` row `VALIDATED`,
+  the sanitized Tally fixture through the Data Ingestion screen → `raw_ingestions` row `VALIDATED`,
   `source_channel=TALLY_XML`; `normalized_ledgers` = 32 rows; the workbench trial-balance table
   rendered all 32 ledgers + total with Indian digit grouping. This trial balance is exactly the
   data the balance-sheet/P&L exporters and the engine compute endpoints consume.
@@ -155,7 +155,7 @@ balance sheet asks for prior-year figures (per the schema's PY data-entry contra
 | Frontend tests | `cd frontend && npx vitest run` | 29/29 passed |
 | Frontend build | `cd frontend && npm run build` | exit 0 |
 | Compose config | `docker compose -f docker-compose.prod.yml --env-file .env.production.example config` | exit 0 (requires `.env.production` present; copy from the example) |
-| Browser smoke | dev-local stack + Playwright: signup → upload `trial-bal.xml` → process | VALIDATED, 32 ledgers, TB table renders |
+| Browser smoke | dev-local stack + Playwright: signup → upload sanitized Tally fixture → process | VALIDATED, trial balance renders |
 | Migrations | `scripts/dev-local.sh migrate` | 0006 + 0007 applied to Postgres cleanly |
 
 ## 8. Known Limitations / Blind Spots

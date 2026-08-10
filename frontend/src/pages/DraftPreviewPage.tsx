@@ -7,6 +7,7 @@ import { hasAutofillData, type VisibleNote } from "../workflow/notes";
 
 export function DraftPreviewPage({
   busy,
+  canPrepare,
   canUseBackend,
   error,
   notes,
@@ -17,6 +18,7 @@ export function DraftPreviewPage({
   state,
 }: {
   busy: boolean;
+  canPrepare: boolean;
   canUseBackend: boolean;
   error: string | null;
   notes: VisibleNote[];
@@ -40,9 +42,10 @@ export function DraftPreviewPage({
   const statements = [
     { title: `${basis} Balance Sheet`, rows: bsRows },
     { title: `${basis} Profit & Loss`, rows: plRows },
-    { title: `${basis} Cash Flow`, rows: cfRows },
+    ...(state?.entity.cash_flow_included ? [{ title: `${basis} Cash Flow`, rows: cfRows }] : []),
   ];
-  const readyCount = statements.filter((s) => s.rows.length > 0).length;
+  const readyCount = statements.filter((statement) => dataIngested && statement.rows.length > 0).length;
+  const allStatementsReady = readyCount === statements.length;
 
   return (
     <Page title="Review">
@@ -51,7 +54,7 @@ export function DraftPreviewPage({
         <section className="panel">
           <Alert tone="warning">This entity may have a specific statutory or NPO format. Confirm that the ICAI NCE format applies before final export.</Alert>
           <div className="action-row">
-            <button className="primary" disabled={busy || !canUseBackend} onClick={onConfirmNceFormat} type="button">
+            <button className="primary" disabled={busy || !canUseBackend || !canPrepare} onClick={onConfirmNceFormat} type="button">
               Confirm NCE format applies
             </button>
           </div>
@@ -61,15 +64,15 @@ export function DraftPreviewPage({
       <section className="panel dp-readiness-panel">
         <div className="dp-readiness-header">
           <h3>Financial Statements</h3>
-          <span className={`ud-badge ${readyCount === 3 ? "badge-ok" : "badge-warn"}`}>
-            {readyCount === 3
-              ? <><CheckCircle2 aria-hidden="true" size={12} /> All 3 ready</>
-              : `${readyCount} of 3 ready`}
+          <span className={`ud-badge ${allStatementsReady ? "badge-ok" : "badge-warn"}`}>
+            {allStatementsReady
+              ? <><CheckCircle2 aria-hidden="true" size={12} /> All {statements.length} ready</>
+              : `${readyCount} of ${statements.length} ready`}
           </span>
         </div>
         <ul className="dp-checklist">
           {statements.map(({ title, rows }) => {
-            const ready = rows.length > 0;
+            const ready = dataIngested && rows.length > 0;
             return (
               <li key={title} className={`dp-check-item ${ready ? "dp-check-ok" : "dp-check-pending"}`}>
                 {ready
@@ -148,7 +151,7 @@ export function DraftPreviewPage({
             <FileText aria-hidden="true" size={16} />
             Generate draft PDF
           </button>
-          <button className="primary" disabled={busy || !canUseBackend || !readyForDraft} onClick={onSubmit} type="button">
+          <button className="primary" disabled={busy || !canUseBackend || !canPrepare || !readyForDraft} onClick={onSubmit} type="button">
             <Send aria-hidden="true" size={16} />
             Submit draft for approval
           </button>

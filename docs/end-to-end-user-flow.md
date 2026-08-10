@@ -66,7 +66,7 @@ commits ahead of `main` and is not yet merged into `main`.
 - Review Points exposes classification approvals and overrides.
 - User Data presents missing-information, prior-year, and capital-movement
   status cards beside a split-pane note editor.
-- Draft Preview provides a three-statement readiness checklist and enables
+- Draft Preview provides a required-statement readiness checklist and enables
   draft generation/submission only when the backend reports the draft ready.
 - Approval & Final separates reviewer action, signing details, blockers, final
   generation, MRL generation, and download.
@@ -79,9 +79,8 @@ commits ahead of `main` and is not yet merged into `main`.
   query, worker job claiming is concurrency-safe on PostgreSQL, and billing
   mutations enforce configuration and trial state.
 - The branch adds focused backend, frontend, migration, ingestion, export, and
-  browser-flow coverage. The capstone report records 405 backend tests, 29
-  frontend tests, successful lint/build checks, and a live upload of
-  `trial-bal.xml` producing 32 normalized ledgers.
+  browser-flow coverage. The capstone report records backend and frontend
+  regression gates plus a live upload of the sanitized Tally fixture.
 
 ## Primary user flow
 
@@ -158,4 +157,3 @@ flowchart TD
 - `EXPORTED` is immutable. The backend reopen capability is not currently
   reachable from the frontend, so post-export corrections require an API/admin
   operation until a reopen control is added.
-

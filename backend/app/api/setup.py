@@ -5,7 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from app.api.auth import (
@@ -202,10 +202,8 @@ def create_user(
             )
         tenant_id = payload.tenant_id
     _require_tenant(session, tenant_id)
-    existing_active_user = session.scalar(
-        select(User).where(User.tenant_id == tenant_id, User.is_active).limit(1)
-    )
-    if existing_active_user is not None:
+    existing_user = session.scalar(select(User).where(User.tenant_id == tenant_id).limit(1))
+    if existing_user is not None:
         if current_user is None:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -498,9 +496,27 @@ def list_engagements(
     reviewer = aliased(User)
     query = (
         select(Engagement, ClientEntity, processor, reviewer)
-        .outerjoin(ClientEntity, ClientEntity.entity_id == Engagement.entity_id)
-        .outerjoin(processor, processor.user_id == Engagement.assigned_processor_id)
-        .outerjoin(reviewer, reviewer.user_id == Engagement.assigned_reviewer_id)
+        .outerjoin(
+            ClientEntity,
+            and_(
+                ClientEntity.entity_id == Engagement.entity_id,
+                ClientEntity.tenant_id == Engagement.tenant_id,
+            ),
+        )
+        .outerjoin(
+            processor,
+            and_(
+                processor.user_id == Engagement.assigned_processor_id,
+                processor.tenant_id == Engagement.tenant_id,
+            ),
+        )
+        .outerjoin(
+            reviewer,
+            and_(
+                reviewer.user_id == Engagement.assigned_reviewer_id,
+                reviewer.tenant_id == Engagement.tenant_id,
+            ),
+        )
         .where(Engagement.tenant_id == tenant_id, participant_filter)
     )
     if not include_archived:
@@ -639,7 +655,12 @@ def update_engagement(
     changes_metadata = bool(payload.model_fields_set & metadata_fields)
     archives = payload.is_active is False and engagement.is_active
     if payload.is_active is True and not engagement.is_active:
-        entity = session.get(ClientEntity, engagement.entity_id)
+        entity = session.scalar(
+            select(ClientEntity).where(
+                ClientEntity.entity_id == engagement.entity_id,
+                ClientEntity.tenant_id == tenant_id,
+            )
+        )
         if entity is None or not entity.is_active:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -652,7 +673,10 @@ def update_engagement(
         )
     if changes_metadata:
         ingestion = session.scalar(
-            select(RawIngestion).where(RawIngestion.engagement_id == engagement_id)
+            select(RawIngestion).where(
+                RawIngestion.engagement_id == engagement_id,
+                RawIngestion.tenant_id == tenant_id,
+            )
         )
         if ingestion is not None:
             raise HTTPException(
@@ -921,7 +945,7 @@ def reopen_engagement(
     approval again before it can be re-exported.
     """
     tenant_id = resolve_tenant_id(current_user)
-    engagement = require_engagement_participant(
+    engagement = require_reviewer_action(
         session,
         tenant_id=tenant_id,
         engagement_id=engagement_id,

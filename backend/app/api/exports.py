@@ -12,7 +12,6 @@ from app.api.errors import http_error_for
 from app.api.ingestions import get_object_storage
 from app.api.workflow_auth import (
     require_engagement_participant,
-    require_preparer_action,
     require_reviewer_action,
 )
 from app.application.billing import effective_subscription_status
@@ -124,7 +123,7 @@ def create_export(
                 ),
             )
     else:
-        require_preparer_action(
+        require_engagement_participant(
             session,
             tenant_id=tenant_id,
             engagement_id=engagement_id,

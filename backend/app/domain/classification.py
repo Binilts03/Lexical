@@ -485,6 +485,8 @@ def _keyword_rule(ledger_name: str) -> MappingRule | None:
 
 
 def _keyword_refines_report_group(rule: MappingRule, report_group: str | None) -> bool:
+    if report_group == "current liabilities":
+        return rule.note == "NOTE_10_OTHER_CURRENT_LIABILITIES"
     if report_group not in {"direct expenses", "indirect expenses", "purchase accounts"}:
         return True
     return rule.note in {
@@ -526,7 +528,7 @@ def _reclassify_by_sign(result: ClassificationResult) -> ClassificationResult:
             confirmed=False,
             closing_balance=result.closing_balance,
             balance_nature=result.balance_nature,
-            reason="Debit-balance bank account reclassified as bank overdraft; review required.",
+            reason="Credit-balance bank account reclassified as bank overdraft; review required.",
         )
     if result.icai_note == "NOTE_10_OTHER_CURRENT_LIABILITIES" and result.balance_nature == "DEBIT":
         return ClassificationResult(

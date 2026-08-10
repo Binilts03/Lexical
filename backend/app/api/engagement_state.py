@@ -6,6 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.auth import get_current_user, resolve_tenant_id
@@ -29,7 +30,7 @@ from app.application.roll_forward import (
 )
 from app.domain.exceptions import DomainError
 from app.domain.schema_registry import validate_engagement_state
-from app.persistence.models import User
+from app.persistence.models import EngagementStateRecord, EngagementWorkflowEvent, User
 from app.persistence.session import get_session
 
 router = APIRouter(prefix="/engine", tags=["engagement-state"])
@@ -461,7 +462,25 @@ def update_engagement_state(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
     tenant_id = resolve_tenant_id(current_user)
-    require_preparer_action(
+    comparative_fields = {"comparative_source", "comparative_balances", "is_first_year"}
+    comparative_only = (
+        bool(payload.model_fields_set) and payload.model_fields_set <= comparative_fields
+    )
+    state_record = session.scalar(
+        select(EngagementStateRecord).where(
+            EngagementStateRecord.tenant_id == tenant_id,
+            EngagementStateRecord.engagement_id == engagement_id,
+        )
+    )
+    stored_balances = (
+        (state_record.notes_json or {}).get("comparative_balances", {}) if state_record else {}
+    )
+    amends_comparatives = comparative_only and any(
+        isinstance(stored_balances.get(section), dict) and stored_balances[section]
+        for section in ("by_ledger_id", "by_ledger_name")
+    )
+    guard = require_reviewer_action if amends_comparatives else require_preparer_action
+    guard(
         session,
         tenant_id=tenant_id,
         engagement_id=engagement_id,
@@ -473,40 +492,54 @@ def update_engagement_state(
         engagement_id=engagement_id,
     )
     try:
-        return _validated_state_response(
-            upsert_engagement_state(
+        result = upsert_engagement_state(
+            session,
+            tenant_id=tenant_id,
+            engagement_id=engagement_id,
+            updated_by=current_user.user_id,
+            comparative_source=payload.comparative_source,
+            comparative_balances=(
+                payload.comparative_balances.model_dump()
+                if payload.comparative_balances is not None
+                else None
+            ),
+            rounding_basis=payload.rounding_basis,
+            is_first_year=payload.is_first_year,
+            is_msme=payload.is_msme,
+            as18_as28_exempt=payload.as18_as28_exempt,
+            as22_deferred_tax_exemption_availed=(payload.as22_deferred_tax_exemption_availed),
+            cash_flow_included=payload.cash_flow_included,
+            cash_flow_decline_reason=payload.cash_flow_decline_reason,
+            cash_flow_statement=payload.cash_flow_statement,
+            nce_format_confirmed=payload.nce_format_confirmed,
+            msme_exemptions_availed=payload.msme_exemptions_availed,
+            preparation_profile=(
+                payload.preparation_profile.model_dump(exclude_none=True)
+                if payload.preparation_profile is not None
+                else None
+            ),
+            firm_templates=payload.firm_templates,
+            basis_details=payload.basis_details,
+            note_1=payload.note_1,
+            note_2=payload.note_2,
+            schedules=payload.schedules,
+        )
+        if amends_comparatives:
+            session.add(
+                EngagementWorkflowEvent(
+                    tenant_id=tenant_id,
+                    engagement_id=engagement_id,
+                    action="COMPARATIVE_AMENDED",
+                    actor_id=current_user.user_id,
+                )
+            )
+            session.commit()
+            result = build_engagement_state(
                 session,
                 tenant_id=tenant_id,
                 engagement_id=engagement_id,
-                updated_by=current_user.user_id,
-                comparative_source=payload.comparative_source,
-                comparative_balances=(
-                    payload.comparative_balances.model_dump()
-                    if payload.comparative_balances is not None
-                    else None
-                ),
-                rounding_basis=payload.rounding_basis,
-                is_first_year=payload.is_first_year,
-                is_msme=payload.is_msme,
-                as18_as28_exempt=payload.as18_as28_exempt,
-                as22_deferred_tax_exemption_availed=(payload.as22_deferred_tax_exemption_availed),
-                cash_flow_included=payload.cash_flow_included,
-                cash_flow_decline_reason=payload.cash_flow_decline_reason,
-                cash_flow_statement=payload.cash_flow_statement,
-                nce_format_confirmed=payload.nce_format_confirmed,
-                msme_exemptions_availed=payload.msme_exemptions_availed,
-                preparation_profile=(
-                    payload.preparation_profile.model_dump(exclude_none=True)
-                    if payload.preparation_profile is not None
-                    else None
-                ),
-                firm_templates=payload.firm_templates,
-                basis_details=payload.basis_details,
-                note_1=payload.note_1,
-                note_2=payload.note_2,
-                schedules=payload.schedules,
             )
-        )
+        return _validated_state_response(result)
     except DomainError as exc:
         raise http_error_for(exc) from exc
     except ValueError as exc:

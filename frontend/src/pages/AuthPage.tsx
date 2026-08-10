@@ -67,7 +67,7 @@ export function AuthPage({
           <small>Developed by CA Binil Thomas Scaria</small>
         </div>
       </div>
-      
+
       <div className="auth-premium-content">
         <div className="auth-premium-form-container">
           {mode === "login" ? (
@@ -95,7 +95,7 @@ export function AuthPage({
                   <h1>Create workspace</h1>
                   <p className="muted">Set up your firm and first engagement.</p>
                 </div>
-                
+
                 {signupStep === 1 && (
                   <div className="auth-premium-step">
                     <div className="premium-step-indicator">

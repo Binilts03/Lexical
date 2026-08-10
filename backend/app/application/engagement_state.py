@@ -21,6 +21,7 @@ from app.domain.engagement_setup import (
     RoundingBasis,
     apply_rounding,
     requires_special_format_confirmation,
+    terminology_for_constitution,
     validate_comparative_source,
     validate_reporting_period,
     validate_rounding_basis,
@@ -588,7 +589,7 @@ def build_engagement_state(
         cash_flow_statement=(state.notes_json or {}).get("cash_flow_statement"),
         rounding_basis=state.rounding_basis,
     )
-    applicability = _applicability_payload(state, classifications, notes)
+    applicability = _applicability_payload(entity, state, classifications, notes)
     note_review = _note_review_payload(state, notes)
     raw_hard_blockers = _hard_blockers(
         classifications,
@@ -919,6 +920,7 @@ def _default_note_2(entity: ClientEntity) -> dict:
 
 
 def _applicability_payload(
+    entity: ClientEntity,
     state: EngagementStateRecord,
     classifications: list[LedgerClassification],
     notes: dict,
@@ -950,7 +952,9 @@ def _applicability_payload(
     if state.is_msme and state.as22_deferred_tax_exemption_availed:
         payload["note_6"] = False
     payload["cash_flow"] = state.cash_flow_included
-    payload["partners_remuneration_pnl"] = True
+    payload["partners_remuneration_pnl"] = terminology_for_constitution(
+        entity.constitution
+    ).partners_remuneration_applicable
     payload["deferred_tax_pnl"] = payload.get("note_6", False)
     return payload
 
@@ -1271,7 +1275,7 @@ def _hard_blockers(
     blockers: list[dict] = []
     blockers.extend(_setup_state_blockers(state, statements))
     blockers.extend(_basis_details_blockers(statement_basis, state.notes_json or {}))
-    blockers.extend(_comparative_source_blockers(state))
+    blockers.extend(_comparative_source_blockers(state, classifications))
     blockers.extend(_rounding_basis_blockers(state, notes))
     if not classifications:
         blockers.append(
@@ -1689,11 +1693,15 @@ def _rounding_basis_blockers(state: EngagementStateRecord, notes: dict) -> list[
     return []
 
 
-def _comparative_source_blockers(state: EngagementStateRecord) -> list[dict]:
+def _comparative_source_blockers(
+    state: EngagementStateRecord,
+    classifications: list[LedgerClassification],
+) -> list[dict]:
     try:
+        source = ComparativeSource(state.comparative_source)
         validate_comparative_source(
             is_first_year=state.is_first_year,
-            source=ComparativeSource(state.comparative_source),
+            source=source,
         )
     except (DomainValidationError, ValueError) as exc:
         return [
@@ -1703,7 +1711,38 @@ def _comparative_source_blockers(state: EngagementStateRecord) -> list[dict]:
                 "message": str(exc),
             }
         ]
-    return []
+    if state.is_first_year:
+        return []
+    notes_json = state.notes_json or {}
+    if source == ComparativeSource.PRIOR_ENGAGEMENT and not isinstance(
+        notes_json.get("prior_engagement_source"), dict
+    ):
+        return [
+            {
+                "code": "COMPARATIVE_DATA_REQUIRED",
+                "severity": "ERROR",
+                "message": "The selected prior engagement has no comparative source evidence.",
+            }
+        ]
+    balances = _manual_comparative_balances(notes_json)
+    missing = [
+        row.ledger_name
+        for row in classifications
+        if str(row.ledger_id) not in balances["by_ledger_id"]
+        and row.ledger_name not in balances["by_ledger_name"]
+    ]
+    if not missing:
+        return []
+    return [
+        {
+            "code": "COMPARATIVE_DATA_REQUIRED",
+            "severity": "ERROR",
+            "message": (
+                "Established entities require a comparative balance for every ledger; "
+                f"missing: {', '.join(missing[:5])}."
+            ),
+        }
+    ]
 
 
 def _normalised_cash_flow_statement(raw_statement: dict) -> dict:

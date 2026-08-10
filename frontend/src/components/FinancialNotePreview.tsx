@@ -50,7 +50,7 @@ export function FinancialNotePreview({ noteKey, payload, periodEnd, title }: Fin
     </article>;
   }
 
-  const lines = collectAmountLines(selected);
+  const lines = collectAmountLines(selected).filter((line) => !isNilAmount(line.current) || !isNilAmount(line.previous));
   const narratives = collectNarratives(selected);
   return <article className="financial-note-preview" aria-label={`${title} note preview`}>
     <NoteHeading reportingDate={reportingDate} title={title} />
@@ -127,6 +127,10 @@ function deduplicateLines(lines: AmountLine[]) {
 
 function formatNoteAmount(value: unknown) {
   return Number(value ?? 0) === 0 ? "-" : money(value);
+}
+
+function isNilAmount(value: unknown) {
+  return value == null || value === "" || Number(value) === 0;
 }
 
 function isAmount(value: unknown): value is number | string {

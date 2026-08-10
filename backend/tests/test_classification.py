@@ -35,10 +35,10 @@ def test_tally_negative_balance_is_debit_and_maps_bank_accounts_to_cash_note() -
 def test_partner_current_account_abbreviation_maps_to_note_3b() -> None:
     result = classify_ledger(
         LedgerRow(
-            ledger_name="NAJEEB V.H (CURRENT) A/C",
+            ledger_name="PARTNER A (CURRENT) A/C",
             parent_group="Partners Current A/c",
             primary_group="Partners Current A/c",
-            closing_balance=2913785.03,
+            closing_balance=250000.0,
         )
     )
 
@@ -225,6 +225,22 @@ def test_official_tally_trial_balance_report_rows_classify_by_report_group_name(
         ("Indirect Expenses", "NOTE_26_OTHER_EXPENSES"),
     ]
     assert summary.unclassified_balance == 0
+
+
+def test_current_liability_report_group_is_not_reclassified_as_an_expense() -> None:
+    for ledger_name in ("Salary Payable", "Interest Payable", "Rent Payable"):
+        result = classify_ledger(
+            LedgerRow(
+                ledger_name,
+                "Current Liabilities",
+                None,
+                1000,
+                source_channel="TALLY_XML",
+            )
+        )
+
+        assert result.icai_note == "NOTE_10_OR_8_CURRENT_LIABILITY_REVIEW"
+        assert result.confirmed is False
 
 
 def test_secured_loans_require_user_review_for_terms_and_current_maturity() -> None:

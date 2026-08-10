@@ -1141,6 +1141,16 @@ def test_exported_engagement_can_be_reopened_to_draft() -> None:
                 "role": "reviewer",
             },
         ).json()
+        processor = client.post(
+            "/engine/users",
+            headers={"X-User-Id": admin["user_id"]},
+            json={
+                "tenant_id": tenant["tenant_id"],
+                "email": "reopen-processor@example.test",
+                "name": "Processor",
+                "role": "processor",
+            },
+        ).json()
         entity = client.post(
             "/engine/entities",
             headers={"X-User-Id": reviewer["user_id"]},
@@ -1164,10 +1174,16 @@ def test_exported_engagement_can_be_reopened_to_draft() -> None:
         engagement_row = session.get(Engagement, UUID(engagement["engagement_id"]))
         assert engagement_row is not None
         engagement_row.assigned_reviewer_id = UUID(reviewer["user_id"])
+        engagement_row.assigned_processor_id = UUID(processor["user_id"])
         engagement_row.status = EngagementStatus.EXPORTED
         engagement_row.approved_by = UUID(reviewer["user_id"])
         engagement_row.approved_at = datetime.now(UTC)
         session.commit()
+        processor_response = client.post(
+            f"/engine/engagements/{engagement['engagement_id']}/reopen",
+            headers={"X-User-Id": processor["user_id"]},
+            params={"tenant_id": tenant["tenant_id"]},
+        )
         response = client.post(
             f"/engine/engagements/{engagement['engagement_id']}/reopen",
             headers={"X-User-Id": reviewer["user_id"]},
@@ -1182,6 +1198,7 @@ def test_exported_engagement_can_be_reopened_to_draft() -> None:
     finally:
         app.dependency_overrides.clear()
 
+    assert processor_response.status_code == 403
     assert response.status_code == 200
     assert response.json()["status"] == "DRAFT"
     assert response.json()["approved_by"] is None
@@ -1371,7 +1388,7 @@ def test_create_user_with_duplicate_email_returns_409() -> None:
     assert response.json() == {"detail": "A user with this email already exists for the tenant."}
 
 
-def test_tenant_with_only_deactivated_users_can_bootstrap_again() -> None:
+def test_tenant_with_only_deactivated_users_cannot_be_taken_over() -> None:
     session = _session()
 
     def override_session() -> Iterator[Session]:
@@ -1406,9 +1423,10 @@ def test_tenant_with_only_deactivated_users_can_bootstrap_again() -> None:
     finally:
         app.dependency_overrides.clear()
 
-    assert response.status_code == 201
-    assert response.json()["email"] == "new-admin@example.test"
-    assert response.json()["role"] == "firm_admin"
+    assert response.status_code == 401
+    assert response.json() == {
+        "detail": "Authentication is required to create users for an existing tenant."
+    }
 
 
 def test_non_admin_engagement_list_is_limited_to_assigned_engagements() -> None:

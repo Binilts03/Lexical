@@ -86,7 +86,38 @@ def test_balance_sheet_face_hides_nil_current_and_previous_line_rows() -> None:
     )
 
     assert sheet.row_dimensions[10].hidden is True
-    assert sheet.row_dimensions[42].hidden is False
+    assert sheet.row_dimensions[42].hidden is True
+
+
+def test_balance_sheet_face_includes_all_available_comparative_note_totals() -> None:
+    workbook = Workbook()
+    sheet = workbook.active
+    notes = _minimal_notes()
+    notes["note_6"]["total_py"] = 30
+    notes["note_8"]["rows"] = [
+        {"ledger_name": "Long-term provision", "previous_year": 40},
+        {"ledger_name": "Short-term provision", "previous_year": 50},
+    ]
+    notes["note_11"]["rows"] = [
+        {"icai_note": "NOTE_11_PPE", "previous_year": -100},
+        {"icai_note": "NOTE_11_INTANGIBLES", "previous_year": -60},
+        {"icai_note": "NOTE_11_CWIP", "previous_year": -20},
+    ]
+
+    _write_balance_sheet_face(
+        sheet,
+        entity=SimpleNamespace(name="Comparative Entity", constitution="PROPRIETORSHIP"),
+        engagement=SimpleNamespace(period_end=date(2026, 3, 31)),
+        canonical_notes=notes,
+        statement={"non_current_liabilities_total_cy": 0},
+    )
+
+    assert sheet["F14"].value == 30.0
+    assert sheet["F16"].value == 40.0
+    assert sheet["F22"].value == 50.0
+    assert sheet["F29"].value == 100.0
+    assert sheet["F30"].value == 60.0
+    assert sheet["F31"].value == 20.0
 
 
 def test_cash_flow_sheet_is_created_when_statement_exists() -> None:
@@ -294,8 +325,26 @@ def test_profit_loss_face_hides_nil_current_and_previous_line_rows() -> None:
         },
     )
 
+    assert sheet.row_dimensions[6].hidden is True
     assert sheet.row_dimensions[7].hidden is True
     assert sheet.row_dimensions[30].hidden is True
+
+
+def test_profit_loss_face_preserves_negative_comparative_inventory_change() -> None:
+    workbook = Workbook()
+    sheet = workbook.active
+    notes = _minimal_notes()
+    notes["note_22"]["total_py"] = -125
+
+    _write_profit_loss_face(
+        sheet,
+        entity=SimpleNamespace(name="Comparative Entity", constitution="PROPRIETORSHIP"),
+        engagement=SimpleNamespace(period_end=date(2026, 3, 31)),
+        canonical_notes=notes,
+        statement={"partners_remuneration_cy": 0, "current_tax_cy": 0, "deferred_tax_cy": 0},
+    )
+
+    assert sheet["F13"].value == -125.0
 
 
 def test_operation_profile_hides_inapplicable_goods_and_inventory_rows() -> None:

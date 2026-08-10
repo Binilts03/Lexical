@@ -378,7 +378,9 @@ describe("CA financial statement preparation workflow", () => {
 
   it("lets the processor preview statements and edit notes before submitting for approval", async () => {
     const user = userEvent.setup();
-    mockStateFetch(sampleState());
+    const state = sampleState();
+    state.entity.cash_flow_included = true;
+    mockStateFetch(state);
     render(<App />);
 
     await screen.findByRole("heading", { name: "Sources" });
@@ -459,6 +461,33 @@ describe("CA financial statement preparation workflow", () => {
     expect(screen.getByRole("button", { name: "Generate final actual PDF" })).toBeInTheDocument();
   });
 
+  it("matches reviewer and processor export actions to backend permissions", async () => {
+    const reviewer = userEvent.setup();
+    mockStateFetch(sampleState(), { me: reviewerUser() });
+    const { unmount } = render(<App />);
+
+    await screen.findByRole("heading", { name: "Sources" });
+    await reviewer.click(screen.getByRole("button", { name: "Review" }));
+    expect(screen.getByRole("button", { name: "Generate draft Excel" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Submit draft for approval" })).toBeDisabled();
+
+    unmount();
+    localStorage.clear();
+    vi.clearAllMocks();
+    window.history.replaceState({}, "", "/upload");
+
+    const processor = userEvent.setup();
+    mockStateFetch(sampleState(), {
+      me: { email: "processor@example.test", firm_name: "Demo Firm", name: "Processor", role: "processor", tenant_id: "tenant-1", user_id: "user-1" },
+    });
+    render(<App />);
+
+    await screen.findByRole("heading", { name: "Sources" });
+    await processor.click(screen.getByRole("button", { name: "Finalise" }));
+    expect(screen.getByRole("button", { name: "Generate final actual Excel" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Generate final actual PDF" })).toBeDisabled();
+  });
+
   it("uses LLP framework support to enable exports", async () => {
     const user = userEvent.setup();
     const state = sampleState();
@@ -529,6 +558,22 @@ describe("CA financial statement preparation workflow", () => {
     await user.click(screen.getByRole("button", { name: "Prepare" }));
     expect(screen.getByText("Capital movement")).toBeInTheDocument();
     expect(screen.getByText("Partner drawings exceed profit.")).toBeInTheDocument();
+  });
+
+  it("shows the full source warning and locks saved manual comparatives for processors", async () => {
+    const state = sampleState();
+    state.entity.comparative_period = { source: "MANUAL_ENTRY" };
+    state.source_data.trial_balance[0].closing_balance_py = -900;
+    state.source_data.trial_balance[1].closing_balance_py = 900;
+    mockStateFetch(state, {
+      me: { email: "processor@example.test", firm_name: "Demo Firm", name: "Processor", role: "processor", tenant_id: "tenant-1", user_id: "user-1" },
+    });
+    render(<App />);
+
+    await screen.findByRole("heading", { name: "Sources" });
+    expect(screen.getByText(/quality and accuracy of the financial statements are directly dependent/i)).toBeInTheDocument();
+    expect(screen.getByText(/manual comparative figures are locked after their initial save/i)).toBeInTheDocument();
+    expect(screen.getByLabelText("Bank prior-year debit")).toBeDisabled();
   });
 
   it("saves firm template preferences from settings", async () => {
@@ -646,7 +691,7 @@ describe("CA financial statement preparation workflow", () => {
     expect(screen.getByText("Salary expense")).toBeInTheDocument();
     expect(screen.getByText("Missing ledger reference")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save correction" })).toBeDisabled();
-    expect(screen.queryByRole("button", { name: "Approve mapping" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve mapping" })).toBeDisabled();
   });
 
   it("uses backend endpoints for client setup, team assignment, Zoho import, comments, and approval", async () => {

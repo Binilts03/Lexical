@@ -12,6 +12,7 @@ const EMPTY_LEDGERS: TrialBalanceLedger[] = [];
 interface ComparativePanelProps {
   busy: boolean;
   canPrepare: boolean;
+  canReview: boolean;
   onApplyPrior: (priorEngagementId: string) => Promise<void>;
   onPreviewPrior: (priorEngagementId: string) => Promise<void>;
   onUpdateState: (payload: EngagementStateUpdatePayload) => Promise<void>;
@@ -23,6 +24,7 @@ interface ComparativePanelProps {
 export function ComparativePanel({
   busy,
   canPrepare,
+  canReview,
   onApplyPrior,
   onPreviewPrior,
   onUpdateState,
@@ -33,6 +35,8 @@ export function ComparativePanel({
   const source = state?.entity.comparative_period?.source ?? "NONE";
   const ledgers = state?.source_data.trial_balance ?? EMPTY_LEDGERS;
   const candidates = priorCandidates ?? EMPTY_CANDIDATES;
+  const manualComparativesLocked = source === "MANUAL_ENTRY" && ledgers.some((ledger) => ledger.closing_balance_py !== null);
+  const canEditComparatives = canReview || (canPrepare && !manualComparativesLocked);
   const [entries, setEntries] = useState<Record<string, Entry>>({});
   const [selectedPriorId, setSelectedPriorId] = useState("");
 
@@ -81,7 +85,8 @@ export function ComparativePanel({
         <span className={`status-pill ${source === "NONE" ? "warning" : "ok"}`}>{sourceLabel(source)}</span>
       </div>
 
-      <fieldset className="role-fieldset" disabled={!canPrepare}>
+      {manualComparativesLocked && !canReview ? <Alert tone="warning">Manual comparative figures are locked after their initial save. An assigned reviewer or firm administrator can amend them.</Alert> : null}
+      <fieldset className="role-fieldset" disabled={!canEditComparatives}>
       <fieldset className="choice-grid" disabled={busy}>
         <legend>Comparative source</legend>
         <label className={source === "ZERO_FIRST_YEAR" ? "choice-card selected" : "choice-card"}>
@@ -179,10 +184,8 @@ function entryFromLedger(ledger: TrialBalanceLedger): Entry {
 }
 
 function comparativeValue(entry: Entry) {
-  const debit = Number(entry.debit || 0);
-  const credit = Number(entry.credit || 0);
-  if (debit > 0) return -debit;
-  if (credit > 0) return credit;
+  if (entry.debit !== "") return -Number(entry.debit);
+  if (entry.credit !== "") return Number(entry.credit);
   return null;
 }
 

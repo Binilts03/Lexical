@@ -48,7 +48,7 @@
           "event_id": { "type": "string" },
           "action": {
             "type": "string",
-            "enum": ["ASSIGNED", "SOURCE_REFRESHED", "SUBMITTED_FOR_REVIEW", "APPROVED", "RETURNED_TO_DRAFT", "COMMENTED", "VALIDATION_OVERRIDE", "NOTE_SUBMITTED", "NOTE_APPROVED", "NOTE_CHANGES_REQUESTED", "SECTION_SUBMITTED", "SECTION_APPROVED", "SECTION_CHANGES_REQUESTED"]
+            "enum": ["ASSIGNED", "SOURCE_REFRESHED", "SUBMITTED_FOR_REVIEW", "APPROVED", "RETURNED_TO_DRAFT", "REOPENED", "COMMENTED", "VALIDATION_OVERRIDE", "COMPARATIVE_AMENDED", "NOTE_SUBMITTED", "NOTE_APPROVED", "NOTE_CHANGES_REQUESTED", "SECTION_SUBMITTED", "SECTION_APPROVED", "SECTION_CHANGES_REQUESTED"]
           },
           "actor_id": { "type": "string" },
           "processor_id": { "type": ["string", "null"] },

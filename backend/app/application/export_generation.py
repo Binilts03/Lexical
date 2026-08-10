@@ -49,10 +49,13 @@ from app.persistence.models import (
 )
 
 MANDATORY_IMPORT_NOTICE = (
-    "Important Notice to Preparers: Lexical prepares financial statements from data supplied by "
-    "the user. Source balances must be complete, verified, and reconciled for the selected "
-    "statement basis. Actual statements require finalised books and posted year-end adjustments; "
-    "provisional and projected statements remain subject to their stated limitations."
+    "Important Notice to Preparers: This engine prepares financial statements from accounting "
+    "data exported from your ERP or accounting software. The quality and accuracy of the "
+    "financial statements are directly dependent on the completeness and correctness of the "
+    "source data. All books of account must be finalised, all year-end adjustments must be "
+    "passed, and all ledger balances must be verified and reconciled before importing data into "
+    "this system. Importing unfinalised or unadjusted data will produce sub-optimal or incorrect "
+    "output. The CA firm is responsible for verifying the source data before importing."
 )
 
 MODULE_PATH = Path(__file__).resolve()
@@ -471,9 +474,6 @@ def _build_xlsx_export(
         note_detail = _fresh_internal_sheet(workbook, "Canonical Note Detail")
         review = _fresh_internal_sheet(workbook, "Classification Review")
         validations = _fresh_internal_sheet(workbook, "Validation Gates")
-        assert note_detail is not None
-        assert review is not None
-        assert validations is not None
         _write_canonical_note_bucket_sheet(
             note_detail,
             "Canonical Note Detail",
@@ -485,6 +485,9 @@ def _build_xlsx_export(
         note_detail.sheet_state = "hidden"
         review.sheet_state = "hidden"
         validations.sheet_state = "hidden"
+
+    if mode == ExportMode.DRAFT:
+        _apply_draft_page_marking(workbook)
 
     for sheet in (note_detail, review, validations):
         if sheet is None:
@@ -541,13 +544,26 @@ def _build_llp_xlsx_export(
         )
     _apply_template_text_replacements(workbook, entity, engagement)
     if mode == ExportMode.DRAFT:
+        notice = _fresh_internal_sheet(workbook, "Draft Notice")
+        notice["A1"] = MANDATORY_IMPORT_NOTICE
+        notice["A1"].alignment = Alignment(wrap_text=True, vertical="top")
+        notice.column_dimensions["A"].width = 110
+        notice.row_dimensions[1].height = 120
+        workbook.move_sheet(notice, offset=-(len(workbook.worksheets) - 1))
         review = _fresh_internal_sheet(workbook, "Classification Review")
         validations = _fresh_internal_sheet(workbook, "Validation Gates")
         _write_review_sheet(review, classifications)
         _write_validation_sheet(validations, classifications, compliance_profile, mode)
         review.sheet_state = "hidden"
         validations.sheet_state = "hidden"
+        _apply_draft_page_marking(workbook)
     return _workbook_bytes(workbook)
+
+
+def _apply_draft_page_marking(workbook) -> None:
+    for sheet in workbook.worksheets:
+        sheet.oddHeader.center.text = "DRAFT"
+        sheet.oddFooter.center.text = "DRAFT — verify source data and reviewer approval before use"
 
 
 def _load_official_icai_template():
@@ -706,7 +722,12 @@ def _write_note_landing_sheet(
         ("Statement basis", basis_label),
         ("Export mode", mode.value),
         ("Generated on", _display_date(datetime.now(UTC).date())),
-        ("Workflow", "Prepared and approved in Lexical"),
+        (
+            "Workflow",
+            "Working draft generated in Lexical"
+            if mode == ExportMode.DRAFT
+            else "Prepared and approved in Lexical",
+        ),
     ]
     for index, row in enumerate(rows, start=3):
         sheet.cell(row=index, column=1, value=row[0])
@@ -1511,11 +1532,18 @@ def _write_balance_sheet_face(
             9: _note_rows_total(canonical_notes["note_3"], prefix="NOTE_3B"),
             10: _abs_note_total(canonical_notes["note_4"], "total_py"),
             13: _borrowing_amount_py(canonical_notes["note_5"], "long_term"),
+            14: max(_amount(canonical_notes["note_6"].get("total_py")), 0),
             15: _abs_note_total(canonical_notes["note_7"], "total_py"),
+            16: _note_rows_total_by_term(canonical_notes["note_8"], "long_term"),
             19: _borrowing_amount_py(canonical_notes["note_5"], "short_term"),
             20: _abs_note_total(canonical_notes["note_9"], "total_py"),
             21: _abs_note_total(canonical_notes["note_10"], "total_py"),
+            22: _note_rows_total_by_term(canonical_notes["note_8"], "short_term"),
+            29: _note_rows_total(canonical_notes["note_11"], prefix="NOTE_11_PPE"),
+            30: _note_rows_total(canonical_notes["note_11"], prefix="NOTE_11_INTANGIBLES"),
+            31: _note_rows_total(canonical_notes["note_11"], prefix="NOTE_11_CWIP"),
             33: _investment_section_amount_py(canonical_notes["note_12"], "non_current"),
+            34: abs(min(_amount(canonical_notes["note_6"].get("total_py")), 0)),
             36: _abs_note_total(canonical_notes["note_14"], "total_py"),
             39: _investment_section_amount_py(canonical_notes["note_12"], "current"),
             40: _amount(canonical_notes["note_15"].get("inventory_breakup", {}).get("total_py")),
@@ -1575,7 +1603,6 @@ def _write_balance_sheet_face(
             43,
             44,
         ),
-        always_visible=(42,),
     )
 
 
@@ -1807,7 +1834,12 @@ def _write_profit_loss_face(
         12: _amount(
             canonical_notes["note_21"].get("purchases_of_stock_in_trade", {}).get("total_py")
         ),
-        13: _abs_note_total(canonical_notes["note_22"], "total_py"),
+        13: _amount(
+            canonical_notes["note_22"].get(
+                "change_in_inventory_py",
+                canonical_notes["note_22"].get("total_py"),
+            )
+        ),
         14: _abs_note_total(canonical_notes["note_23"], "total_py"),
         15: _abs_note_total(canonical_notes["note_24"], "total_py"),
         16: _abs_note_total(canonical_notes["note_25"], "total_py"),
@@ -1841,7 +1873,6 @@ def _write_profit_loss_face(
     _hide_nil_amount_rows(
         sheet,
         (6, 7, 11, 12, 13, 14, 15, 16, 17, 22, 26, 30, 33, 34, 35, 39, 40),
-        always_visible=(6,),
     )
 
 
@@ -1887,6 +1918,16 @@ def _note_rows_total(note: dict, *, prefix: str | None = None) -> Decimal:
         if prefix is not None and not str(row.get("icai_note", "")).startswith(prefix):
             continue
         total += _amount(row.get("previous_year"))
+    return abs(total)
+
+
+def _note_rows_total_by_term(note: dict, term: str) -> Decimal:
+    total = Decimal("0.00")
+    for row in note.get("rows", []):
+        text = f"{row.get('icai_subclassification') or ''} {row.get('ledger_name') or ''}".lower()
+        row_term = "long_term" if "long" in text or "non-current" in text else "short_term"
+        if row_term == term:
+            total += _amount(row.get("previous_year"))
     return abs(total)
 
 
