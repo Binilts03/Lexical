@@ -11,8 +11,7 @@ def test_trial_balance_summary_reports_tallied_debit_and_credit_totals() -> None
         "is_tallied": True,
         "ledger_count": 3,
         "source_channel": None,
-        "primary_file_name": None,
-        "primary_file_sha256": None,
+        "normalized_revision_sha256": None,
     }
 
 

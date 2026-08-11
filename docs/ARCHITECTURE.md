@@ -2,16 +2,16 @@
 
 ## Product Shape
 
-The system is a multi-tenant SaaS app for CA firms preparing financial statements for non-corporate entities. A tenant owns users, client entities, annual engagements, uploaded source files, prepared notes, validations, and generated Excel/PDF exports.
+The system is a multi-tenant SaaS app for CA firms preparing financial statements for non-corporate entities. A tenant owns users, client entities, annual engagements, confirmed normalized source revisions, prepared notes, validations, and generated Excel/PDF exports. Original uploaded source files are not retained.
 
 ```mermaid
 flowchart LR
   UI["React workbench"] --> API
   API --> DB["PostgreSQL 16"]
-  API --> S3["S3-compatible storage"]
-  WORKER["Ingestion polling worker"] --> DB
-  WORKER --> S3
-  DB --> WORKER
+  API --> S3["Generated exports only"]
+  SOURCE["Ephemeral source bytes"] --> API
+  API --> REVIEW["Signed browser-held analysis"]
+  REVIEW --> API
 ```
 
 ## Domain Boundaries
@@ -19,7 +19,7 @@ flowchart LR
 - Tenant: CA firm account. Every persisted business row must include `tenant_id`.
 - Client entity: the legal non-corporate entity being reported on.
 - Engagement: one financial year for one client entity.
-- Source data: imported Tally XML, optional Tally NCE XML, Excel, CSV, or manual trial balance data. Ordinary Tally XML is the primary import adapter because it is available to most Tally users.
+- Source data: ordinary Tally XML, optional Tally NCE XML, or `.xlsx` trial balances are analysed without raw persistence. Previous financial statements use structured `.xlsx` or born-digital PDF; scanned PDF/OCR is explicitly unsupported until separately proven.
 - Classification: ledger-to-ICAI-note mappings, including bifurcations and user overrides.
 - Notes and statements: prepared note data plus derived Balance Sheet, P&L, and optional Cash Flow.
 - Export: draft/final Excel and PDF outputs persisted to object storage. Current export generation is synchronous inside the authenticated API request; move this behind the job table/worker boundary before supporting large output packs or batch exports.
@@ -38,13 +38,13 @@ Engagements move `DRAFT -> IN_REVIEW -> APPROVED -> EXPORTED` (`EngagementStatus
 - `app.core.config`: environment-driven settings.
 - `app.domain.schema_registry`: canonical JSON schema loading and validation.
 - `app.domain.imports.tally_xml`: Tally ledger-object XML and Trial Balance `DSP*` report XML parsing, with optional NCE XML support.
-- `app.domain.imports.excel_csv`: Excel/CSV trial balance parsing and sign-convention enforcement.
+- `app.domain.source_analysis`: ephemeral Tally/XML, `.xlsx`, and PDF parsing, exact-period isolation, signed analysis models, and accounting validation.
 - `app.domain.classification`: first-pass Tally group to ICAI note classification.
-- `app.application.ingestion_processing`: durable raw-ingestion processing from object storage into normalized ledgers.
+- `app.application.source_analysis`: confirmation, normalized lineage, immutable comparative versions, and independent review.
 - `app.application.classification_persistence`: persisted classification generation and manual reviewer overrides.
 - `app.application.export_generation`: export readiness validation plus current XLSX/PDF generation and storage.
 - `app.api.auth`: bearer-token authentication with local/test-only `X-User-Id` fallback.
-- `app.api.setup`, `app.api.ingestions`, `app.api.classifications`, `app.api.compliance`, `app.api.exports`: persisted engagement workflow APIs.
+- `app.api.setup`, `app.api.source_analysis`, `app.api.classifications`, `app.api.compliance`, `app.api.exports`: persisted engagement workflow APIs. Legacy multipart ingestion endpoints return `410 Gone`.
 - `app.api.engine`: stateless validation/helper APIs for import preflight, MSME, note applicability, and Zoho OAuth URL generation.
 
 ## Frontend Status

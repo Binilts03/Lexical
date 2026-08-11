@@ -13,9 +13,6 @@ import type {
   CurrentUserResponse,
   EntityResponse,
   ExportResponse,
-  ProcessIngestionResponse,
-  RawIngestionResponse,
-  TallyPackageFiles,
   TenantResponse,
   TokenResponse,
   TrialBalanceValidateResponse,
@@ -28,6 +25,10 @@ import type {
   ZohoAuthorizeUrlResponse,
   ZohoConnectedImportResponse,
   PriorEngagementCandidate,
+  SourceAnalysisCommitPayload,
+  SourceAnalysisFormat,
+  SourceAnalysisPurpose,
+  SourceAnalysisResponse,
 } from "./types";
 
 export class ApiError extends Error {
@@ -212,32 +213,50 @@ export class EngineApi {
     });
   }
 
-  async uploadTallyPackage(files: TallyPackageFiles): Promise<RawIngestionResponse> {
-    const body = new FormData();
-    body.set("engagement_id", this.config.engagementId);
-    body.set("imported_by", this.config.currentUserId);
-    // The ingestion page already displays the preprocessing notice; sending
-    // the acknowledgement keeps it explicit in the API contract.
-    body.set("preprocessing_acknowledged", "true");
-    Object.entries(files).forEach(([role, file]) => {
-      if (file) body.set(role, file);
+  async analyzeSource(
+    file: File,
+    purpose: SourceAnalysisPurpose,
+    sourceFormat: SourceAnalysisFormat,
+    positiveValuesRepresent?: "DEBIT" | "CREDIT",
+    preprocessingAcknowledged = false,
+  ): Promise<SourceAnalysisResponse> {
+    const params = new URLSearchParams({
+      preprocessing_acknowledged: String(preprocessingAcknowledged),
+      purpose,
+      source_format: sourceFormat,
     });
-    return this.request<RawIngestionResponse>("/engine/ingestions/tally-package", {
-      method: "POST",
-      body,
-    });
+    if (positiveValuesRepresent) params.set("positive_values_represent", positiveValuesRepresent);
+    return this.request<SourceAnalysisResponse>(
+      `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/source-analysis?${params.toString()}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": sourceContentType(file, sourceFormat) },
+        body: file,
+      },
+    );
   }
 
-  async processIngestion(ingestionId: string): Promise<ProcessIngestionResponse> {
-    return this.formRequest<ProcessIngestionResponse>(`/engine/ingestions/${encodeURIComponent(ingestionId)}/process`, {
-      engagement_id: this.config.engagementId,
-    });
+  async commitSourceAnalysis(payload: SourceAnalysisCommitPayload): Promise<EngagementState> {
+    return this.request<EngagementState>(
+      `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/source-analysis/commit`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      },
+    );
   }
 
-  async enqueueIngestionProcessing(ingestionId: string): Promise<unknown> {
-    return this.formRequest(`/engine/ingestions/${encodeURIComponent(ingestionId)}/processing-jobs`, {
-      engagement_id: this.config.engagementId,
-    });
+  async submitComparativeSourceVersion(versionId: string, comment: string): Promise<unknown> {
+    return this.comparativeSourceVersionAction(versionId, "submit", comment);
+  }
+
+  async approveComparativeSourceVersion(versionId: string, comment: string): Promise<unknown> {
+    return this.comparativeSourceVersionAction(versionId, "approve", comment);
+  }
+
+  async returnComparativeSourceVersion(versionId: string, comment: string): Promise<unknown> {
+    return this.comparativeSourceVersionAction(versionId, "return", comment);
   }
 
   async generateClassifications(): Promise<unknown> {
@@ -451,6 +470,17 @@ export class EngineApi {
     return this.request<T>(path, { method: "POST", body });
   }
 
+  private async comparativeSourceVersionAction(versionId: string, action: "approve" | "return" | "submit", comment: string): Promise<unknown> {
+    return this.request(
+      `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/comparative-source-versions/${encodeURIComponent(versionId)}/${action}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ comment }),
+      },
+    );
+  }
+
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
     let response = await fetch(`${this.config.apiBaseUrl.replace(/\/$/, "")}${path}`, {
       ...init,
@@ -538,4 +568,10 @@ async function responseBody(response: Response): Promise<unknown> {
   } catch {
     return text;
   }
+}
+
+function sourceContentType(file: File, sourceFormat: SourceAnalysisFormat) {
+  if (sourceFormat === "XLSX") return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+  if (sourceFormat === "PDF") return "application/pdf";
+  return file.type || "application/xml";
 }

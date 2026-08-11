@@ -26,6 +26,9 @@ def test_s3_object_storage_writes_and_reads_bytes_with_configured_bucket() -> No
     assert client.get_calls == [{"Bucket": "nce-fs-engine-local", "Key": "raw/file.csv"}]
     assert content == b"ledger bytes"
 
+    storage.delete_bytes("raw/file.csv")
+    assert client.delete_calls == [{"Bucket": "nce-fs-engine-local", "Key": "raw/file.csv"}]
+
 
 def test_build_object_storage_uses_s3_when_backend_is_configured() -> None:
     settings = Settings(object_storage_backend="s3", s3_bucket="nce-fs-engine-local")
@@ -43,6 +46,9 @@ def test_build_object_storage_uses_local_backend_when_configured(tmp_path) -> No
     assert isinstance(storage, LocalObjectStorage)
     storage.put_bytes("raw/file.csv", b"local bytes")
     assert storage.get_bytes("raw/file.csv") == b"local bytes"
+    storage.delete_bytes("raw/file.csv")
+    with pytest.raises(ObjectNotFoundError):
+        storage.get_bytes("raw/file.csv")
 
 
 def test_supabase_object_storage_writes_and_reads_bytes() -> None:
@@ -64,6 +70,10 @@ def test_supabase_object_storage_writes_and_reads_bytes() -> None:
         == "https://project.supabase.co/storage/v1/object/nce-fs-engine/raw/file.csv"
     )
     assert opener.calls[0]["headers"]["Authorization"] == "Bearer service-role-key"
+
+    storage.delete_bytes("raw/file.csv")
+    assert opener.calls[-1]["method"] == "DELETE"
+    assert not opener.objects
 
 
 def test_build_object_storage_uses_supabase_backend_when_configured() -> None:
@@ -98,6 +108,7 @@ class _FakeS3Client:
     def __init__(self) -> None:
         self.put_calls: list[dict[str, object]] = []
         self.get_calls: list[dict[str, object]] = []
+        self.delete_calls: list[dict[str, object]] = []
         self.objects: dict[str, bytes] = {}
 
     def put_object(self, **kwargs) -> None:
@@ -107,6 +118,10 @@ class _FakeS3Client:
     def get_object(self, **kwargs):
         self.get_calls.append(kwargs)
         return SimpleNamespace(read=lambda: self.objects[str(kwargs["Key"])])
+
+    def delete_object(self, **kwargs) -> None:
+        self.delete_calls.append(kwargs)
+        self.objects.pop(str(kwargs["Key"]), None)
 
 
 class _FakeResponse:
@@ -141,5 +156,8 @@ class _FakeUrlOpener:
         )
         if method == "POST":
             self.objects[url] = request.data
+            return _FakeResponse()
+        if method == "DELETE":
+            self.objects.pop(url, None)
             return _FakeResponse()
         return _FakeResponse(self.objects[url])

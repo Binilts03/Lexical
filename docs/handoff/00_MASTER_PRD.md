@@ -10,7 +10,7 @@
 
 **What this product is NOT:** An ERP, a bookkeeping system, a GST filing tool, a payroll tool, an inventory management system, or a tax computation tool.
 
-**Regulatory basis:** ICAI Guidance Note on Financial Statements of Non-Corporate Entities (effective for accounting periods commencing on or after 1 April 2024). The authoritative ICAI documents are the Guidance Note itself, the FAQ published August 2025, and the official Excel illustrative format.
+**Regulatory basis:** ICAI Guidance Note on Financial Statements of Non-Corporate Entities. ICAI's 31 March 2026 announcement phases applicability for periods beginning on or after 1 April 2025 for entities above the stated turnover threshold and 1 April 2026 for all covered entities. The authoritative sources are the Guidance Note, current ICAI applicability announcements/FAQ, and the official illustrative format.
 
 ---
 
@@ -120,7 +120,7 @@ An entity that does not meet all five conditions is a **Large Entity**.
 | Backend | Python 3.11+ with FastAPI | Best for financial data processing, openpyxl/lxml ecosystem, async support |
 | Database | PostgreSQL 16+ | Relational integrity, JSONB for flexible note data, mature |
 | Authentication | JWT with refresh tokens | Industry standard; support OAuth2 (Google) as option |
-| File Storage | S3-compatible (AWS S3 or MinIO for self-hosted) | For uploaded XML/Excel files and generated outputs |
+| File Storage | S3-compatible (AWS S3 or MinIO for self-hosted) | Generated outputs only; uploaded source bytes are never retained |
 | Background Jobs | Celery + Redis | For async report generation |
 | Deployment | Docker containers, cloud-hosted (AWS/GCP/Azure) | No local installation |
 | Frontend Build | Vite | Fast build tooling for React |

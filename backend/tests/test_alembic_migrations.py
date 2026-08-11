@@ -41,6 +41,7 @@ def test_alembic_upgrade_head_creates_foundation_tables(tmp_path: Path) -> None:
         "refresh_token_sessions",
         "billing_orders",
         "razorpay_webhook_events",
+        "comparative_source_versions",
     }.issubset(tables)
     generated_exports_columns = {
         column["name"] for column in inspect(engine).get_columns("generated_exports")
@@ -53,6 +54,44 @@ def test_alembic_upgrade_head_creates_foundation_tables(tmp_path: Path) -> None:
     assert "statement_basis" in {
         column["name"] for column in inspect(engine).get_columns("engagements")
     }
+    raw_ingestion_columns = {
+        column["name"]: column for column in inspect(engine).get_columns("raw_ingestions")
+    }
+    assert {
+        "analysis_id",
+        "source_purpose",
+        "source_format",
+        "parser_version",
+        "normalized_sha256_hex",
+        "raw_purged_at",
+        "confirmed_by",
+        "confirmed_at",
+    }.issubset(raw_ingestion_columns)
+    assert raw_ingestion_columns["file_name"]["nullable"] is True
+    assert raw_ingestion_columns["object_key"]["nullable"] is True
+    assert raw_ingestion_columns["sha256_hex"]["nullable"] is True
+    assert raw_ingestion_columns["byte_size"]["nullable"] is True
+    comparative_columns = {
+        column["name"] for column in inspect(engine).get_columns("comparative_source_versions")
+    }
+    assert {
+        "analysis_id",
+        "tenant_id",
+        "engagement_id",
+        "version_number",
+        "source_format",
+        "normalized_sha256_hex",
+        "expected_period_start",
+        "expected_period_end",
+        "selected_period_start",
+        "selected_period_end",
+        "facts_json",
+        "validations_json",
+        "declaration",
+        "status",
+        "prepared_by",
+        "reviewed_by",
+    }.issubset(comparative_columns)
     assert "subscription_ends_at" in {
         column["name"] for column in inspect(engine).get_columns("tenants")
     }
@@ -91,10 +130,14 @@ def test_supabase_rls_migration_covers_all_public_tables() -> None:
     billing_migration = runpy.run_path(
         str(BACKEND_DIR / "alembic" / "versions" / "20260713_0005_razorpay_billing.py")
     )
+    source_analysis_migration = runpy.run_path(
+        str(BACKEND_DIR / "alembic" / "versions" / "20260810_0009_ephemeral_source_analysis.py")
+    )
 
     assert {
         *foundation_migration["APP_MODEL_TABLES"],
         *billing_migration["APP_MODEL_TABLES"],
+        *source_analysis_migration["APP_MODEL_TABLES"],
     } == set(Base.metadata.tables)
     assert set(foundation_migration["PUBLIC_RLS_TABLES"]) == {
         *foundation_migration["APP_MODEL_TABLES"],
@@ -102,3 +145,4 @@ def test_supabase_rls_migration_covers_all_public_tables() -> None:
     }
     assert foundation_migration["SUPABASE_PUBLIC_ROLES"] == ("anon", "authenticated")
     assert billing_migration["SUPABASE_PUBLIC_ROLES"] == ("anon", "authenticated")
+    assert source_analysis_migration["SUPABASE_PUBLIC_ROLES"] == ("anon", "authenticated")

@@ -115,10 +115,7 @@ def test_tally_xml_package_processes_to_final_icai_xlsx_workbook() -> None:
         engagement_id=engagement_id,
     )
     assert canonical_state["source_data"]["import_log"][0]["format"] == "TALLY_XML"
-    assert {
-        file["file_role"]
-        for file in canonical_state["source_data"]["import_log"][0]["source_files"]
-    } == {"LEDGER_MASTER", "BILLS_RECEIVABLE", "BILLS_PAYABLE", "STOCK_SUMMARY"}
+    assert "source_files" not in canonical_state["source_data"]["import_log"][0]
     assert canonical_state["source_data"]["trade_receivables_billwise"][0]["party_name"] == (
         "Alpha Customer"
     )
@@ -297,13 +294,10 @@ def test_zoho_mock_package_processes_to_final_icai_xlsx_after_review() -> None:
 
     persist_connected_zoho_import(
         session,
-        storage=storage,
         tenant_id=tenant_id,
         engagement_id=engagement_id,
         imported_by=user_id,
-        organization_id="org-1",
         result=result,
-        source_payload=source_payload,
     )
     classification_summary = classify_engagement_ledgers(
         session,
@@ -344,10 +338,7 @@ def test_zoho_mock_package_processes_to_final_icai_xlsx_after_review() -> None:
         engagement_id=engagement_id,
     )
     assert canonical_state["source_data"]["import_log"][0]["format"] == "ZOHO_API"
-    assert (
-        canonical_state["source_data"]["import_log"][0]["source_files"][0]["file_role"]
-        == "ZOHO_JSON"
-    )
+    assert "source_files" not in canonical_state["source_data"]["import_log"][0]
     assert canonical_state["source_data"]["trade_payables_billwise"][0]["is_msme"] is True
     assert canonical_state["source_data"]["zoho_asset_references"][0]["asset_name"] == "Laptop"
     assert canonical_state["notes"]["note_9"]["trade_payables"]["msme_total_cy"] == 2500.0

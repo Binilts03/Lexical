@@ -401,6 +401,8 @@ def test_setup_list_apis_are_tenant_scoped_and_include_assignment_names() -> Non
             "entity_id": entity["entity_id"],
             "period_start": "2025-04-01",
             "period_end": "2026-03-31",
+            "comparative_period_start": None,
+            "comparative_period_end": None,
             "statement_basis": "ACTUAL",
             "status": "DRAFT",
             "created_by": admin["user_id"],

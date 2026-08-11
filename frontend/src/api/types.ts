@@ -1,5 +1,127 @@
 export type UserRole = "firm_admin" | "processor" | "reviewer" | string;
 export type StatementBasis = "ACTUAL" | "PROVISIONAL" | "PROJECTED";
+export type SourceAnalysisPurpose = "CURRENT_TRIAL_BALANCE" | "PRIOR_FINANCIAL_STATEMENTS";
+export type SourceAnalysisFormat = "TALLY_XML" | "TALLY_NCE_XML" | "XLSX" | "PDF";
+export type SourceAnalysisSeverity = "HARD_BLOCK" | "REVIEW_REQUIRED" | "INFORMATION";
+
+export interface SourceAnalysisPeriod {
+  start?: string | null;
+  end?: string | null;
+  label: string;
+}
+
+export interface SourceAnalysisIssue {
+  code: string;
+  severity: SourceAnalysisSeverity;
+  message: string;
+}
+
+export interface SourceAnalysisLedger {
+  row_id: string;
+  ledger_name: string;
+  parent_group?: string | null;
+  opening_balance?: string | null;
+  closing_balance: string;
+}
+
+export interface SourceAnalysisFact {
+  fact_id: string;
+  statement: string;
+  target_code: string;
+  target_label: string;
+  proposed_amount: string;
+  source_label?: string | null;
+  source_location?: string | null;
+  confidence?: Record<string, string>;
+  validation_status?: SourceAnalysisSeverity;
+}
+
+export interface SourceAnalysisResponse {
+  analysis_token: string;
+  analysis: {
+    purpose: SourceAnalysisPurpose;
+    source_format: SourceAnalysisFormat;
+    expected_period?: SourceAnalysisPeriod | null;
+    selected_period?: SourceAnalysisPeriod | null;
+    ignored_period_labels: string[];
+    period_expansion_confirmation_required?: boolean;
+    entity?: { name?: string | null; match_status?: string | null } | null;
+    currency?: string | null;
+    unit?: string | null;
+    issues: SourceAnalysisIssue[];
+    tb_summary?: {
+      debit_total: string;
+      credit_total: string;
+      difference: string;
+      is_tallied: boolean;
+      ledger_count: number;
+    } | null;
+    ledgers: SourceAnalysisLedger[];
+    facts: SourceAnalysisFact[];
+    unmapped_lines: Array<{
+      fact_id: string;
+      source_label: string;
+      source_location: string;
+      proposed_amount: string;
+    }>;
+    available_targets: Array<{
+      target_code: string;
+      target_label: string;
+      statement: string;
+    }>;
+    sheets: Array<{ name: string; state: string }>;
+    raw_file_retained: false;
+    expires_at: string;
+  };
+}
+
+export interface SourceAnalysisCommitPayload {
+  analysis_token: string;
+  declaration: string;
+  ledger_decisions: Array<{
+    row_id: string;
+    accepted: boolean;
+    reason?: string | null;
+  }>;
+  fact_decisions: Array<{
+    fact_id: string;
+    accepted_amount: string | null;
+    excluded: boolean;
+    target_code?: string | null;
+    reason?: string | null;
+  }>;
+  period_expansion_confirmed?: boolean;
+}
+
+export type ComparativeSourceVersionStatus = "PREPARER_CONFIRMED" | "SUBMITTED" | "REVIEWER_APPROVED" | "CHANGES_REQUESTED" | "SUPERSEDED";
+
+export interface ComparativeSourceVersion {
+  version_id: string;
+  version_number: number;
+  status: ComparativeSourceVersionStatus;
+  source_format: string;
+  currency: string;
+  presentation_unit: string;
+  normalized_revision_sha256: string;
+  period_start: string;
+  period_end: string;
+  prepared_by: string;
+  prepared_at?: string | null;
+  reviewed_by?: string | null;
+  reviewed_at?: string | null;
+  review_comment?: string | null;
+  facts: Array<{ fact_id: string; key: string; amount: string }>;
+  edits: Array<{
+    fact_id: string;
+    action: string;
+    target_code?: string;
+    proposed_amount?: string;
+    accepted_amount?: string;
+    reason: string;
+  }>;
+  validations: SourceAnalysisIssue[];
+  raw_file_retained: false;
+}
 
 export interface UserCreatePayload {
   email: string;
@@ -77,8 +199,7 @@ export interface TrialBalanceSummary {
   is_tallied: boolean;
   ledger_count: number;
   source_channel: string | null;
-  primary_file_name: string | null;
-  primary_file_sha256: string | null;
+  normalized_revision_sha256: string | null;
 }
 
 export interface TrialBalanceLedger {
@@ -249,7 +370,12 @@ export interface EngagementState {
     rounding_basis?: string;
     rounding_display_label?: string;
     special_format_required?: boolean;
-    comparative_period?: { source?: string };
+    comparative_period?: {
+      start?: string | null;
+      end?: string | null;
+      source?: string;
+      review_status?: ComparativeSourceVersionStatus | null;
+    };
     msme_determination?: Record<string, unknown>;
     preparation_profile?: {
       complete?: boolean;
@@ -281,12 +407,13 @@ export interface EngagementState {
     events?: Array<Record<string, unknown>>;
   };
   source_data: {
-    import_log: Array<Record<string, unknown> & { source_files?: Array<Record<string, unknown>> }>;
+    import_log: Array<Record<string, unknown>>;
     trial_balance_summary: TrialBalanceSummary;
     trial_balance: TrialBalanceLedger[];
     stock_summary: Array<Record<string, unknown>>;
     trade_payables_billwise: Array<Record<string, unknown>>;
     trade_receivables_billwise: Array<Record<string, unknown>>;
+    comparative_source_version?: ComparativeSourceVersion | null;
   };
   classification: {
     mappings: ClassificationMapping[];
@@ -324,10 +451,8 @@ export interface ZohoConnectedImportResponse {
   engagement_id: string;
   source_channel: string;
   status: string;
-  file_name: string;
-  object_key: string;
-  sha256_hex: string;
-  byte_size: number;
+  normalized_sha256_hex: string;
+  raw_file_retained: false;
   ledger_count: number;
   receivable_count: number;
   payable_count: number;
@@ -431,40 +556,6 @@ export interface TrialBalanceValidateResponse {
   }>;
   summary: TrialBalanceSummary;
   issues: ImportIssue[];
-}
-
-export interface RawIngestionResponse {
-  ingestion_id: string;
-  tenant_id: string;
-  engagement_id: string;
-  source_channel: string;
-  status: string;
-  file_name: string;
-  object_key: string;
-  sha256_hex: string;
-  byte_size: number;
-}
-
-export interface ProcessIngestionResponse {
-  ingestion_id: string;
-  status: string;
-  ledgers: Array<{
-    ledger_id: string;
-    ledger_name: string;
-    source_parent_group: string | null;
-    source_account_type: string | null;
-    opening_balance: string | null;
-    closing_balance: string;
-  }>;
-}
-
-export interface TallyPackageFiles {
-  trial_balance?: File;
-  ledger_master?: File;
-  nce_xml?: File;
-  bills_receivable?: File;
-  bills_payable?: File;
-  stock_summary?: File;
 }
 
 // Structured note-schedule payloads edited in NoteEditor and sent under

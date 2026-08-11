@@ -9,7 +9,6 @@ from sqlalchemy.pool import StaticPool
 
 from app.application.connected_imports import persist_connected_zoho_import
 from app.application.engagement_state import build_engagement_state
-from app.application.ingestion import InMemoryObjectStorage
 from app.domain.imports.zoho import pull_zoho_import
 from app.persistence.models import (
     Base,
@@ -18,7 +17,6 @@ from app.persistence.models import (
     Engagement,
     NormalizedLedger,
     RawIngestion,
-    RawIngestionSourceFile,
     SourceChannel,
     Tenant,
     User,
@@ -26,10 +24,9 @@ from app.persistence.models import (
 )
 
 
-def test_connected_zoho_import_persists_source_manifest_and_canonical_state() -> None:
+def test_connected_zoho_import_persists_normalized_lineage_and_canonical_state() -> None:
     session = _session()
     tenant_id, user_id, engagement_id = _seed_engagement(session)
-    storage = InMemoryObjectStorage()
     result = pull_zoho_import(
         StaticZohoDataClient(),
         organization_id="org-1",
@@ -39,24 +36,19 @@ def test_connected_zoho_import_persists_source_manifest_and_canonical_state() ->
 
     ingestion = persist_connected_zoho_import(
         session,
-        storage=storage,
         tenant_id=tenant_id,
         engagement_id=engagement_id,
         imported_by=user_id,
-        organization_id="org-1",
         result=result,
-        source_payload={
-            "organization_id": "org-1",
-            "source": "Zoho Books connected API",
-        },
     )
 
     assert ingestion.source_channel == SourceChannel.ZOHO_API
     assert session.scalars(select(RawIngestion)).one().status == "VALIDATED"
-    source_file = session.scalars(select(RawIngestionSourceFile)).one()
-    assert source_file.file_role == "ZOHO_JSON"
-    assert source_file.is_primary is True
-    assert source_file.object_key in storage.objects
+    assert ingestion.object_key is None
+    assert ingestion.file_name is None
+    assert ingestion.sha256_hex is None
+    assert ingestion.raw_purged_at is not None
+    assert len(ingestion.normalized_sha256_hex) == 64
     assert session.scalars(select(NormalizedLedger)).all()[0].ledger_name == "Cash"
     bills = session.scalars(select(BillOutstandingRecord)).all()
     assert {bill.party_name for bill in bills} == {"Alpha Customer", "Beta Supplier"}
@@ -65,7 +57,7 @@ def test_connected_zoho_import_persists_source_manifest_and_canonical_state() ->
 
     state = build_engagement_state(session, tenant_id=tenant_id, engagement_id=engagement_id)
     assert state["source_data"]["import_log"][0]["format"] == "ZOHO_API"
-    assert state["source_data"]["import_log"][0]["source_files"][0]["file_role"] == "ZOHO_JSON"
+    assert state["source_data"]["import_log"][0]["raw_file_retained"] is False
     assert state["source_data"]["trade_receivables_billwise"][0]["source_channel"] == "ZOHO_API"
     assert state["source_data"]["trade_payables_billwise"][0]["is_msme"] is True
     assert state["source_data"]["zoho_asset_references"] == [

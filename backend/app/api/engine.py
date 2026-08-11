@@ -4,38 +4,26 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 import httpx
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.auth import get_current_user, get_optional_current_user, resolve_tenant_id
-from app.api.upload_utils import (
-    EXCEL_CSV_EXTENSIONS,
-    XML_EXTENSIONS,
-    read_limited_upload,
-    validate_upload_extension,
-)
 from app.api.workflow_auth import require_mutable_engagement, require_preparer_action
 from app.application.connected_imports import persist_connected_zoho_import
-from app.application.ingestion import ObjectStorage
-from app.application.storage import build_object_storage
 from app.core.config import get_settings
 from app.domain.import_validation import (
     ImportValidationError,
     TrialBalanceInputRow,
     validate_trial_balance_import,
 )
-from app.domain.imports.common import require_preprocessing_acknowledgement
-from app.domain.imports.excel_csv import parse_excel_csv_import
 from app.domain.imports.models import (
     AgeingBucket,
-    BalanceConvention,
     ImportHardBlock,
     ImportResult,
     Severity,
     SourceChannel,
 )
-from app.domain.imports.tally_xml import parse_tally_import
 from app.domain.imports.zoho import (
     InMemoryZohoTokenStore,
     ZohoBooksClient,
@@ -56,10 +44,6 @@ from app.persistence.session import get_session
 
 router = APIRouter(prefix="/engine", tags=["engine"])
 _ZOHO_OAUTH_STATE_TTL = timedelta(minutes=15)
-
-
-def get_engine_object_storage() -> ObjectStorage:
-    return build_object_storage()
 
 
 def get_zoho_http_client() -> httpx.Client:
@@ -231,10 +215,8 @@ class ZohoConnectedImportResponse(BaseModel):
     engagement_id: UUID
     source_channel: SourceChannel
     status: str
-    file_name: str
-    object_key: str
-    sha256_hex: str
-    byte_size: int
+    normalized_sha256_hex: str
+    raw_file_retained: Literal[False] = False
     ledger_count: int
     receivable_count: int
     payable_count: int
@@ -306,71 +288,18 @@ def validate_trial_balance(
     )
 
 
-@router.post("/imports/excel-csv/validate", response_model=ImportResultResponse)
-async def validate_excel_csv_import(
-    file: Annotated[UploadFile, File()],
-    _current_user: Annotated[User | None, Depends(require_user_unless_public_validation)],
-    preprocessing_acknowledged: Annotated[bool, Form()] = False,
-    engagement_period_start: Annotated[date | None, Form()] = None,
-    engagement_period_end: Annotated[date | None, Form()] = None,
-    positive_values_represent: Annotated[BalanceConvention | None, Form()] = None,
-) -> ImportResultResponse:
-    del engagement_period_start, engagement_period_end
-    validate_upload_extension(file.filename, EXCEL_CSV_EXTENSIONS)
-    try:
-        require_preprocessing_acknowledgement(preprocessing_acknowledged)
-        result = parse_excel_csv_import(
-            file.filename or "trial-balance",
-            await read_limited_upload(file),
-            positive_values_represent=positive_values_represent,
-        )
-    except ImportHardBlock as exc:
-        raise _import_hard_block_http_error(exc) from exc
-
-    return _import_result_response(result)
+@router.post("/imports/excel-csv/validate", status_code=status.HTTP_410_GONE)
+def retired_excel_csv_validation(
+    _current_user: Annotated[User, Depends(get_current_user)],
+) -> None:
+    _raise_source_analysis_required()
 
 
-@router.post("/imports/tally/validate", response_model=ImportResultResponse)
-async def validate_tally_xml_import(
-    engagement_period_end: Annotated[date, Form()],
-    entity_constitution: Annotated[str, Form()],
-    _current_user: Annotated[User | None, Depends(require_user_unless_public_validation)],
-    preprocessing_acknowledged: Annotated[bool, Form()] = False,
-    engagement_period_start: Annotated[date | None, Form()] = None,
-    ledger_master: Annotated[UploadFile | None, File()] = None,
-    bills_receivable: Annotated[UploadFile | None, File()] = None,
-    bills_payable: Annotated[UploadFile | None, File()] = None,
-    stock_summary: Annotated[UploadFile | None, File()] = None,
-    nce_xml: Annotated[UploadFile | None, File()] = None,
-    trial_balance: Annotated[UploadFile | None, File()] = None,
-) -> ImportResultResponse:
-    del engagement_period_start
-    for upload in (
-        ledger_master,
-        bills_receivable,
-        bills_payable,
-        stock_summary,
-        nce_xml,
-        trial_balance,
-    ):
-        if upload is not None:
-            validate_upload_extension(upload.filename, XML_EXTENSIONS)
-    try:
-        require_preprocessing_acknowledgement(preprocessing_acknowledged)
-        result = parse_tally_import(
-            engagement_period_end=engagement_period_end,
-            entity_constitution=entity_constitution,
-            ledger_master_xml=await _optional_upload_bytes(ledger_master),
-            bills_receivable_xml=await _optional_upload_bytes(bills_receivable),
-            bills_payable_xml=await _optional_upload_bytes(bills_payable),
-            stock_summary_xml=await _optional_upload_bytes(stock_summary),
-            nce_xml=await _optional_upload_bytes(nce_xml),
-            trial_balance_xml=await _optional_upload_bytes(trial_balance),
-        )
-    except ImportHardBlock as exc:
-        raise _import_hard_block_http_error(exc) from exc
-
-    return _import_result_response(result)
+@router.post("/imports/tally/validate", status_code=status.HTTP_410_GONE)
+def retired_tally_validation(
+    _current_user: Annotated[User, Depends(get_current_user)],
+) -> None:
+    _raise_source_analysis_required()
 
 
 @router.get("/zoho/oauth/authorize-url", response_model=ZohoAuthorizeUrlResponse)
@@ -412,7 +341,6 @@ def zoho_callback_import(
     payload: ZohoCallbackImportRequest,
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
-    storage: Annotated[ObjectStorage, Depends(get_engine_object_storage)],
     http_client: Annotated[httpx.Client, Depends(get_zoho_http_client)],
 ) -> ZohoConnectedImportResponse:
     tenant_id = resolve_tenant_id(current_user)
@@ -457,13 +385,10 @@ def zoho_callback_import(
         )
         ingestion = persist_connected_zoho_import(
             session,
-            storage=storage,
             tenant_id=tenant_id,
             engagement_id=payload.engagement_id,
             imported_by=current_user.user_id,
-            organization_id=payload.organization_id,
             result=result,
-            source_payload=_zoho_source_payload(payload, token.connection_id, result),
         )
     except httpx.HTTPStatusError as exc:
         raise HTTPException(
@@ -502,10 +427,14 @@ def note_applicability(
     )
 
 
-async def _optional_upload_bytes(file: UploadFile | None) -> bytes | None:
-    if file is None:
-        return None
-    return await read_limited_upload(file)
+def _raise_source_analysis_required() -> None:
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail=(
+            "Multipart raw-file validation has been retired. Use the authenticated engagement "
+            "Source Analysis workflow; original source files are not retained."
+        ),
+    )
 
 
 def _import_hard_block_http_error(exc: ImportHardBlock) -> HTTPException:
@@ -601,27 +530,6 @@ def _import_result_response(result: ImportResult) -> ImportResultResponse:
     )
 
 
-def _zoho_source_payload(
-    payload: ZohoCallbackImportRequest,
-    connection_id: str,
-    result: ImportResult,
-) -> dict:
-    return {
-        "source": "ZOHO_BOOKS_CONNECTED_IMPORT",
-        "organization_id": payload.organization_id,
-        "connection_id": connection_id,
-        "period_start": payload.period_start.isoformat(),
-        "period_end": payload.period_end.isoformat(),
-        "counts": {
-            "ledgers": len(result.ledgers),
-            "trade_receivables": len(result.trade_receivables),
-            "trade_payables": len(result.trade_payables),
-            "asset_references": len(result.asset_references),
-            "issues": len(result.issues),
-        },
-    }
-
-
 def _zoho_oauth_config(settings) -> ZohoOAuthConfig:
     if (
         not settings.zoho_client_id
@@ -700,10 +608,8 @@ def _zoho_connected_import_response(
         engagement_id=ingestion.engagement_id,
         source_channel=ingestion.source_channel,
         status=ingestion.status.value,
-        file_name=ingestion.file_name,
-        object_key=ingestion.object_key,
-        sha256_hex=ingestion.sha256_hex,
-        byte_size=ingestion.byte_size,
+        normalized_sha256_hex=ingestion.normalized_sha256_hex,
+        raw_file_retained=False,
         ledger_count=len(result.ledgers),
         receivable_count=len(result.trade_receivables),
         payable_count=len(result.trade_payables),

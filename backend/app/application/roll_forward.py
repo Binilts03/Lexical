@@ -18,7 +18,6 @@ from app.persistence.models import (
     EngagementStateRecord,
     LedgerClassification,
     RawIngestion,
-    RawIngestionSourceFile,
     StockSummaryRecord,
     ZohoAssetReferenceRecord,
 )
@@ -326,30 +325,11 @@ def _prior_engagement_source_manifest(
             .order_by(RawIngestion.imported_at, RawIngestion.ingestion_id)
         )
     )
-    source_files = list(
-        session.scalars(
-            select(RawIngestionSourceFile)
-            .where(
-                RawIngestionSourceFile.tenant_id == tenant_id,
-                RawIngestionSourceFile.engagement_id == prior_engagement.engagement_id,
-            )
-            .order_by(RawIngestionSourceFile.file_role, RawIngestionSourceFile.file_name)
-        )
-    )
-    files_by_ingestion: dict[UUID, list[RawIngestionSourceFile]] = {}
-    for source_file in source_files:
-        files_by_ingestion.setdefault(source_file.ingestion_id, []).append(source_file)
     return {
         "engagement_id": str(prior_engagement.engagement_id),
         "period_start": prior_engagement.period_start.isoformat(),
         "period_end": prior_engagement.period_end.isoformat(),
-        "source_packages": [
-            _prior_source_package_payload(
-                ingestion,
-                files_by_ingestion.get(ingestion.ingestion_id, []),
-            )
-            for ingestion in ingestions
-        ],
+        "source_packages": [_prior_source_package_payload(ingestion) for ingestion in ingestions],
         "schedule_evidence": _prior_schedule_evidence_payload(
             session,
             tenant_id=tenant_id,
@@ -358,28 +338,15 @@ def _prior_engagement_source_manifest(
     }
 
 
-def _prior_source_package_payload(
-    ingestion: RawIngestion,
-    source_files: list[RawIngestionSourceFile],
-) -> dict:
+def _prior_source_package_payload(ingestion: RawIngestion) -> dict:
     return {
         "import_id": str(ingestion.ingestion_id),
         "format": ingestion.source_channel.value,
-        "file_name": ingestion.file_name,
-        "object_key": ingestion.object_key,
-        "sha256_hex": ingestion.sha256_hex,
-        "byte_size": ingestion.byte_size,
-        "source_files": [
-            {
-                "file_role": source_file.file_role,
-                "file_name": source_file.file_name,
-                "object_key": source_file.object_key,
-                "sha256_hex": source_file.sha256_hex,
-                "byte_size": source_file.byte_size,
-                "is_primary": source_file.is_primary,
-            }
-            for source_file in source_files
-        ],
+        "source_purpose": ingestion.source_purpose or "CURRENT_TRIAL_BALANCE",
+        "source_format": ingestion.source_format or ingestion.source_channel.value,
+        "parser_version": ingestion.parser_version,
+        "normalized_revision_sha256": ingestion.normalized_sha256_hex,
+        "raw_file_retained": False,
     }
 
 

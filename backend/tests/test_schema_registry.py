@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from jsonschema import Draft7Validator
 from test_exports_api import _seed_exportable_engagement, _session
@@ -112,7 +114,7 @@ def test_canonical_schema_accepts_all_persisted_source_channels() -> None:
     validate_engagement_state(payload)
 
 
-def test_canonical_schema_rejects_incomplete_source_file_lineage() -> None:
+def test_canonical_state_never_exposes_raw_source_file_lineage() -> None:
     session = _session()
     tenant_id, _user, engagement_id = _seed_exportable_engagement(session)
     payload = build_engagement_state(
@@ -121,18 +123,11 @@ def test_canonical_schema_rejects_incomplete_source_file_lineage() -> None:
         engagement_id=engagement_id,
     )
 
-    payload["source_data"]["import_log"][0]["source_files"] = [
-        {
-            "file_role": "LEDGER_MASTER",
-            "file_name": "source.xml",
-            "object_key": "tenants/t/engagements/e/ingestions/i/source.xml",
-            "byte_size": 1,
-            "is_primary": True,
-        }
-    ]
-
-    with pytest.raises(ValueError):
-        validate_engagement_state(payload)
+    validate_engagement_state(payload)
+    serialized = json.dumps(payload["source_data"], sort_keys=True)
+    assert "source_files" not in serialized
+    assert "object_key" not in serialized
+    assert "file_name" not in serialized
 
 
 def test_canonical_schema_requires_trial_balance_summary() -> None:

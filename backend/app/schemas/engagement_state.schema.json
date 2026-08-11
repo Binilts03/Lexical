@@ -210,7 +210,7 @@
             "end": { "type": ["string", "null"], "format": "date" },
             "source": {
               "type": "string",
-              "enum": ["TALLY_XML", "EXCEL_IMPORT", "PRIOR_ENGAGEMENT", "MANUAL_ENTRY", "ZERO_FIRST_YEAR", "NONE"],
+              "enum": ["TALLY_XML", "EXCEL_IMPORT", "STATEMENT_IMPORT", "PRIOR_ENGAGEMENT", "MANUAL_ENTRY", "ZERO_FIRST_YEAR", "NONE"],
               "description": "How comparative figures were obtained"
             }
           }
@@ -291,7 +291,7 @@
 
     "source_data": {
       "type": "object",
-      "description": "Raw imported data before classification",
+      "description": "Confirmed normalized source data before classification; original source files are never retained",
       "required": [
         "import_log",
         "trial_balance_summary",
@@ -300,44 +300,35 @@
         "trade_payables_billwise",
         "trade_receivables_billwise",
         "zoho_asset_references",
-        "prior_engagement_source"
+        "prior_engagement_source",
+        "comparative_source_version"
       ],
       "properties": {
         "import_log": {
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["import_id", "imported_at", "format", "file_name", "period", "imported_by", "source_files"],
+            "required": ["import_id", "imported_at", "format", "source_purpose", "source_format", "raw_file_retained", "period", "imported_by"],
             "properties": {
               "import_id": { "type": "string" },
               "imported_at": { "type": "string", "format": "date-time" },
               "format": { "type": "string", "enum": ["TALLY_XML", "TALLY_NCE_XML", "ZOHO_API", "EXCEL", "CSV"] },
-              "file_name": { "type": ["string", "null"] },
+              "source_purpose": { "type": "string" },
+              "source_format": { "type": "string" },
+              "parser_version": { "type": ["string", "null"] },
+              "normalized_revision_sha256": { "type": ["string", "null"] },
+              "raw_file_retained": { "type": "boolean" },
+              "confirmed_at": { "type": ["string", "null"], "format": "date-time" },
+              "confirmed_by": { "type": ["string", "null"] },
               "period": { "type": "string", "enum": ["CY", "PY"] },
-              "imported_by": { "type": "string" },
-              "source_files": {
-                "type": "array",
-                "description": "All files in a persisted source package, including supporting Tally bill-wise and stock XML files.",
-                "items": {
-                  "type": "object",
-                  "required": ["file_role", "file_name", "object_key", "sha256_hex", "byte_size", "is_primary"],
-                  "properties": {
-                    "file_role": { "type": "string", "enum": ["TRIAL_BALANCE", "LEDGER_MASTER", "NCE_XML", "BILLS_RECEIVABLE", "BILLS_PAYABLE", "STOCK_SUMMARY", "ZOHO_JSON", "EXCEL", "CSV"] },
-                    "file_name": { "type": "string" },
-                    "object_key": { "type": "string" },
-                    "sha256_hex": { "type": "string" },
-                    "byte_size": { "type": "number" },
-                    "is_primary": { "type": "boolean" }
-                  }
-                }
-              }
+              "imported_by": { "type": "string" }
             }
           }
         },
         "trial_balance_summary": {
           "type": "object",
           "description": "Source trial balance control totals computed from signed ledger balances; positive balances are credits and negative balances are debits.",
-          "required": ["debit_total_cy", "credit_total_cy", "difference_cy", "is_tallied", "ledger_count", "source_channel", "primary_file_name", "primary_file_sha256"],
+          "required": ["debit_total_cy", "credit_total_cy", "difference_cy", "is_tallied", "ledger_count", "source_channel", "normalized_revision_sha256"],
           "properties": {
             "debit_total_cy": { "type": "number" },
             "credit_total_cy": { "type": "number" },
@@ -345,8 +336,7 @@
             "is_tallied": { "type": "boolean" },
             "ledger_count": { "type": "integer", "minimum": 0 },
             "source_channel": { "type": ["string", "null"], "enum": ["TALLY_XML", "TALLY_NCE_XML", "ZOHO_API", "EXCEL", "CSV", null] },
-            "primary_file_name": { "type": ["string", "null"] },
-            "primary_file_sha256": { "type": ["string", "null"] }
+            "normalized_revision_sha256": { "type": ["string", "null"] }
           }
         },
         "trial_balance": {
@@ -438,6 +428,29 @@
             }
           }
         },
+        "comparative_source_version": {
+          "type": ["object", "null"],
+          "properties": {
+            "version_id": { "type": "string" },
+            "version_number": { "type": "integer", "minimum": 1 },
+            "status": { "type": "string", "enum": ["PREPARER_CONFIRMED", "SUBMITTED", "REVIEWER_APPROVED", "CHANGES_REQUESTED", "SUPERSEDED"] },
+            "source_format": { "type": "string" },
+            "currency": { "type": "string" },
+            "presentation_unit": { "type": "string" },
+            "normalized_revision_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            "period_start": { "type": "string", "format": "date" },
+            "period_end": { "type": "string", "format": "date" },
+            "prepared_by": { "type": "string" },
+            "prepared_at": { "type": ["string", "null"], "format": "date-time" },
+            "reviewed_by": { "type": ["string", "null"] },
+            "reviewed_at": { "type": ["string", "null"], "format": "date-time" },
+            "review_comment": { "type": ["string", "null"] },
+            "facts": { "type": "array", "items": { "type": "object" } },
+            "edits": { "type": "array", "items": { "type": "object" } },
+            "validations": { "type": "array", "items": { "type": "object" } },
+            "raw_file_retained": { "const": false }
+          }
+        },
         "prior_engagement_source": {
           "type": ["object", "null"],
           "description": "Prior engagement source package lineage used when comparatives are rolled forward.",
@@ -476,24 +489,11 @@
                 "properties": {
                   "import_id": { "type": "string" },
                   "format": { "type": "string" },
-                  "file_name": { "type": ["string", "null"] },
-                  "object_key": { "type": "string" },
-                  "sha256_hex": { "type": "string" },
-                  "byte_size": { "type": "number" },
-                  "source_files": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "file_role": { "type": "string" },
-                        "file_name": { "type": "string" },
-                        "object_key": { "type": "string" },
-                        "sha256_hex": { "type": "string" },
-                        "byte_size": { "type": "number" },
-                        "is_primary": { "type": "boolean" }
-                      }
-                    }
-                  }
+                  "source_purpose": { "type": "string" },
+                  "source_format": { "type": "string" },
+                  "parser_version": { "type": ["string", "null"] },
+                  "normalized_revision_sha256": { "type": ["string", "null"] },
+                  "raw_file_retained": { "const": false }
                 }
               }
             }

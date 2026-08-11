@@ -69,6 +69,14 @@ class IngestionProcessingJobStatus(StrEnum):
     FAILED = "FAILED"
 
 
+class ComparativeVersionStatus(StrEnum):
+    PREPARER_CONFIRMED = "PREPARER_CONFIRMED"
+    SUBMITTED = "SUBMITTED"
+    REVIEWER_APPROVED = "REVIEWER_APPROVED"
+    CHANGES_REQUESTED = "CHANGES_REQUESTED"
+    SUPERSEDED = "SUPERSEDED"
+
+
 class ClassificationConfidence(StrEnum):
     HIGH = "HIGH"
     MEDIUM = "MEDIUM"
@@ -186,6 +194,8 @@ class Engagement(Base):
     entity_id: Mapped[UUID] = mapped_column(ForeignKey("client_entities.entity_id"), nullable=False)
     period_start: Mapped[date] = mapped_column(Date, nullable=False)
     period_end: Mapped[date] = mapped_column(Date, nullable=False)
+    comparative_period_start: Mapped[date | None] = mapped_column(Date)
+    comparative_period_end: Mapped[date | None] = mapped_column(Date)
     statement_basis: Mapped[StatementBasis] = mapped_column(
         Enum(StatementBasis, values_callable=lambda bases: [basis.value for basis in bases]),
         nullable=False,
@@ -305,11 +315,19 @@ class RawIngestion(Base):
     )
     source_channel: Mapped[SourceChannel] = mapped_column(Enum(SourceChannel), nullable=False)
     status: Mapped[IngestionStatus] = mapped_column(Enum(IngestionStatus), nullable=False)
-    file_name: Mapped[str] = mapped_column(String(255), nullable=False)
-    object_key: Mapped[str] = mapped_column(String(1024), nullable=False)
-    sha256_hex: Mapped[str] = mapped_column(String(64), nullable=False)
-    byte_size: Mapped[int] = mapped_column(nullable=False)
+    file_name: Mapped[str | None] = mapped_column(String(255))
+    object_key: Mapped[str | None] = mapped_column(String(1024))
+    sha256_hex: Mapped[str | None] = mapped_column(String(64))
+    byte_size: Mapped[int | None] = mapped_column()
     balance_convention: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    analysis_id: Mapped[UUID | None] = mapped_column(unique=True)
+    source_purpose: Mapped[str | None] = mapped_column(String(64))
+    source_format: Mapped[str | None] = mapped_column(String(32))
+    parser_version: Mapped[str | None] = mapped_column(String(32))
+    normalized_sha256_hex: Mapped[str | None] = mapped_column(String(64))
+    raw_purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    confirmed_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.user_id"))
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     imported_by: Mapped[UUID] = mapped_column(ForeignKey("users.user_id"), nullable=False)
     imported_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -350,6 +368,60 @@ class RawIngestionSourceFile(Base):
     imported_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),
+    )
+
+
+class ComparativeSourceVersion(Base):
+    __tablename__ = "comparative_source_versions"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "engagement_id",
+            "version_number",
+            name="uq_comparative_version_number",
+        ),
+        Index("ix_comparative_source_versions_engagement_id", "engagement_id"),
+    )
+
+    version_id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    analysis_id: Mapped[UUID] = mapped_column(unique=True, nullable=False)
+    tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.tenant_id"), nullable=False)
+    engagement_id: Mapped[UUID] = mapped_column(
+        ForeignKey("engagements.engagement_id"),
+        nullable=False,
+    )
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    source_format: Mapped[str] = mapped_column(String(32), nullable=False)
+    parser_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    normalized_sha256_hex: Mapped[str] = mapped_column(String(64), nullable=False)
+    expected_period_start: Mapped[date] = mapped_column(Date, nullable=False)
+    expected_period_end: Mapped[date] = mapped_column(Date, nullable=False)
+    selected_period_start: Mapped[date] = mapped_column(Date, nullable=False)
+    selected_period_end: Mapped[date] = mapped_column(Date, nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    presentation_unit: Mapped[str] = mapped_column(String(32), nullable=False)
+    facts_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    edits_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    validations_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    declaration: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[ComparativeVersionStatus] = mapped_column(
+        Enum(
+            ComparativeVersionStatus,
+            values_callable=lambda statuses: [status.value for status in statuses],
+        ),
+        nullable=False,
+        default=ComparativeVersionStatus.PREPARER_CONFIRMED,
+    )
+    prepared_by: Mapped[UUID] = mapped_column(ForeignKey("users.user_id"), nullable=False)
+    prepared_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+    )
+    reviewed_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.user_id"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_comment: Mapped[str | None] = mapped_column(Text)
+    supersedes_version_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("comparative_source_versions.version_id")
     )
 
 

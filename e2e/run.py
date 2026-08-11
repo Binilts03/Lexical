@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 from uuid import uuid4
 
+from openpyxl import Workbook
 from playwright.sync_api import Page, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -60,13 +61,81 @@ def signup_provisional_engagement(page: Page) -> None:
 
     if not TRIAL_BALANCE_FIXTURE.exists():
         raise FileNotFoundError(f"Required E2E fixture is missing: {TRIAL_BALANCE_FIXTURE}")
-    page.get_by_label("Select Trial Balance XML").set_input_files(str(TRIAL_BALANCE_FIXTURE))
-    page.get_by_role("button", name="Import and classify balances").click()
+    page.get_by_text("Current period: 1 Apr 2025 to 31 Mar 2026", exact=True).wait_for()
+    page.wait_for_timeout(500)
+    page.locator('input[type="file"]').first.set_input_files(str(TRIAL_BALANCE_FIXTURE))
+    limitations = page.get_by_role(
+        "checkbox", name="I understand that formulas", exact=False
+    )
+    limitations.check()
+    analyze_button = page.get_by_role("button", name="Analyse without retaining file")
+    analyze_button.wait_for(state="visible")
+    assert analyze_button.is_enabled(), "source analysis stayed disabled after file and acknowledgement"
+    analyze_button.click()
+    page.get_by_role("heading", name="Review proposed import").wait_for()
+    page.get_by_text("Original file deleted after analysis", exact=False).wait_for()
+    assert page.get_by_text(TRIAL_BALANCE_FIXTURE.name).count() == 0
+    page.get_by_role(
+        "checkbox", name="I confirm this is the final source", exact=False
+    ).check()
+    page.get_by_role("button", name="Confirm and import source").click()
     page.get_by_text("Import Successful", exact=False).wait_for(timeout=30000)
     page.screenshot(path=ARTIFACTS / "trial-balance-imported.png", full_page=True)
     print("Successfully verified sanitized trial-balance fixture import and UI state update.")
 
+    comparative_fixture = ARTIFACTS / f"comparatives-{suffix}.xlsx"
+    _write_comparative_fixture(comparative_fixture, client_name)
+    page.get_by_role("radio", name="Upload previous financial statements").check()
+    page.get_by_label("Select previous statements Excel workbook").set_input_files(
+        str(comparative_fixture)
+    )
+    page.get_by_role(
+        "checkbox", name="I understand that formulas, active PDF content", exact=False
+    ).check()
+    page.get_by_role("button", name="Analyse previous statements").click()
+    page.get_by_role("heading", name="Review proposed import").wait_for()
+    page.get_by_text("Ignored FY 2023-24", exact=False).wait_for()
+    assert page.get_by_text("987,654,321.00", exact=True).count() == 0
+    page.get_by_role(
+        "checkbox", name="I confirm that the source label represents", exact=False
+    ).check()
+    page.get_by_role(
+        "checkbox", name="I confirm these corresponding figures", exact=False
+    ).check()
+    page.get_by_role("button", name="Confirm previous-year figures").click()
+    page.get_by_text("Uploaded comparative set", exact=False).wait_for(timeout=30000)
+    page.screenshot(path=ARTIFACTS / "comparatives-confirmed.png", full_page=True)
+    print("Successfully verified exact-period comparative import and older-period exclusion.")
+
     page.screenshot(path=ARTIFACTS / "signup-provisional-success.png", full_page=True)
+
+
+def _write_comparative_fixture(path: Path, entity_name: str) -> None:
+    older = 987_654_321
+    workbook = Workbook()
+    balance_sheet = workbook.active
+    balance_sheet.title = "Balance Sheet"
+    balance_sheet.append([entity_name, None, None, "Amounts in INR"])
+    balance_sheet.append(["Balance Sheet as at 31 March 2025"])
+    balance_sheet.append(["Particulars", "FY 2024-25", "FY 2023-24"])
+    balance_sheet.append(["Owners' funds", 600, older])
+    balance_sheet.append(["Liabilities", 400, older])
+    balance_sheet.append(["Total owners' funds and liabilities", 1000, older])
+    balance_sheet.append(["Assets", 1000, older])
+    balance_sheet.append(["Total assets", 1000, older])
+    balance_sheet.append(["Cash and cash equivalents", 200, older])
+
+    profit_loss = workbook.create_sheet("Statement of Profit and Loss")
+    profit_loss.append([entity_name, None, None, "Amounts in INR"])
+    profit_loss.append(["Statement of Profit and Loss for 1 April 2024 to 31 March 2025"])
+    profit_loss.append(["Particulars", "FY 2024-25", "FY 2023-24"])
+    profit_loss.append(["Revenue", 1500, older])
+    profit_loss.append(["Total income", 1500, older])
+    profit_loss.append(["Total expenses", 1200, older])
+    profit_loss.append(["Profit before tax", 300, older])
+    profit_loss.append(["Tax expense", 0, older])
+    profit_loss.append(["Profit for the year", 300, older])
+    workbook.save(path)
 
 
 def main() -> None:

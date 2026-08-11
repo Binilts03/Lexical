@@ -167,8 +167,7 @@ def test_engagement_state_api_persists_setup_controls_and_returns_canonical_sect
         "is_tallied": True,
         "ledger_count": 2,
         "source_channel": "TALLY_XML",
-        "primary_file_name": "trial-balance.xml",
-        "primary_file_sha256": "1" * 64,
+        "normalized_revision_sha256": None,
     }
     assert payload["source_data"]["trade_receivables_billwise"] == [
         {
@@ -1862,11 +1861,8 @@ def test_roll_forward_copies_prior_year_state_and_marks_mappings_for_review() ->
     prior_package = prior_source["source_packages"][0]
     assert UUID(prior_package["import_id"])
     assert prior_package["format"] == "TALLY_XML"
-    assert prior_package["file_name"] == "prior.xml"
-    assert prior_package["object_key"] == "raw/prior.xml"
-    assert prior_package["sha256_hex"] == "3" * 64
-    assert prior_package["byte_size"] == 256
-    assert prior_package["source_files"] == []
+    assert prior_package["raw_file_retained"] is False
+    assert prior_package["normalized_revision_sha256"] is None
     schedule_evidence = prior_source["schedule_evidence"]
     assert schedule_evidence["note_9_trade_payables"] == {
         "source_bill_count": 1,
@@ -2008,7 +2004,7 @@ def test_roll_forward_candidates_and_preview_are_read_only() -> None:
     assert preview["current_state_will_be_mutated"] is False
     assert preview["will_set_comparative_source"] == "PRIOR_ENGAGEMENT"
     assert preview["prior_engagement_source"]["engagement_id"] == str(prior_engagement_id)
-    assert preview["prior_engagement_source"]["source_packages"][0]["sha256_hex"] == "3" * 64
+    assert preview["prior_engagement_source"]["source_packages"][0]["raw_file_retained"] is False
     assert (
         preview["prior_engagement_source"]["schedule_evidence"]["note_16_trade_receivables"][
             "source_bill_count"
@@ -2741,8 +2737,7 @@ def test_trial_balance_summary_attributes_to_ingestion_owning_the_ledgers() -> N
 
     assert response.status_code == 200
     summary = response.json()["source_data"]["trial_balance_summary"]
-    assert summary["primary_file_name"] == "trial-balance-v2.xml"
-    assert summary["primary_file_sha256"] == "2" * 64
+    assert summary["normalized_revision_sha256"] is None
 
 
 def test_note_content_edit_invalidates_section_review_approvals() -> None:

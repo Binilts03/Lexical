@@ -32,7 +32,13 @@ class Settings(BaseSettings):
     max_tally_package_files: int = 5
     max_xml_nodes: int = 250_000
     max_spreadsheet_rows: int = 100_000
+    max_spreadsheet_columns: int = 256
+    max_spreadsheet_archive_entries: int = 2_000
+    max_spreadsheet_uncompressed_bytes: int = 100_000_000
     max_trial_balance_rows: int = 100_000
+    max_pdf_pages: int = 200
+    source_analysis_expire_minutes: int = 20
+    source_analysis_timeout_seconds: int = 30
     allow_local_header_auth: bool = False
     enable_public_signup: bool | None = None
     enable_public_import_validation: bool | None = None

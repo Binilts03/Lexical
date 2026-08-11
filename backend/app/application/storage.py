@@ -42,6 +42,13 @@ class LocalObjectStorage:
         except OSError as exc:
             raise ObjectStorageError("Object storage read failed.") from exc
 
+    def delete_bytes(self, key: str) -> None:
+        target = self._resolve_key(key)
+        try:
+            target.unlink(missing_ok=True)
+        except OSError as exc:
+            raise ObjectStorageError("Object storage deletion failed.") from exc
+
     def _resolve_key(self, key: str) -> Path:
         candidate = Path(key)
         if candidate.is_absolute() or ".." in candidate.parts:
@@ -78,6 +85,12 @@ class S3ObjectStorage:
         if not isinstance(content, bytes):
             raise TypeError("Object storage body did not return bytes.")
         return content
+
+    def delete_bytes(self, key: str) -> None:
+        try:
+            self.client.delete_object(Bucket=self.bucket, Key=key)
+        except (BotoCoreError, ClientError) as exc:
+            raise ObjectStorageError("Object storage deletion failed.") from exc
 
 
 class SupabaseObjectStorage:
@@ -133,6 +146,25 @@ class SupabaseObjectStorage:
         if not isinstance(content, bytes):
             raise TypeError("Object storage body did not return bytes.")
         return content
+
+    def delete_bytes(self, key: str) -> None:
+        request = Request(
+            self._object_url(key),
+            method="DELETE",
+            headers={
+                "apikey": self.service_role_key,
+                "Authorization": f"Bearer {self.service_role_key}",
+            },
+        )
+        try:
+            with self.opener(request, timeout=30):
+                return
+        except HTTPError as exc:
+            if exc.code == 404:
+                return
+            raise ObjectStorageError("Object storage deletion failed.") from exc
+        except (URLError, OSError) as exc:
+            raise ObjectStorageError("Object storage deletion failed.") from exc
 
     def _object_url(self, key: str) -> str:
         _validate_object_key(key)

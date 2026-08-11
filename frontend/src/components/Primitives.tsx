@@ -1,4 +1,6 @@
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
+
+let nextFileHelpId = 0;
 
 export function Page({ children, title }: { children: ReactNode; title: string }) {
   return (
@@ -19,13 +21,16 @@ export function Field({ help, id, label, onChange, placeholder, type = "text", v
   );
 }
 
-export function FileField({ label, fileName, onChange }: { label: string; fileName?: string; onChange: (files: FileList | null) => void }) {
+export function FileField({ accept = ".xml", disabled = false, help, label, fileName, onChange }: { accept?: string; disabled?: boolean; help?: string; label: string; fileName?: string; onChange: (files: FileList | null) => void }) {
+  const helpId = useMemo(() => `file-field-help-${++nextFileHelpId}`, []);
   return (
-    <div className="file-field-container" style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+    <div className="file-field-container">
       <label className="file-button">
         <span>{label}</span>
         <input
-          accept=".xml"
+          accept={accept}
+          aria-describedby={help ? helpId : undefined}
+          disabled={disabled}
           type="file"
           onClick={(event: { target: { value: string } }) => {
             event.target.value = "";
@@ -38,6 +43,7 @@ export function FileField({ label, fileName, onChange }: { label: string; fileNa
           📄 {fileName}
         </span>
       ) : null}
+      {help ? <small id={helpId}>{help}</small> : null}
     </div>
   );
 }

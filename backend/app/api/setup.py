@@ -46,6 +46,23 @@ router = APIRouter(prefix="/engine", tags=["setup"])
 MIN_SUPPORTED_PERIOD_START = date(2024, 4, 1)
 
 
+def _validate_comparative_period(
+    period_start: date | None,
+    period_end: date | None,
+    *,
+    current_period_start: date,
+) -> None:
+    if (period_start is None) != (period_end is None):
+        raise DomainValidationError("Comparative period start and end must be supplied together.")
+    if period_start is None or period_end is None:
+        return
+    validate_reporting_period(period_start, period_end)
+    if period_end >= current_period_start:
+        raise DomainValidationError(
+            "Comparative period must end before the current reporting period starts."
+        )
+
+
 class TenantCreateRequest(BaseModel):
     firm_name: str
 
@@ -111,6 +128,8 @@ class EngagementCreateRequest(BaseModel):
     entity_id: UUID
     period_start: date
     period_end: date
+    comparative_period_start: date | None = None
+    comparative_period_end: date | None = None
     created_by: UUID
     statement_basis: StatementBasis = StatementBasis.ACTUAL
 
@@ -118,6 +137,8 @@ class EngagementCreateRequest(BaseModel):
 class EngagementUpdateRequest(BaseModel):
     period_start: date | None = None
     period_end: date | None = None
+    comparative_period_start: date | None = None
+    comparative_period_end: date | None = None
     statement_basis: StatementBasis | None = None
     is_active: bool | None = None
 
@@ -128,6 +149,8 @@ class EngagementResponse(BaseModel):
     entity_id: UUID
     period_start: date
     period_end: date
+    comparative_period_start: date | None = None
+    comparative_period_end: date | None = None
     statement_basis: StatementBasis
     status: EngagementStatus
     created_by: UUID
@@ -557,6 +580,11 @@ def create_engagement(
         )
     try:
         validate_reporting_period(payload.period_start, payload.period_end)
+        _validate_comparative_period(
+            payload.comparative_period_start,
+            payload.comparative_period_end,
+            current_period_start=payload.period_start,
+        )
     except DomainValidationError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -608,6 +636,8 @@ def create_engagement(
         entity_id=payload.entity_id,
         period_start=payload.period_start,
         period_end=payload.period_end,
+        comparative_period_start=payload.comparative_period_start,
+        comparative_period_end=payload.comparative_period_end,
         statement_basis=payload.statement_basis,
         created_by=payload.created_by,
     )
@@ -620,6 +650,8 @@ def create_engagement(
         entity_id=engagement.entity_id,
         period_start=engagement.period_start,
         period_end=engagement.period_end,
+        comparative_period_start=engagement.comparative_period_start,
+        comparative_period_end=engagement.comparative_period_end,
         statement_basis=engagement.statement_basis,
         status=engagement.status,
         created_by=engagement.created_by,
@@ -651,7 +683,13 @@ def update_engagement(
         engagement_id=engagement_id,
         include_inactive=True,
     )
-    metadata_fields = {"period_start", "period_end", "statement_basis"}
+    metadata_fields = {
+        "period_start",
+        "period_end",
+        "comparative_period_start",
+        "comparative_period_end",
+        "statement_basis",
+    }
     changes_metadata = bool(payload.model_fields_set & metadata_fields)
     archives = payload.is_active is False and engagement.is_active
     if payload.is_active is True and not engagement.is_active:
@@ -694,6 +732,27 @@ def update_engagement(
             )
         try:
             validate_reporting_period(period_start, period_end)
+            if payload.model_fields_set & {
+                "comparative_period_start",
+                "comparative_period_end",
+            }:
+                if not {
+                    "comparative_period_start",
+                    "comparative_period_end",
+                }.issubset(payload.model_fields_set):
+                    raise DomainValidationError(
+                        "Comparative period start and end must be supplied together."
+                    )
+                comparative_period_start = payload.comparative_period_start
+                comparative_period_end = payload.comparative_period_end
+            else:
+                comparative_period_start = engagement.comparative_period_start
+                comparative_period_end = engagement.comparative_period_end
+            _validate_comparative_period(
+                comparative_period_start,
+                comparative_period_end,
+                current_period_start=period_start,
+            )
         except DomainValidationError as exc:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -717,6 +776,8 @@ def update_engagement(
             )
         engagement.period_start = period_start
         engagement.period_end = period_end
+        engagement.comparative_period_start = comparative_period_start
+        engagement.comparative_period_end = comparative_period_end
         engagement.statement_basis = statement_basis
     if payload.is_active is not None:
         engagement.is_active = payload.is_active
@@ -1119,6 +1180,8 @@ def _engagement_response(engagement: Engagement) -> EngagementResponse:
         entity_id=engagement.entity_id,
         period_start=engagement.period_start,
         period_end=engagement.period_end,
+        comparative_period_start=engagement.comparative_period_start,
+        comparative_period_end=engagement.comparative_period_end,
         statement_basis=engagement.statement_basis,
         status=engagement.status,
         created_by=engagement.created_by,

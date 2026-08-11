@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 import re
-from collections import defaultdict
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 from uuid import UUID
 
@@ -44,6 +43,7 @@ from app.domain.trial_balance_summary import trial_balance_summary
 from app.persistence.models import (
     BillOutstandingRecord,
     ClientEntity,
+    ComparativeSourceVersion,
     Engagement,
     EngagementComplianceProfile,
     EngagementStateRecord,
@@ -54,7 +54,6 @@ from app.persistence.models import (
     LedgerClassification,
     NormalizedLedger,
     RawIngestion,
-    RawIngestionSourceFile,
     StockSummaryRecord,
     ZohoAssetReferenceRecord,
 )
@@ -479,6 +478,14 @@ def build_engagement_state(
             .order_by(RawIngestion.imported_at)
         )
     )
+    latest_comparative_version = session.scalar(
+        select(ComparativeSourceVersion)
+        .where(
+            ComparativeSourceVersion.tenant_id == tenant_id,
+            ComparativeSourceVersion.engagement_id == engagement_id,
+        )
+        .order_by(ComparativeSourceVersion.version_number.desc())
+    )
     ledgers = list(
         session.scalars(
             select(NormalizedLedger)
@@ -488,11 +495,6 @@ def build_engagement_state(
             )
             .order_by(NormalizedLedger.ledger_name)
         )
-    )
-    source_files_by_ingestion = _source_files_by_ingestion(
-        session,
-        tenant_id=tenant_id,
-        engagement_id=engagement_id,
     )
     classifications = list(
         session.scalars(
@@ -589,6 +591,7 @@ def build_engagement_state(
         cash_flow_statement=(state.notes_json or {}).get("cash_flow_statement"),
         rounding_basis=state.rounding_basis,
     )
+    _apply_comparative_face_facts(statements, state.notes_json or {})
     applicability = _applicability_payload(entity, state, classifications, notes)
     note_review = _note_review_payload(state, notes)
     raw_hard_blockers = _hard_blockers(
@@ -648,10 +651,7 @@ def build_engagement_state(
             "end": engagement.period_end.isoformat(),
         },
         "source_data": {
-            "import_log": [
-                _ingestion_payload(row, source_files_by_ingestion.get(row.ingestion_id, []))
-                for row in ingestions
-            ],
+            "import_log": [_ingestion_payload(row) for row in ingestions],
             "trial_balance_summary": _trial_balance_summary_payload(ledgers, ingestions),
             "trial_balance": [
                 _ledger_payload(row, comparative_balances=comparative_balances) for row in ledgers
@@ -665,6 +665,7 @@ def build_engagement_state(
                 _zoho_asset_reference_payload(row) for row in zoho_asset_references
             ],
             "prior_engagement_source": _prior_engagement_source_payload(state),
+            "comparative_source_version": _comparative_version_payload(latest_comparative_version),
         },
         "classification": {
             "mappings": [_classification_payload(row) for row in classifications],
@@ -906,7 +907,43 @@ def _notes_payload(
         payload,
         _preparation_profile_payload(entity, notes_json),
     )
+    _apply_comparative_note_facts(payload, notes_json)
     return payload
+
+
+def _apply_comparative_note_facts(notes: dict, notes_json: dict) -> None:
+    facts = notes_json.get("comparative_facts", {})
+    if not isinstance(facts, dict):
+        return
+    for number in range(3, 31):
+        value = facts.get(f"NOTE_{number}_TOTAL")
+        if value is not None:
+            notes[f"note_{number}"]["total_py"] = float(_decimal_value(value))
+
+
+def _apply_comparative_face_facts(statements: dict, notes_json: dict) -> None:
+    facts = notes_json.get("comparative_facts", {})
+    if not isinstance(facts, dict):
+        return
+    balance_sheet = statements.get("balance_sheet", {})
+    profit_and_loss = statements.get("profit_and_loss", {})
+    mapping = {
+        "BS_TOTAL_ASSETS": (balance_sheet, "total_assets_py"),
+        "BS_TOTAL_OWNERS_FUNDS_AND_LIABILITIES": (
+            balance_sheet,
+            "total_owners_funds_and_liabilities_py",
+        ),
+        "PNL_REVENUE_FROM_OPERATIONS": (profit_and_loss, "revenue_from_operations_py"),
+        "PNL_OTHER_INCOME": (profit_and_loss, "other_income_py"),
+        "PNL_TOTAL_INCOME": (profit_and_loss, "total_income_py"),
+        "PNL_TOTAL_EXPENSES": (profit_and_loss, "total_expenses_py"),
+        "PNL_PROFIT_BEFORE_TAX": (profit_and_loss, "profit_before_tax_py"),
+        "PNL_TAX_EXPENSE": (profit_and_loss, "tax_expense_py"),
+        "PNL_PROFIT_FOR_YEAR": (profit_and_loss, "profit_loss_for_year_py"),
+    }
+    for key, (section, target) in mapping.items():
+        if key in facts:
+            section[target] = float(_decimal_value(facts[key]))
 
 
 def _default_note_2(entity: ClientEntity) -> dict:
@@ -1215,6 +1252,7 @@ def _entity_payload(
     state: EngagementStateRecord,
     compliance: EngagementComplianceProfile | None,
 ) -> dict:
+    comparative_start, comparative_end = _display_comparative_period(engagement)
     special_format_required = requires_special_format_confirmation(entity.constitution)
     return {
         "name": entity.name,
@@ -1243,9 +1281,10 @@ def _entity_payload(
             ).is_short_period,
         },
         "comparative_period": {
-            "start": None,
-            "end": None,
+            "start": comparative_start.isoformat() if comparative_start else None,
+            "end": comparative_end.isoformat() if comparative_end else None,
             "source": state.comparative_source,
+            "review_status": (state.notes_json or {}).get("comparative_source_status"),
         },
         "rounding_basis": state.rounding_basis,
         "rounding_display_label": _rounding_label(state.rounding_basis),
@@ -1261,6 +1300,23 @@ def _entity_payload(
         "signatories": [] if compliance is None else [_signatory_payload(compliance)],
         "ca_details": {} if compliance is None else _ca_payload(compliance),
     }
+
+
+def _display_comparative_period(engagement: Engagement) -> tuple[date | None, date | None]:
+    if engagement.comparative_period_start and engagement.comparative_period_end:
+        return engagement.comparative_period_start, engagement.comparative_period_end
+    if (
+        engagement.period_start.month,
+        engagement.period_start.day,
+        engagement.period_end.month,
+        engagement.period_end.day,
+        engagement.period_end.year,
+    ) == (4, 1, 3, 31, engagement.period_start.year + 1):
+        return (
+            engagement.period_start.replace(year=engagement.period_start.year - 1),
+            engagement.period_end.replace(year=engagement.period_end.year - 1),
+        )
+    return None, None
 
 
 def _hard_blockers(
@@ -1714,6 +1770,30 @@ def _comparative_source_blockers(
     if state.is_first_year:
         return []
     notes_json = state.notes_json or {}
+    if source == ComparativeSource.STATEMENT_IMPORT:
+        blockers = []
+        if notes_json.get("comparative_source_status") != "REVIEWER_APPROVED":
+            blockers.append(
+                {
+                    "code": "COMPARATIVE_REVIEW_APPROVAL_REQUIRED",
+                    "severity": "ERROR",
+                    "message": (
+                        "Imported corresponding figures require independent reviewer approval."
+                    ),
+                }
+            )
+        if notes_json.get("comparative_source_complete") is not True:
+            blockers.append(
+                {
+                    "code": "COMPARATIVE_DETAIL_INCOMPLETE",
+                    "severity": "ERROR",
+                    "message": (
+                        "The previous statements do not contain complete mapped note figures; "
+                        "complete or explain every material line before final export."
+                    ),
+                }
+            )
+        return blockers
     if source == ComparativeSource.PRIOR_ENGAGEMENT and not isinstance(
         notes_json.get("prior_engagement_source"), dict
     ):
@@ -2334,56 +2414,55 @@ def _decimal_close(left: Decimal, right: Decimal) -> bool:
     return abs(left - right) <= Decimal("0.01")
 
 
-def _source_files_by_ingestion(
-    session: Session,
-    *,
-    tenant_id: UUID,
-    engagement_id: UUID,
-) -> dict[UUID, list[RawIngestionSourceFile]]:
-    rows = session.scalars(
-        select(RawIngestionSourceFile)
-        .where(
-            RawIngestionSourceFile.tenant_id == tenant_id,
-            RawIngestionSourceFile.engagement_id == engagement_id,
-        )
-        .order_by(RawIngestionSourceFile.file_role)
-    )
-    grouped: dict[UUID, list[RawIngestionSourceFile]] = defaultdict(list)
-    for row in rows:
-        grouped[row.ingestion_id].append(row)
-    return grouped
-
-
-def _ingestion_payload(row: RawIngestion, source_files: list[RawIngestionSourceFile]) -> dict:
+def _ingestion_payload(row: RawIngestion) -> dict:
     return {
         "import_id": str(row.ingestion_id),
         "imported_at": _iso(row.imported_at),
         "format": row.source_channel.value,
-        "file_name": row.file_name,
+        "source_purpose": row.source_purpose or "CURRENT_TRIAL_BALANCE",
+        "source_format": row.source_format or row.source_channel.value,
+        "parser_version": row.parser_version,
+        "normalized_revision_sha256": row.normalized_sha256_hex,
+        "raw_file_retained": bool(row.object_key and row.raw_purged_at is None),
+        "confirmed_at": _iso(row.confirmed_at),
+        "confirmed_by": str(row.confirmed_by) if row.confirmed_by else None,
         # The pipeline is CY-only: comparative/PY figures arrive via manual
         # comparative balances or roll-forward, not via a PY import channel
         # (documented deferral — the schema permits period="PY" but no PY
         # ingestion path exists yet).
         "period": "CY",
         "imported_by": str(row.imported_by),
-        "source_files": [_source_file_payload(file) for file in source_files],
-    }
-
-
-def _source_file_payload(row: RawIngestionSourceFile) -> dict:
-    return {
-        "file_role": row.file_role,
-        "file_name": row.file_name,
-        "object_key": row.object_key,
-        "sha256_hex": row.sha256_hex,
-        "byte_size": row.byte_size,
-        "is_primary": row.is_primary,
     }
 
 
 def _prior_engagement_source_payload(state: EngagementStateRecord) -> dict | None:
     payload = (state.notes_json or {}).get("prior_engagement_source")
     return payload if isinstance(payload, dict) else None
+
+
+def _comparative_version_payload(row: ComparativeSourceVersion | None) -> dict | None:
+    if row is None:
+        return None
+    return {
+        "version_id": str(row.version_id),
+        "version_number": row.version_number,
+        "status": row.status.value,
+        "source_format": row.source_format,
+        "currency": row.currency,
+        "presentation_unit": row.presentation_unit,
+        "normalized_revision_sha256": row.normalized_sha256_hex,
+        "period_start": row.selected_period_start.isoformat(),
+        "period_end": row.selected_period_end.isoformat(),
+        "prepared_by": str(row.prepared_by),
+        "prepared_at": _iso(row.prepared_at),
+        "reviewed_by": str(row.reviewed_by) if row.reviewed_by else None,
+        "reviewed_at": _iso(row.reviewed_at),
+        "review_comment": row.review_comment,
+        "facts": list(row.facts_json or []),
+        "edits": list(row.edits_json or []),
+        "validations": list(row.validations_json or []),
+        "raw_file_retained": False,
+    }
 
 
 def _ledger_payload(
@@ -2484,8 +2563,7 @@ def _trial_balance_summary_payload(
     return trial_balance_summary(
         (row.closing_balance for row in ledgers),
         source_channel=primary.source_channel.value if primary is not None else None,
-        primary_file_name=primary.file_name if primary is not None else None,
-        primary_file_sha256=primary.sha256_hex if primary is not None else None,
+        normalized_revision_sha256=(primary.normalized_sha256_hex if primary is not None else None),
     )
 
 

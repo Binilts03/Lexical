@@ -190,11 +190,8 @@ When signed single column:
 - Assume user convention must be stated. Show a configuration prompt: "In your trial balance, positive values represent: [Debit balances] [Credit balances]"
 
 ### 3.4 Supported Excel Formats
-- `.xlsx` (preferred)
-- `.xlsm`
-- `.xls` (legacy — auto-converted on server)
-- `.csv` (comma or tab separated)
-- `.ods` (OpenDocument)
+- `.xlsx` only in the first safe release
+- `.xlsm`, `.xls`, `.csv`, and `.ods` are rejected rather than converted server-side
 
 ### 3.5 Multi-Sheet Excel Files
 
@@ -205,28 +202,30 @@ If the uploaded file has multiple sheets:
 
 ---
 
-## 4. TERTIARY FORMAT: CSV Trial Balance
+## 4. DEFERRED FORMAT: CSV Trial Balance
 
-Same column structure as Excel. Accept:
-- UTF-8 encoding
-- Common delimiters: comma, semicolon, tab, pipe
-- Header row detection: first non-empty row with column headers
+CSV trial-balance import is not exposed by Source Analysis in this release. Add it only after the same ephemeral-stream, sign-convention, bounds, review, and no-retention controls are implemented and tested.
 
 ---
 
 ## 5. Prior Year Data Import
 
 ### 5.1 Source Options (user chooses)
-1. **Tally XML or optional Tally NCE XML with PY data:** If the CY Tally export includes previous year data, auto-populate comparative column
-2. **Separate XML file:** Upload a separate Tally XML exported for the prior year
-3. **Separate Excel/CSV:** Upload a separate prior-year trial balance
-4. **Prior engagement in system:** If the entity has a prior year engagement in this system, auto-pull the PY closing balances from that engagement's approved financial statements
-5. **Manual entry:** User enters comparative figures manually in the Comparative Input screen (for first-time users with a prior year)
-6. **Zero comparatives:** Entity in first year of existence — all comparatives are zero; user selects this option
+1. **Previous financial statements `.xlsx`:** select only the exact immediately preceding period after entity, unit, mapping, and arithmetic checks
+2. **Born-digital previous financial statements PDF:** propose confirmed facts only; image-only/scanned PDF is blocked because OCR is not yet supported
+3. **Prior engagement in system:** pull from the same entity's exact approved predecessor engagement
+4. **Manual entry:** user enters comparative figures with an audit trail
+5. **First financial statements:** nil comparatives after an explicit first-year declaration
 
 ### 5.2 Validation of Prior Year Data
+- Derive the expected comparative period from the authoritative engagement dates. For FY 2025-26, accept only 1 April 2024 to 31 March 2025 and discard all FY 2023-24 amounts before candidate extraction.
+- Missing, conflicting, duplicate, or ambiguous expected-period evidence is a hard block; filename, column order, and “latest” labels are never period evidence.
+- The preparer must confirm the exact dates and may edit each proposed amount only with a reason. A different assigned reviewer must approve the immutable version before final export.
+- Verify entity/PAN, currency, presentation unit, Balance Sheet equality, P&L arithmetic, available face-to-note/cash reconciliations, and complete treatment of material mapped lines.
 - If prior year data is imported and the entity has a prior engagement in the system, verify that the comparative figures match the prior engagement's approved Balance Sheet
 - If mismatch: flag for user review, show difference, require reviewer sign-off to proceed
+
+All source analysis uses an authenticated raw request stream. Original bytes, filenames, raw hashes, extracted snippets, and ignored-period amounts are never stored in object storage, PostgreSQL, queues, logs, or browser storage. Only confirmed normalized revisions and audit metadata persist.
 
 ---
 

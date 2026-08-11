@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { EngineApi } from "./api/client";
-import type { BillingPlanCode, BillingStatusResponse, ClassificationOverridePayload, EngagementState, EngagementStateUpdatePayload, EntityResponse, ExportResponse, PriorEngagementCandidate, TallyPackageFiles, UserResponse, WorkbenchConfig, WorkflowEventResponse } from "./api/types";
+import type { BillingPlanCode, BillingStatusResponse, ClassificationOverridePayload, EngagementState, EngagementStateUpdatePayload, EntityResponse, ExportResponse, PriorEngagementCandidate, SourceAnalysisCommitPayload, SourceAnalysisFormat, SourceAnalysisPurpose, SourceAnalysisResponse, UserResponse, WorkbenchConfig, WorkflowEventResponse } from "./api/types";
 import { WorkbenchShell } from "./components/workbench/WorkbenchShell";
 import { ApprovalFinalPage } from "./pages/ApprovalFinalPage";
 import { AuthPage, type AuthForm } from "./pages/AuthPage";
@@ -25,7 +25,7 @@ import { loadFirm, persistFirm } from "./workflow/storage";
 import { openRazorpayCheckout } from "./workflow/razorpay";
 
 type Feedback = { message: string; scope: "client" | Stage };
-type PendingReimport = "xml" | "zoho" | null;
+type PendingReimport = "zoho" | null;
 type ZohoForm = { authorizationCode: string; authorizationState: string; authorizationUrl: string; organizationId: string };
 
 export function App() {
@@ -52,7 +52,6 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("Select or create a client engagement to begin.");
   const [feedback, setFeedback] = useState<Feedback | null>(null);
-  const [files, setFiles] = useState<TallyPackageFiles>({});
   const [lastExport, setLastExport] = useState<ExportResponse | null>(null);
   const [workflowEvents, setWorkflowEvents] = useState<WorkflowEventResponse[]>([]);
   const [selectedNoteKey, setSelectedNoteKey] = useState("note_1");
@@ -452,7 +451,6 @@ export function App() {
     setRollForwardPreview(null);
     setLastExport(null);
     setWorkflowEvents([]);
-    setFiles({});
   }
 
   async function updateClientEntity(entityId: string, payload: Parameters<EngineApi["updateEntity"]>[1]) {
@@ -538,27 +536,49 @@ export function App() {
     });
   }
 
-  function pickFile(role: keyof TallyPackageFiles, fileList: FileList | null) {
-    const [file] = Array.from(fileList ?? []);
-    setFiles((current) => ({ ...current, [role]: file }));
+  async function analyzeSource(
+    file: File,
+    purpose: SourceAnalysisPurpose,
+    sourceFormat: SourceAnalysisFormat,
+    positiveValuesRepresent?: "DEBIT" | "CREDIT",
+    preprocessingAcknowledged = false,
+  ): Promise<SourceAnalysisResponse> {
+    setBusy(true);
+    setFeedback(null);
+    setStatus("Analyse source...");
+    try {
+      const analysis = await api.analyzeSource(
+        file,
+        purpose,
+        sourceFormat,
+        positiveValuesRepresent,
+        preprocessingAcknowledged,
+      );
+      setStatus("Source analysis completed. Review the proposed figures before confirming.");
+      return analysis;
+    } catch (caught) {
+      setFeedback({ message: `Analyse source failed. ${errorMessage(caught)} Re-upload is required; the original file was not retained.`, scope: "Data Ingestion" });
+      setStatus("Analyse source failed.");
+      throw caught;
+    } finally {
+      setBusy(false);
+    }
   }
 
-  async function processXmlPackage(force = false) {
-    await run("Data Ingestion", "Process XML source", async () => {
-      if (state?.source_data.trial_balance_summary.ledger_count && !force) {
-        setPendingReimport("xml");
-        return;
-      }
-      setPendingReimport(null);
-      const ingestion = await api.uploadTallyPackage(files);
-      try {
-        await api.processIngestion(ingestion.ingestion_id);
-        await api.generateClassifications();
-      } finally {
-        setState(await api.getState());
-        setFiles({});
-      }
-    });
+  async function commitSourceAnalysis(payload: SourceAnalysisCommitPayload) {
+    setBusy(true);
+    setFeedback(null);
+    setStatus("Confirm source analysis...");
+    try {
+      setState(await api.commitSourceAnalysis(payload));
+      setStatus("Source analysis confirmed.");
+    } catch (caught) {
+      setFeedback({ message: `Confirm source analysis failed. ${errorMessage(caught)}`, scope: "Data Ingestion" });
+      setStatus("Confirm source analysis failed.");
+      throw caught;
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function authorizeZoho() {
@@ -593,8 +613,26 @@ export function App() {
   }
 
   function confirmReimport() {
-    if (pendingReimport === "xml") void processXmlPackage(true);
     if (pendingReimport === "zoho") void importZoho(true);
+  }
+
+  async function submitComparativeSourceVersion(comment: string) {
+    const versionId = state?.source_data.comparative_source_version?.version_id;
+    if (!versionId) return;
+    await run("Data Ingestion", "Submit comparative figures", async () => {
+      await api.submitComparativeSourceVersion(versionId, comment);
+      setState(await api.getState());
+    });
+  }
+
+  async function reviewComparativeSourceVersion(approve: boolean, comment: string) {
+    const versionId = state?.source_data.comparative_source_version?.version_id;
+    if (!versionId) return;
+    await run("Data Ingestion", approve ? "Approve comparative figures" : "Return comparative figures", async () => {
+      if (approve) await api.approveComparativeSourceVersion(versionId, comment);
+      else await api.returnComparativeSourceVersion(versionId, comment);
+      setState(await api.getState());
+    });
   }
 
   async function saveManualData() {
@@ -833,13 +871,14 @@ export function App() {
             canReview={canReview}
             canUseBackend={canUseBackend}
             error={feedback?.scope === "Data Ingestion" ? feedback.message : null}
-            files={files}
+            onAnalyzeSource={analyzeSource}
             onAuthorizeZoho={authorizeZoho}
             onApplyPrior={applyPriorEngagement}
+            onCommitSourceAnalysis={commitSourceAnalysis}
             onImportZoho={() => void importZoho()}
-            onPickFile={pickFile}
             onPreviewPrior={previewPriorEngagement}
-            onProcessXml={() => void processXmlPackage()}
+            onReviewComparativeSourceVersion={reviewComparativeSourceVersion}
+            onSubmitComparativeSourceVersion={submitComparativeSourceVersion}
             onUpdateState={updateEngagementState}
             priorCandidates={priorCandidates}
             rollForwardPreview={rollForwardPreview}

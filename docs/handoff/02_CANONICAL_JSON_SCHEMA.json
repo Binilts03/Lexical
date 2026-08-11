@@ -73,7 +73,7 @@
             "end": { "type": ["string", "null"], "format": "date" },
             "source": {
               "type": "string",
-              "enum": ["TALLY_XML", "EXCEL_IMPORT", "PRIOR_ENGAGEMENT", "MANUAL_ENTRY", "ZERO_FIRST_YEAR", "NONE"],
+              "enum": ["TALLY_XML", "EXCEL_IMPORT", "STATEMENT_IMPORT", "PRIOR_ENGAGEMENT", "MANUAL_ENTRY", "ZERO_FIRST_YEAR", "NONE"],
               "description": "How comparative figures were obtained"
             }
           }
@@ -150,7 +150,7 @@
 
     "source_data": {
       "type": "object",
-      "description": "Raw imported data before classification",
+      "description": "Confirmed normalized source data before classification; original source files are never retained",
       "properties": {
         "import_log": {
           "type": "array",
@@ -159,8 +159,14 @@
             "properties": {
               "import_id": { "type": "string" },
               "imported_at": { "type": "string", "format": "date-time" },
-              "format": { "type": "string", "enum": ["TALLY_XML", "EXCEL", "CSV", "MANUAL"] },
-              "file_name": { "type": ["string", "null"] },
+              "format": { "type": "string", "enum": ["TALLY_XML", "TALLY_NCE_XML", "ZOHO_API", "EXCEL", "CSV"] },
+              "source_purpose": { "type": "string" },
+              "source_format": { "type": "string" },
+              "parser_version": { "type": ["string", "null"] },
+              "normalized_revision_sha256": { "type": ["string", "null"] },
+              "raw_file_retained": { "type": "boolean" },
+              "confirmed_at": { "type": ["string", "null"], "format": "date-time" },
+              "confirmed_by": { "type": ["string", "null"] },
               "period": { "type": "string", "enum": ["CY", "PY"] },
               "imported_by": { "type": "string" }
             }

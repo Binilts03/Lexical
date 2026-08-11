@@ -34,6 +34,8 @@ class ObjectStorage(Protocol):
 
     def get_bytes(self, key: str) -> bytes: ...
 
+    def delete_bytes(self, key: str) -> None: ...
+
 
 class InMemoryObjectStorage:
     def __init__(self) -> None:
@@ -47,6 +49,9 @@ class InMemoryObjectStorage:
             return self.objects[key]
         except KeyError as exc:
             raise FileNotFoundError(f"Object storage key not found: {key}") from exc
+
+    def delete_bytes(self, key: str) -> None:
+        self.objects.pop(key, None)
 
 
 def receive_raw_ingestion(

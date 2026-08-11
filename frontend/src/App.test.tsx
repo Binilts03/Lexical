@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { EngineApi } from "./api/client";
 import { App } from "./App";
-import type { EngagementState } from "./api/types";
+import type { EngagementState, SourceAnalysisResponse } from "./api/types";
 import "./test/setup";
 
 afterEach(() => {
@@ -220,48 +220,26 @@ describe("CA financial statement preparation workflow", () => {
     expect(within(screen.getByRole("table", { name: "Imported trial balance" })).getAllByText("1,000.00")).toHaveLength(4);
   });
 
-  it("shows rejected XML processing status and import issue details", async () => {
+  it("shows blocking source-analysis findings without confirming any figures", async () => {
     const user = userEvent.setup();
     const initialState = stateWithoutSourceData();
-    const rejectedState = stateWithoutSourceData();
-    rejectedState.source_data.import_log = [{ file_name: "TrialBal.xml", format: "TALLY_XML", sha256_hex: "abc" }];
-    rejectedState.source_data.trial_balance_summary.primary_file_name = "TrialBal.xml";
-    rejectedState.validations.import_issues = [
-      {
-        code: "TRIAL_BALANCE_NOT_TALLY",
-        difference: 1822.9,
-        message: "Trial balance does not tally by 1822.90.",
-        severity: "HARD_BLOCK",
-      },
-    ];
     mockStateFetch(initialState);
-    vi.spyOn(EngineApi.prototype, "getState")
-      .mockResolvedValueOnce(initialState)
-      .mockResolvedValueOnce(rejectedState);
-    vi.spyOn(EngineApi.prototype, "uploadTallyPackage").mockResolvedValue({
-      byte_size: 35394,
-      engagement_id: "engagement-1",
-      file_name: "TrialBal.xml",
-      ingestion_id: "ingestion-1",
-      object_key: "raw/TrialBal.xml",
-      sha256_hex: "abc",
-      source_channel: "TALLY_XML",
-      status: "RECEIVED",
-      tenant_id: "tenant-1",
-    });
-    vi.spyOn(EngineApi.prototype, "processIngestion").mockRejectedValue(new Error("TRIAL_BALANCE_NOT_TALLY: Trial balance does not tally by 1822.90."));
-    vi.spyOn(EngineApi.prototype, "generateClassifications").mockResolvedValue({});
+    vi.spyOn(EngineApi.prototype, "analyzeSource").mockResolvedValue(sourceAnalysisResponse({
+      issues: [{ code: "TRIAL_BALANCE_NOT_TALLY", message: "Trial balance does not tally by 1822.90.", severity: "HARD_BLOCK" }],
+    }));
     render(<App />);
 
     await screen.findByRole("heading", { name: "Sources" });
-    await user.upload(screen.getByLabelText("Select Trial Balance XML"), new File(["<ENVELOPE />"], "TrialBal.xml", { type: "text/xml" }));
-    await user.click(screen.getByRole("button", { name: "Import and classify balances" }));
+    await user.upload(screen.getByLabelText(/Select trial balance XML/i), new File(["<ENVELOPE />"], "TrialBal.xml", { type: "text/xml" }));
+    await user.click(screen.getByRole("checkbox", { name: /I understand that formulas/i }));
+    await user.click(screen.getByRole("button", { name: "Analyse without retaining file" }));
 
-    expect(await screen.findByText("Import Failed")).toBeInTheDocument();
-    expect(screen.getByText("The source file was received, but processing found blocking errors.")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Review proposed import" })).toBeInTheDocument();
+    expect(screen.getByText(/Original file deleted after analysis/i)).toBeInTheDocument();
+    expect(screen.queryByText("TrialBal.xml")).not.toBeInTheDocument();
     expect(screen.getByText("TRIAL_BALANCE_NOT_TALLY")).toBeInTheDocument();
     expect(screen.getByText("Trial balance does not tally by 1822.90.")).toBeInTheDocument();
-    expect(screen.getAllByText(/Process XML source failed/).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "Confirm and import source" })).toBeDisabled();
   });
 
   it("puts user-provided note data on a separate page from source ingestion", async () => {
@@ -576,6 +554,48 @@ describe("CA financial statement preparation workflow", () => {
     expect(screen.getByLabelText("Bank prior-year debit")).toBeDisabled();
   });
 
+  it("lets the assigned preparer submit the confirmed comparative version without displaying its technical id", async () => {
+    const user = userEvent.setup();
+    const state = sampleState();
+    state.entity.comparative_period = { source: "EXCEL_IMPORT" };
+    state.source_data.comparative_source_version = comparativeVersion("PREPARER_CONFIRMED");
+    mockStateFetch(state, {
+      me: { email: "processor@example.test", firm_name: "Demo Firm", name: "Processor", role: "processor", tenant_id: "tenant-1", user_id: "user-1" },
+    });
+    const submit = vi.spyOn(EngineApi.prototype, "submitComparativeSourceVersion").mockResolvedValue({});
+    render(<App />);
+
+    await screen.findByRole("heading", { name: "Sources" });
+    expect(screen.queryByText("comparative-version-internal-id")).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText("Submission note for reviewer"), "Agrees to signed prior statements");
+    await user.click(screen.getByRole("button", { name: "Submit comparative set for review" }));
+
+    expect(submit).toHaveBeenCalledWith("comparative-version-internal-id", "Agrees to signed prior statements");
+  });
+
+  it("requires a reviewer reason when returning a submitted comparative version", async () => {
+    const user = userEvent.setup();
+    const state = sampleState();
+    state.entity.comparative_period = { source: "EXCEL_IMPORT" };
+    state.source_data.comparative_source_version = comparativeVersion("SUBMITTED");
+    mockStateFetch(state, { me: reviewerUser() });
+    const returnVersion = vi.spyOn(EngineApi.prototype, "returnComparativeSourceVersion").mockResolvedValue({});
+    const approveVersion = vi.spyOn(EngineApi.prototype, "approveComparativeSourceVersion").mockResolvedValue({});
+    render(<App />);
+
+    await screen.findByRole("heading", { name: "Sources" });
+    const returnButton = screen.getByRole("button", { name: "Return for changes" });
+    expect(returnButton).toBeDisabled();
+    await user.type(screen.getByLabelText("Reviewer comment"), "Reconcile Note 16 to the face statement");
+    expect(returnButton).toBeEnabled();
+    await user.click(returnButton);
+
+    expect(returnVersion).toHaveBeenCalledWith("comparative-version-internal-id", "Reconcile Note 16 to the face statement");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Approve comparative set" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Approve comparative set" }));
+    expect(approveVersion).toHaveBeenCalledWith("comparative-version-internal-id", "Reconcile Note 16 to the face statement");
+  });
+
   it("saves firm template preferences from settings", async () => {
     const user = userEvent.setup();
     const state = sampleState();
@@ -733,30 +753,6 @@ describe("CA financial statement preparation workflow", () => {
     );
   });
 
-  it("sends the engagement when processing imported source data", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ ingestion_id: "ing/a", ledger_count: 0, status: "VALIDATED" }), {
-        headers: { "Content-Type": "application/json" },
-        status: 200,
-      }),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-    const api = new EngineApi({
-      accessToken: "token",
-      apiBaseUrl: "http://backend.test",
-      currentUserId: "user/a",
-      engagementId: "eng/a",
-      tenantId: "tenant/a",
-    });
-
-    await api.processIngestion("ing/a");
-
-    const request = fetchMock.mock.calls[0][1] as RequestInit;
-    const body = request.body as FormData;
-    expect(body.get("tenant_id")).toBeNull();
-    expect(body.get("engagement_id")).toBe("eng/a");
-  });
-
   it("uses bearer auth endpoints for sign-in and session restore", async () => {
     const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
       const url = String(input);
@@ -856,18 +852,22 @@ describe("CA financial statement preparation workflow", () => {
     expect(screen.getByRole("heading", { name: "Welcome back" })).toBeInTheDocument();
   });
 
-  it("uses an in-app confirmation before replacing imported source data", async () => {
+  it("requires an exact-period declaration before replacing imported source data", async () => {
     const user = userEvent.setup();
     const state = sampleState();
     mockStateFetch(state);
+    vi.spyOn(EngineApi.prototype, "analyzeSource").mockResolvedValue(sourceAnalysisResponse());
     render(<App />);
 
     await screen.findByRole("heading", { name: "Sources" });
-    await user.upload(screen.getByLabelText("Select Trial Balance XML"), new File(["<xml />"], "replacement.xml", { type: "text/xml" }));
-    await user.click(screen.getByRole("button", { name: "Re-import and replace source" }));
+    await user.upload(screen.getByLabelText(/Select trial balance XML/i), new File(["<xml />"], "replacement.xml", { type: "text/xml" }));
+    await user.click(screen.getByRole("checkbox", { name: /I understand that formulas/i }));
+    await user.click(screen.getByRole("button", { name: "Analyse without retaining file" }));
 
-    expect(screen.getByRole("dialog", { name: "Replace imported source data?" })).toBeInTheDocument();
-    expect(screen.queryByText("Re-importing source data will replace the current trial balance and invalidate source-derived note approvals. Continue?")).not.toBeInTheDocument();
+    const confirm = await screen.findByRole("button", { name: "Confirm and import source" });
+    expect(confirm).toBeDisabled();
+    await user.click(screen.getByRole("checkbox", { name: /I confirm this is the final source for 1 April 2024 to 31 March 2025/i }));
+    expect(confirm).toBeEnabled();
   });
 
   it("preserves the current page on reload during a logged in session without duplicate token refreshes", async () => {
@@ -972,8 +972,7 @@ function stateWithoutSourceData(): EngagementState {
     difference_cy: 0,
     is_tallied: false,
     ledger_count: 0,
-    primary_file_name: null,
-    primary_file_sha256: null,
+    normalized_revision_sha256: null,
     source_channel: null,
   };
   state.validations.import_issues = [];
@@ -982,6 +981,58 @@ function stateWithoutSourceData(): EngagementState {
   state.export.ready_for_draft = false;
   state.export.ready_for_final = false;
   return state;
+}
+
+function sourceAnalysisResponse(overrides: Partial<SourceAnalysisResponse["analysis"]> = {}): SourceAnalysisResponse {
+  return {
+    analysis_token: "signed-analysis-token",
+    analysis: {
+      currency: "INR",
+      entity: { match_status: "MATCH", name: "Demo Entity" },
+      expected_period: { end: "2025-03-31", label: "FY 2024-25", start: "2024-04-01" },
+      expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      available_targets: [],
+      facts: [],
+      ignored_period_labels: [],
+      issues: [],
+      ledgers: [
+        { closing_balance: "-1000", ledger_name: "Bank", row_id: "row-bank" },
+        { closing_balance: "1000", ledger_name: "Capital", row_id: "row-capital" },
+      ],
+      sheets: [],
+      purpose: "CURRENT_TRIAL_BALANCE",
+      raw_file_retained: false,
+      selected_period: { end: "2025-03-31", label: "FY 2024-25", start: "2024-04-01" },
+      source_format: "TALLY_XML",
+      tb_summary: { credit_total: "1000", debit_total: "1000", difference: "0", is_tallied: true, ledger_count: 2 },
+      unmapped_lines: [],
+      unit: "RUPEES",
+      ...overrides,
+    },
+  };
+}
+
+function comparativeVersion(status: "PREPARER_CONFIRMED" | "SUBMITTED") {
+  return {
+    currency: "INR",
+    edits: [],
+    facts: [],
+    normalized_revision_sha256: "a".repeat(64),
+    period_end: "2025-03-31",
+    period_start: "2024-04-01",
+    prepared_at: "2026-08-10T10:00:00Z",
+    prepared_by: "user-1",
+    presentation_unit: "FULL_RUPEES",
+    raw_file_retained: false as const,
+    review_comment: null,
+    reviewed_at: null,
+    reviewed_by: null,
+    source_format: "XLSX",
+    status,
+    version_id: "comparative-version-internal-id",
+    version_number: 1,
+    validations: [],
+  };
 }
 
 function sampleState(): EngagementState {
@@ -1030,7 +1081,7 @@ function sampleState(): EngagementState {
       note_27: {},
     },
     source_data: {
-      import_log: [{ file_name: "trial-balance.xml", format: "TALLY_XML", sha256_hex: "abc" }],
+      import_log: [{ format: "TALLY_XML", normalized_revision_sha256: "abc", raw_file_retained: false }],
       stock_summary: [],
       trade_payables_billwise: [],
       trade_receivables_billwise: [],
@@ -1044,8 +1095,7 @@ function sampleState(): EngagementState {
         difference_cy: 0,
         is_tallied: true,
         ledger_count: 2,
-        primary_file_name: "trial-balance.xml",
-        primary_file_sha256: "abc",
+        normalized_revision_sha256: "abc",
         source_channel: "TALLY_XML",
       },
     },

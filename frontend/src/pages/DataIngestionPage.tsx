@@ -1,13 +1,21 @@
-import { AlertCircle, CheckCircle2, Link2, TriangleAlert, UploadCloud } from "lucide-react";
-import { useEffect, useState } from "react";
-import type { EngagementState, EngagementStateUpdatePayload, PriorEngagementCandidate, TallyPackageFiles } from "../api/types";
+import { AlertCircle, CheckCircle2, TriangleAlert, UploadCloud } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import type {
+  EngagementState,
+  EngagementStateUpdatePayload,
+  PriorEngagementCandidate,
+  SourceAnalysisCommitPayload,
+  SourceAnalysisFormat,
+  SourceAnalysisPurpose,
+  SourceAnalysisResponse,
+} from "../api/types";
 import { ComparativePanel } from "../components/ComparativePanel";
 import { Alert, Field, FileField, IssueList, Page } from "../components/Primitives";
+import { SourceAnalysisReview } from "../components/SourceAnalysisReview";
 import { money } from "../workflow/format";
 import { sourceProcessed, statementBasisImportNotice } from "../workflow/model";
 
-type ImportMethod = "xml" | "zoho";
-type TallySource = "trial_balance" | "nce_xml";
+type CurrentSourceChoice = SourceAnalysisFormat | "ZOHO";
 
 export function DataIngestionPage({
   busy,
@@ -15,13 +23,14 @@ export function DataIngestionPage({
   canReview,
   canUseBackend,
   error,
-  files,
+  onAnalyzeSource,
   onAuthorizeZoho,
   onApplyPrior,
+  onCommitSourceAnalysis,
   onImportZoho,
-  onPickFile,
   onPreviewPrior,
-  onProcessXml,
+  onReviewComparativeSourceVersion,
+  onSubmitComparativeSourceVersion,
   onUpdateState,
   priorCandidates,
   rollForwardPreview,
@@ -34,13 +43,14 @@ export function DataIngestionPage({
   canReview: boolean;
   canUseBackend: boolean;
   error: string | null;
-  files: TallyPackageFiles;
+  onAnalyzeSource: (file: File, purpose: SourceAnalysisPurpose, sourceFormat: SourceAnalysisFormat, positiveValuesRepresent?: "DEBIT" | "CREDIT", preprocessingAcknowledged?: boolean) => Promise<SourceAnalysisResponse>;
   onAuthorizeZoho: () => void;
   onApplyPrior: (priorEngagementId: string) => Promise<void>;
+  onCommitSourceAnalysis: (payload: SourceAnalysisCommitPayload) => Promise<void>;
   onImportZoho: () => void;
-  onPickFile: (role: keyof TallyPackageFiles, fileList: FileList | null) => void;
   onPreviewPrior: (priorEngagementId: string) => Promise<void>;
-  onProcessXml: () => void;
+  onReviewComparativeSourceVersion: (approve: boolean, comment: string) => Promise<void>;
+  onSubmitComparativeSourceVersion: (comment: string) => Promise<void>;
   onUpdateState: (payload: EngagementStateUpdatePayload) => Promise<void>;
   priorCandidates: PriorEngagementCandidate[];
   rollForwardPreview: Record<string, unknown> | null;
@@ -48,17 +58,53 @@ export function DataIngestionPage({
   state: EngagementState | null;
   zohoForm: { authorizationCode: string; authorizationState: string; authorizationUrl: string; organizationId: string };
 }) {
-  const [importMethod, setImportMethod] = useState<ImportMethod>("xml");
-  const [showSupportingFiles, setShowSupportingFiles] = useState(false);
-  const [tallySource, setTallySource] = useState<TallySource>("trial_balance");
+  const [sourcePurpose, setSourcePurpose] = useState<SourceAnalysisPurpose>("CURRENT_TRIAL_BALANCE");
+  const [sourceChoice, setSourceChoice] = useState<CurrentSourceChoice>("TALLY_XML");
+  const [sourceFile, setSourceFile] = useState<File | null>(null);
+  const [sourceFileInputKey, setSourceFileInputKey] = useState(0);
+  const [sourceAnalysis, setSourceAnalysis] = useState<SourceAnalysisResponse | null>(null);
+  const [positiveValuesRepresent, setPositiveValuesRepresent] = useState<"" | "DEBIT" | "CREDIT">("");
+  const [limitationsAcknowledged, setLimitationsAcknowledged] = useState(false);
+  const analysisRequestId = useMemo(() => ({ current: 0 }), []);
   const importLog = state?.source_data.import_log ?? [];
   const latestImport = importLog[importLog.length - 1];
   const latestImportAt = typeof latestImport?.imported_at === "string" ? latestImport.imported_at : null;
-  const hasPrimaryXml = Boolean(files.trial_balance || files.nce_xml);
   const hasSourceData = sourceProcessed(state);
   const noticeText = statementBasisImportNotice(state?.meta.statement_basis);
   const supportingNeeds = supportingFileNeeds(state);
   const engagementLoaded = state !== null;
+
+  useEffect(() => {
+    analysisRequestId.current += 1;
+    setSourceFile(null);
+    setSourceAnalysis(null);
+    setLimitationsAcknowledged(false);
+    setSourceFileInputKey((current) => current + 1);
+  }, [state?.meta.engagement_id, sourceChoice, sourcePurpose]);
+
+  async function analyzeCurrentSource() {
+    if (!sourceFile || sourceChoice === "ZOHO") return;
+    const file = sourceFile;
+    const requestId = ++analysisRequestId.current;
+    setSourceFile(null);
+    setSourceFileInputKey((current) => current + 1);
+    setSourceAnalysis(null);
+    try {
+      const response = await onAnalyzeSource(file, sourcePurpose, sourceChoice, positiveValuesRepresent || undefined, limitationsAcknowledged);
+      if (requestId === analysisRequestId.current) setSourceAnalysis(response);
+    } catch {
+      // The parent displays the API error; the raw file has already been cleared.
+    }
+  }
+
+  async function commitCurrentSource(payload: SourceAnalysisCommitPayload) {
+    try {
+      await onCommitSourceAnalysis(payload);
+      setSourceAnalysis(null);
+    } catch {
+      // Keep the in-memory analysis available so the preparer can retry confirmation.
+    }
+  }
 
   return (
     <Page title="Sources">
@@ -72,102 +118,28 @@ export function DataIngestionPage({
 
       {/* Method switcher — radio/tab toggle instead of two equal cards */}
       <section className="panel import-method-panel">
-        <p className="import-method-label">How would you like to import?</p>
-        <div className="import-method-tabs" role="radiogroup" aria-label="Import method">
-          <label className={`import-tab ${importMethod === "xml" ? "active" : ""}`}>
-            <input
-              checked={importMethod === "xml"}
-              name="import-method"
-              type="radio"
-              value="xml"
-              onChange={() => setImportMethod("xml")}
-            />
-            <UploadCloud aria-hidden="true" size={18} />
-            <span>Upload XML File</span>
-            <small>From Tally or accounting software</small>
-          </label>
-          <label className={`import-tab ${importMethod === "zoho" ? "active" : ""}`}>
-            <input
-              checked={importMethod === "zoho"}
-              name="import-method"
-              type="radio"
-              value="zoho"
-              onChange={() => setImportMethod("zoho")}
-            />
-            <Link2 aria-hidden="true" size={18} />
-            <span>Import from Zoho Books</span>
-            <small>Direct secure connection</small>
-          </label>
+        <div className="source-selector-heading">
+          <div><h3>Current-year source</h3><p>Choose what you are providing first, then its format. Supporting schedules supplement rather than replace the trial balance.</p></div>
+          <span className="period-context">Current period: {periodRange(state?.period?.start, state?.period?.end)}</span>
         </div>
-
-        {/* Conditional form area below tabs */}
-        {importMethod === "xml" ? (
+        <div className="source-selector-grid">
+          <label className="field"><span>What are you providing?</span><select disabled={busy || !canPrepare} onChange={(event: { target: { value: string } }) => setSourcePurpose(event.target.value as SourceAnalysisPurpose)} value={sourcePurpose}><option value="CURRENT_TRIAL_BALANCE">Current-year trial balance</option><option disabled value="SUPPORTING_SCHEDULE">Supporting schedule (planned)</option></select><small>Supporting schedules enrich a trial balance but cannot replace it; direct supporting-file analysis is not enabled in this release.</small></label>
+          <label className="field"><span>Format or source</span><select disabled={busy || !canPrepare} onChange={(event: { target: { value: string } }) => setSourceChoice(event.target.value as CurrentSourceChoice)} value={sourceChoice}><option value="TALLY_XML">Ordinary Tally XML</option><option value="TALLY_NCE_XML">Tally NCE XML</option><option value="XLSX">Excel workbook (.xlsx)</option><option value="ZOHO">Connected Zoho Books</option></select><small>Choose the format actually exported by the accounting system.</small></label>
+        </div>
+        {sourceChoice !== "ZOHO" ? (
           <div className="import-form-area">
-            <div className="source-choice-heading">
+            <div className="primary-file-step">
               <span>1</span>
               <div>
-                <h3>Choose the source you actually have</h3>
-                <p>For most Tally users, select the ordinary Trial Balance export. Do not upload every XML option.</p>
+                <h3>Select a file for one-time analysis</h3>
+                <FileField accept={acceptForFormat(sourceChoice)} disabled={busy || !canPrepare} fileName={sourceFile?.name} help="The original file is discarded after analysis and must be uploaded again if this page is refreshed." key={sourceFileInputKey} label={fileLabel(sourceChoice, sourcePurpose)} onChange={(fileList) => setSourceFile(Array.from(fileList ?? [])[0] ?? null)} />
               </div>
             </div>
-            <div className="tally-source-options" role="radiogroup" aria-label="Tally XML source type">
-              <label className={tallySource === "trial_balance" ? "source-option selected" : "source-option"}>
-                <input checked={tallySource === "trial_balance"} name="tally-source" onChange={() => { setTallySource("trial_balance"); onPickFile("nce_xml", null); }} type="radio" />
-                <strong>Ordinary Trial Balance XML</strong>
-                <span>Recommended. Use the XML exported from Tally's standard Trial Balance report.</span>
-              </label>
-              <label className={tallySource === "nce_xml" ? "source-option selected" : "source-option"}>
-                <input checked={tallySource === "nce_xml"} name="tally-source" onChange={() => { setTallySource("nce_xml"); onPickFile("trial_balance", null); }} type="radio" />
-                <strong>Tally NCE add-on XML</strong>
-                <span>Choose this only when the client uses the optional Tally NCE add-on export.</span>
-              </label>
-            </div>
-            <div className="primary-file-step">
-              <span>2</span>
-              <div>
-                <h3>Select the primary file</h3>
-                {tallySource === "trial_balance" ? (
-                  <FileField fileName={files.trial_balance?.name} label="Select Trial Balance XML" onChange={(value) => onPickFile("trial_balance", value)} />
-                ) : (
-                  <FileField fileName={files.nce_xml?.name} label="Select Tally NCE XML" onChange={(value) => onPickFile("nce_xml", value)} />
-                )}
-              </div>
-            </div>
-            {supportingNeeds.length ? (
-              <div className="supporting-file-prompt" role="alert">
-                <TriangleAlert aria-hidden="true" size={18} />
-                <div>
-                  <strong>Additional files are needed for detailed schedules</strong>
-                  <p>{supportingNeeds.map((need) => need.reason).join(" ")}</p>
-                  <button onClick={() => setShowSupportingFiles(true)} type="button">Add the requested supporting files</button>
-                </div>
-              </div>
-            ) : null}
-            <button className="supporting-files-toggle" aria-expanded={showSupportingFiles} onClick={() => setShowSupportingFiles((current) => !current)} type="button">
-              {showSupportingFiles ? "Hide supporting files" : "Add optional supporting files"}
-            </button>
-            {showSupportingFiles ? (
-              <div className="supporting-files-panel">
-                <p>Attach only files that apply. When adding support after an import, select the primary file again and re-import the package.</p>
-                <div className="source-package-grid">
-                  <FileField fileName={files.ledger_master?.name} label="Ledger master XML" onChange={(value) => onPickFile("ledger_master", value)} />
-                  <FileField fileName={files.bills_receivable?.name} label="Bills receivable XML" onChange={(value) => onPickFile("bills_receivable", value)} />
-                  <FileField fileName={files.bills_payable?.name} label="Bills payable XML" onChange={(value) => onPickFile("bills_payable", value)} />
-                  <FileField fileName={files.stock_summary?.name} label="Stock summary XML" onChange={(value) => onPickFile("stock_summary", value)} />
-                </div>
-              </div>
-            ) : null}
-            {hasPrimaryXml || hasSourceData ? (
-              <button className="primary" disabled={busy || !canUseBackend || !canPrepare || !engagementLoaded || !hasPrimaryXml} onClick={onProcessXml} type="button">
-                <UploadCloud aria-hidden="true" size={16} />
-                {hasSourceData ? "Re-import and replace source" : "Import and classify balances"}
-              </button>
-            ) : null}
-            <SourceCardStatus
-              fileName={state?.source_data.trial_balance_summary.primary_file_name}
-              importedAt={latestImportAt}
-              title="XML source"
-            />
+            {sourceChoice === "XLSX" ? <label className="field sign-convention-field"><span>Positive signed balances represent</span><select onChange={(event: { target: { value: string } }) => setPositiveValuesRepresent(event.target.value as "" | "DEBIT" | "CREDIT")} value={positiveValuesRepresent}><option value="">Auto-detect from debit/credit columns</option><option value="DEBIT">Debit balances</option><option value="CREDIT">Credit balances</option></select><small>Use this only for a single signed-balance column.</small></label> : null}
+            <label className="check-row"><input checked={limitationsAcknowledged} onChange={(event: { target: { checked: boolean } }) => setLimitationsAcknowledged(event.target.checked)} type="checkbox" /><span>I understand that formulas, macros, external links, scanned PDFs, and ambiguous periods cannot be imported automatically.</span></label>
+            <button className="primary" disabled={busy || !canUseBackend || !canPrepare || !engagementLoaded || !sourceFile || !limitationsAcknowledged} onClick={() => void analyzeCurrentSource()} type="button"><UploadCloud aria-hidden="true" size={16} />{busy ? "Analysing…" : "Analyse without retaining file"}</button>
+            {supportingNeeds.length ? <div className="supporting-file-prompt" role="status"><TriangleAlert aria-hidden="true" size={18} /><div><strong>Additional schedules would improve the notes</strong><p>{supportingNeeds.map((need) => need.reason).join(" ")} Enter these details in User Data until direct supporting-file analysis is enabled.</p></div></div> : null}
+            <SourceCardStatus available={hasSourceData} importedAt={latestImportAt} title="Confirmed normalized source" />
           </div>
         ) : (
           <div className="import-form-area">
@@ -205,12 +177,13 @@ export function DataIngestionPage({
               </div>
             </div>
             <SourceCardStatus
-              fileName={hasSourceData ? "Zoho Books Import" : undefined}
+              available={hasSourceData}
               importedAt={latestImportAt}
               title="Zoho Books Import"
             />
           </div>
         )}
+        {sourceAnalysis ? <SourceAnalysisReview analysisResponse={sourceAnalysis} busy={busy} onCommit={commitCurrentSource} onDiscard={() => setSourceAnalysis(null)} /> : null}
       </section>
 
       <SourceSummary state={state} />
@@ -218,8 +191,12 @@ export function DataIngestionPage({
         busy={busy}
         canPrepare={canPrepare && engagementLoaded}
         canReview={canReview && engagementLoaded}
+        onAnalyzeSource={onAnalyzeSource}
         onApplyPrior={onApplyPrior}
+        onCommitSourceAnalysis={onCommitSourceAnalysis}
         onPreviewPrior={onPreviewPrior}
+        onReviewComparativeSourceVersion={onReviewComparativeSourceVersion}
+        onSubmitComparativeSourceVersion={onSubmitComparativeSourceVersion}
         onUpdateState={onUpdateState}
         priorCandidates={priorCandidates}
         rollForwardPreview={rollForwardPreview}
@@ -325,13 +302,13 @@ function ImportNotice({ text }: { text: string }) {
   );
 }
 
-function SourceCardStatus({ fileName, importedAt, title }: { fileName?: string | null; importedAt: string | null; title: string }) {
-  if (!fileName) return null;
+function SourceCardStatus({ available, importedAt, title }: { available: boolean; importedAt: string | null; title: string }) {
+  if (!available) return null;
   return (
     <div className="source-status-inline">
       <CheckCircle2 aria-hidden="true" size={16} />
       <div>
-        <strong>{fileName || title}</strong>
+        <strong>{title}</strong>
         <span>{importedAt ? `Imported on ${formatImportDate(importedAt)}` : "Imported source data is available."}</span>
       </div>
     </div>
@@ -349,10 +326,10 @@ function SourceSummary({ state }: { state: EngagementState | null }) {
   const tileClass = hasErrors ? "status-tile error" : processed ? "status-tile success" : "status-tile neutral";
   const statusLabel = hasErrors ? "Import Failed" : processed ? "Import Successful" : "No import processed";
   const statusDesc = hasErrors
-    ? "The source file was received, but processing found blocking errors."
+    ? "The source analysis found blocking errors and no figures were confirmed."
     : processed
       ? "Trial balance imported with no blocking errors."
-      : "Upload XML or import from Zoho to populate notes.";
+      : "Analyse a trial balance source or import from Zoho to populate notes.";
 
   return (
     <>
@@ -385,11 +362,11 @@ function TrialBalanceTable({ state }: { state: EngagementState | null }) {
       <div className="panel-heading">
         <div>
           <h3>Imported Trial Balance</h3>
-          <p>Source: {state?.source_data.trial_balance_summary.primary_file_name ?? "Not imported"}</p>
+          <p>Source: {state?.source_data.trial_balance_summary.source_channel ?? "Not imported"}</p>
         </div>
         <span className="amount-toggle">Amounts in INR</span>
       </div>
-      {!rows.length ? <p className="muted">Imported trial balance will appear here after XML or Zoho processing.</p> : null}
+      {!rows.length ? <p className="muted">The confirmed trial balance will appear here after source analysis or Zoho processing.</p> : null}
       <div className="table-wrap">
         <table aria-label="Imported trial balance">
           <thead>
@@ -430,18 +407,16 @@ function TrialBalanceTable({ state }: { state: EngagementState | null }) {
   );
 }
 
-function ImportLog({ entries }: { entries: Array<Record<string, unknown> & { source_files?: Array<Record<string, unknown>> }> }) {
+function ImportLog({ entries }: { entries: Array<Record<string, unknown>> }) {
   return (
     <section className="panel" aria-label="Import log">
       <h3>Import evidence</h3>
       {!entries.length ? <p className="empty-state">No import attempts recorded for this engagement.</p> : null}
       {entries.map((entry, index) => {
-        const files = entry.source_files ?? [];
         return (
-          <div className="import-log-entry" key={String(entry.ingestion_id ?? index)}>
-            <div className="panel-heading"><strong>{String(entry.source_channel ?? "Source import")}</strong><span>{formatImportDate(String(entry.imported_at ?? entry.created_at ?? ""))}</span></div>
-            <dl className="detail-list"><div><dt>Status</dt><dd>{String(entry.status ?? "Unknown")}</dd></div><div><dt>Package hash</dt><dd className="hash-value">{String(entry.sha256_hex ?? entry.source_package_sha256 ?? "Not recorded")}</dd></div></dl>
-            {files.length ? <table className="compact-table"><thead><tr><th>Role</th><th>File</th><th>SHA-256</th><th>Bytes</th></tr></thead><tbody>{files.map((file, fileIndex) => <tr key={String(file.source_file_id ?? fileIndex)}><td>{String(file.role ?? file.file_role ?? "Source")}</td><td>{String(file.file_name ?? "Unnamed file")}</td><td className="hash-value">{String(file.sha256_hex ?? "Not recorded")}</td><td>{String(file.byte_size ?? "-")}</td></tr>)}</tbody></table> : <p className="muted">No per-file evidence was returned for this import.</p>}
+          <div className="import-log-entry" key={String(entry.import_id ?? index)}>
+            <div className="panel-heading"><strong>{String(entry.source_format ?? entry.format ?? "Source import")}</strong><span>{formatImportDate(String(entry.confirmed_at ?? entry.imported_at ?? ""))}</span></div>
+            <dl className="detail-list"><div><dt>Purpose</dt><dd>{String(entry.source_purpose ?? "Current trial balance")}</dd></div><div><dt>Normalized revision</dt><dd className="hash-value">{String(entry.normalized_revision_sha256 ?? "Legacy normalized record")}</dd></div><div><dt>Parser version</dt><dd>{String(entry.parser_version ?? "Not recorded")}</dd></div><div><dt>Original file</dt><dd>{entry.raw_file_retained === true ? "Retention exception recorded" : "Not retained"}</dd></div></dl>
           </div>
         );
       })}
@@ -452,20 +427,20 @@ function ImportLog({ entries }: { entries: Array<Record<string, unknown> & { sou
 function supportingFileNeeds(state: EngagementState | null) {
   if (!sourceProcessed(state)) return [];
   const mappings = state?.classification.mappings ?? [];
-  const needs: Array<{ role: keyof TallyPackageFiles; reason: string }> = [];
+  const needs: Array<{ reason: string }> = [];
   const hasMappedBalance = (note: string) => mappings.some((item) => item.icai_note.startsWith(note) && Math.abs(Number(item.closing_balance)) > 0.01);
   if ((state?.validations.import_issues ?? []).some((issue) => issue.code === "TALLY_TRIAL_BALANCE_OPENING_BALANCES_REQUIRED")) {
-    needs.push({ role: "ledger_master", reason: "Add Ledger master XML to supply opening balances and parent groups that are absent from the Trial Balance export." });
+    needs.push({ reason: "Ledger master detail is needed to supply opening balances and parent groups absent from the Trial Balance export." });
   }
   if (hasMappedBalance("NOTE_16") && !(state?.source_data.trade_receivables_billwise ?? []).length) {
-    needs.push({ role: "bills_receivable", reason: "Add Bills receivable XML to prepare the trade-receivable ageing and party details." });
+    needs.push({ reason: "Bills receivable detail is needed to prepare the trade-receivable ageing and party details." });
   }
   if (hasMappedBalance("NOTE_9") && !(state?.source_data.trade_payables_billwise ?? []).length) {
-    needs.push({ role: "bills_payable", reason: "Add Bills payable XML to prepare creditor and MSME details." });
+    needs.push({ reason: "Bills payable detail is needed to prepare creditor and MSME details." });
   }
   const inventoryApplies = state?.entity.preparation_profile?.operations?.has_inventory === true || hasMappedBalance("NOTE_15");
   if (inventoryApplies && !(state?.source_data.stock_summary ?? []).length) {
-    needs.push({ role: "stock_summary", reason: "Add Stock summary XML because this entity has inventory but no item-wise stock details were imported." });
+    needs.push({ reason: "Stock summary detail is needed because this entity has inventory but no item-wise stock details were imported." });
   }
   return needs;
 }
@@ -480,4 +455,28 @@ function formatImportDate(value: string) {
     month: "2-digit",
     year: "numeric",
   }).format(parsed);
+}
+
+function acceptForFormat(format: SourceAnalysisFormat) {
+  if (format === "XLSX") return ".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+  if (format === "PDF") return ".pdf,application/pdf";
+  return ".xml,application/xml,text/xml";
+}
+
+function fileLabel(format: SourceAnalysisFormat, purpose: SourceAnalysisPurpose) {
+  const subject = purpose === "PRIOR_FINANCIAL_STATEMENTS" ? "previous financial statements" : "trial balance";
+  if (format === "XLSX") return `Select ${subject} Excel workbook`;
+  if (format === "TALLY_NCE_XML") return `Select ${subject} Tally NCE XML`;
+  return `Select ${subject} XML`;
+}
+
+function periodRange(start?: string | null, end?: string | null) {
+  if (!start || !end) return "Not available";
+  return `${formatPeriodDate(start)} to ${formatPeriodDate(end)}`;
+}
+
+function formatPeriodDate(value: string) {
+  const parsed = new Date(`${value}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) return value;
+  return new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric" }).format(parsed);
 }

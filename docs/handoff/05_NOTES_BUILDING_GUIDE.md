@@ -56,15 +56,16 @@ The ICAI guidance expects corresponding figures for the immediately preceding re
 
 ### How the user supplies them
 
-The canonical backend recognises five valid comparative sources:
+The canonical backend recognises six valid comparative sources:
 
 1. `TALLY_XML`: prior-period balances contained in the accepted Tally package
 2. `EXCEL_IMPORT`: prior-period balances contained in an accepted Excel import
 3. `PRIOR_ENGAGEMENT`: an approved prior engagement rolled into the current engagement
 4. `MANUAL_ENTRY`: ledger-level prior-period balances entered by the user
 5. `ZERO_FIRST_YEAR`: nil comparatives for the entity's first financial statements
+6. `STATEMENT_IMPORT`: confirmed normalized facts from previous financial statements analysed from `.xlsx` or born-digital PDF
 
-The current Sources page exposes prior-engagement roll-forward, manual entry, and first-financial-statements confirmation. Tally and Excel comparative channels are backend-supported but still need a complete frontend source-selection and lineage view. The product must not describe a separate prior-year upload as available until that workflow exists.
+Sources exposes prior-engagement roll-forward, manual entry, first-financial-statements confirmation, and a previous-statements analysis/review flow. Imported facts remain proposals until exact-period preparer confirmation and independent reviewer approval.
 
 ### How they are displayed
 
@@ -839,7 +840,7 @@ The frontend must expose the accounting workflow rather than mirror backend modu
 | Stage | Need | User activity | Product responsibility |
 | --- | --- | --- | --- |
 | Setup | Define what is being prepared | Confirm entity, period, Actual/Provisional/Projected basis, framework, rounding, assignments, first-year status, MSME facts, operations, and cash-flow choice | Persist authoritative preparation and applicability facts and explain downstream impact |
-| Sources | Establish trustworthy current and comparative data | Import Tally, Zoho, Excel/CSV, package schedules, link a prior engagement, or enter manual comparatives | Preserve every source, role, version, hash, period, and lineage; never alter accounting meaning |
+| Sources | Establish trustworthy current and comparative data | Analyse Tally, Zoho, or `.xlsx` current books; analyse `.xlsx`/born-digital PDF previous statements; link a prior engagement; or enter manual comparatives | Discard original source bytes, persist only confirmed normalized versions and audit metadata, and never alter accounting meaning |
 | Mapping | Decide where every ledger belongs | Review unmapped or low-confidence ledgers, rationale, balances, comparative mapping, and overrides | Ensure no ledger disappears and every classification is confirmed or escalated |
 | Prepare | Build the statements and notes | Complete policies, note schedules, cash flow, manual disclosures, projected assumptions, and provisional adjustments | Derive what can be derived; ask only for facts the source cannot provide |
 | Validate | Test the current revision | Resolve reconciliations, hard blockers, warnings, stale decisions, and permitted overrides | Name the exact gate effect and link each issue to its corrective field |

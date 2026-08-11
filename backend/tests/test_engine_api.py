@@ -9,8 +9,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.api.auth import create_access_token
-from app.api.engine import get_engine_object_storage, get_zoho_http_client
-from app.application.ingestion import InMemoryObjectStorage
+from app.api.engine import get_zoho_http_client
 from app.core.config import get_settings
 from app.main import app
 from app.persistence.models import (
@@ -92,8 +91,7 @@ def test_trial_balance_validation_api_returns_canonical_signs() -> None:
         "is_tallied": True,
         "ledger_count": 2,
         "source_channel": None,
-        "primary_file_name": None,
-        "primary_file_sha256": None,
+        "normalized_revision_sha256": None,
     }
     assert payload["issues"] == []
 
@@ -218,11 +216,10 @@ def test_note_applicability_api_requires_authentication() -> None:
     assert response.status_code == 401
 
 
-def test_zoho_callback_import_persists_connected_source_package(monkeypatch) -> None:
+def test_zoho_callback_import_persists_only_normalized_connected_source(monkeypatch) -> None:
     session = _session()
     tenant_id, user, engagement_id = _seed_connected_import_engagement(session)
     access_token = create_access_token(user)
-    storage = InMemoryObjectStorage()
     http_client = httpx.Client(transport=httpx.MockTransport(_zoho_http_handler))
     monkeypatch.setenv("ZOHO_CLIENT_ID", "client-id")
     monkeypatch.setenv("ZOHO_CLIENT_SECRET", "client-secret")
@@ -234,7 +231,6 @@ def test_zoho_callback_import_persists_connected_source_package(monkeypatch) -> 
         yield session
 
     app.dependency_overrides[get_session] = override_session
-    app.dependency_overrides[get_engine_object_storage] = lambda: storage
     app.dependency_overrides[get_zoho_http_client] = lambda: http_client
     try:
         test_client = TestClient(app)
@@ -272,11 +268,15 @@ def test_zoho_callback_import_persists_connected_source_package(monkeypatch) -> 
     assert payload["receivable_count"] == 1
     assert payload["payable_count"] == 1
     assert payload["asset_reference_count"] == 1
-    assert payload["object_key"] in storage.objects
+    assert payload["raw_file_retained"] is False
+    assert len(payload["normalized_sha256_hex"]) == 64
 
     ingestion = session.scalar(select(RawIngestion))
     assert ingestion is not None
     assert ingestion.source_channel == SourceChannel.ZOHO_API
+    assert ingestion.object_key is None
+    assert ingestion.file_name is None
+    assert ingestion.sha256_hex is None
     ledgers = list(session.scalars(select(NormalizedLedger).order_by(NormalizedLedger.ledger_name)))
     assert [(ledger.ledger_name, ledger.closing_balance) for ledger in ledgers] == [
         ("Capital Account", 5000),
