@@ -8,6 +8,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.application.comparative_requirements import applicable_comparative_targets
 from app.application.export_hashes import canonical_state_sha256, source_package_sha256
 from app.application.reporting_frameworks import (
     framework_for_constitution,
@@ -39,11 +40,18 @@ from app.domain.note_schedules import (
     ReceivableBillInput,
     build_note_schedules,
 )
-from app.domain.trial_balance_summary import trial_balance_summary
+from app.domain.source_analysis import (
+    COMPARATIVE_FACTS,
+    AnalysisError,
+    EngagementContext,
+    expected_comparative_period,
+)
+from app.domain.source_analysis.validation import comparative_fact_completeness
 from app.persistence.models import (
     BillOutstandingRecord,
     ClientEntity,
     ComparativeSourceVersion,
+    ComparativeVersionStatus,
     Engagement,
     EngagementComplianceProfile,
     EngagementStateRecord,
@@ -107,6 +115,9 @@ NON_OVERRIDABLE_VALIDATION_CATEGORIES = [
     "note_validation_errors",
     "source_detail_reconciliation_conflicts",
 ]
+_COMPARATIVE_FACT_LABELS = {
+    definition.key: definition.aliases[0].title() for definition in COMPARATIVE_FACTS
+}
 
 
 def override_validation_blocker(
@@ -337,6 +348,7 @@ def upsert_engagement_state(
         engagement.approved_by = None
         engagement.approved_at = None
     state = _state_record(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    previous_comparative_source = state.comparative_source
     if comparative_source is not None:
         state.comparative_source = comparative_source
     if rounding_basis is not None:
@@ -354,6 +366,33 @@ def upsert_engagement_state(
 
     notes_json = dict(state.notes_json or {})
     invalidated_notes: set[int] = set()
+    clears_imported_comparatives = is_first_year is True or comparative_source in {
+        "MANUAL_ENTRY",
+        "NONE",
+        "ZERO_FIRST_YEAR",
+    }
+    if clears_imported_comparatives:
+        active_version = _active_comparative_version(
+            session,
+            tenant_id=tenant_id,
+            engagement_id=engagement_id,
+            notes_json=notes_json,
+        )
+        if active_version is not None:
+            active_version.status = ComparativeVersionStatus.SUPERSEDED
+        for key in (
+            "comparative_facts",
+            "comparative_source_complete",
+            "comparative_source_status",
+            "comparative_source_version_id",
+        ):
+            notes_json.pop(key, None)
+        if is_first_year is True or comparative_source == "ZERO_FIRST_YEAR":
+            notes_json.pop("comparative_balances", None)
+            notes_json.pop("prior_engagement_source", None)
+        elif comparative_source == "MANUAL_ENTRY" and previous_comparative_source != "MANUAL_ENTRY":
+            notes_json.pop("comparative_balances", None)
+        invalidated_notes.update(range(3, 31))
     if comparative_balances is not None:
         existing_balances = dict(notes_json.get("comparative_balances", {}))
         updated_balances = _normalised_comparative_balances(comparative_balances)
@@ -478,13 +517,11 @@ def build_engagement_state(
             .order_by(RawIngestion.imported_at)
         )
     )
-    latest_comparative_version = session.scalar(
-        select(ComparativeSourceVersion)
-        .where(
-            ComparativeSourceVersion.tenant_id == tenant_id,
-            ComparativeSourceVersion.engagement_id == engagement_id,
-        )
-        .order_by(ComparativeSourceVersion.version_number.desc())
+    latest_comparative_version = _active_comparative_version(
+        session,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        notes_json=state.notes_json or {},
     )
     ledgers = list(
         session.scalars(
@@ -602,6 +639,7 @@ def build_engagement_state(
         state,
         statement_basis=engagement.statement_basis.value,
     )
+    raw_hard_blockers.extend(_comparative_period_blockers(engagement, state))
     validation_overrides = _validation_overrides(state.notes_json or {})
     validation_checks = _validation_checks(raw_hard_blockers, validation_overrides)
     hard_blockers = _effective_hard_blockers(raw_hard_blockers, validation_overrides)
@@ -665,7 +703,14 @@ def build_engagement_state(
                 _zoho_asset_reference_payload(row) for row in zoho_asset_references
             ],
             "prior_engagement_source": _prior_engagement_source_payload(state),
-            "comparative_source_version": _comparative_version_payload(latest_comparative_version),
+            "comparative_source_version": _comparative_version_payload(
+                latest_comparative_version,
+                required_targets=applicable_comparative_targets(
+                    session,
+                    tenant_id=tenant_id,
+                    engagement_id=engagement_id,
+                ),
+            ),
         },
         "classification": {
             "mappings": [_classification_payload(row) for row in classifications],
@@ -918,7 +963,7 @@ def _apply_comparative_note_facts(notes: dict, notes_json: dict) -> None:
     for number in range(3, 31):
         value = facts.get(f"NOTE_{number}_TOTAL")
         if value is not None:
-            notes[f"note_{number}"]["total_py"] = float(_decimal_value(value))
+            notes[f"note_{number}"]["total_py"] = _decimal_text(_decimal_value(value))
 
 
 def _apply_comparative_face_facts(statements: dict, notes_json: dict) -> None:
@@ -943,7 +988,7 @@ def _apply_comparative_face_facts(statements: dict, notes_json: dict) -> None:
     }
     for key, (section, target) in mapping.items():
         if key in facts:
-            section[target] = float(_decimal_value(facts[key]))
+            section[target] = _decimal_text(_decimal_value(facts[key]))
 
 
 def _default_note_2(entity: ClientEntity) -> dict:
@@ -1303,20 +1348,40 @@ def _entity_payload(
 
 
 def _display_comparative_period(engagement: Engagement) -> tuple[date | None, date | None]:
-    if engagement.comparative_period_start and engagement.comparative_period_end:
-        return engagement.comparative_period_start, engagement.comparative_period_end
-    if (
-        engagement.period_start.month,
-        engagement.period_start.day,
-        engagement.period_end.month,
-        engagement.period_end.day,
-        engagement.period_end.year,
-    ) == (4, 1, 3, 31, engagement.period_start.year + 1):
-        return (
-            engagement.period_start.replace(year=engagement.period_start.year - 1),
-            engagement.period_end.replace(year=engagement.period_end.year - 1),
-        )
-    return None, None
+    try:
+        period = expected_comparative_period(_engagement_source_context(engagement))
+    except AnalysisError:
+        return None, None
+    return period.start, period.end
+
+
+def _engagement_source_context(engagement: Engagement) -> EngagementContext:
+    return EngagementContext(
+        period_start=engagement.period_start,
+        period_end=engagement.period_end,
+        comparative_period_start=engagement.comparative_period_start,
+        comparative_period_end=engagement.comparative_period_end,
+        entity_name="Engagement entity",
+    )
+
+
+def _comparative_period_blockers(
+    engagement: Engagement,
+    state: EngagementStateRecord,
+) -> list[dict]:
+    if state.is_first_year:
+        return []
+    try:
+        expected_comparative_period(_engagement_source_context(engagement))
+    except AnalysisError as exc:
+        return [
+            {
+                "code": exc.code,
+                "severity": "ERROR",
+                "message": exc.message,
+            }
+        ]
+    return []
 
 
 def _hard_blockers(
@@ -2410,6 +2475,10 @@ def _decimal_value(value: object) -> Decimal:
     return Decimal(str(value))
 
 
+def _decimal_text(value: Decimal | None) -> str | None:
+    return None if value is None else format(value, "f")
+
+
 def _decimal_close(left: Decimal, right: Decimal) -> bool:
     return abs(left - right) <= Decimal("0.01")
 
@@ -2440,9 +2509,93 @@ def _prior_engagement_source_payload(state: EngagementStateRecord) -> dict | Non
     return payload if isinstance(payload, dict) else None
 
 
-def _comparative_version_payload(row: ComparativeSourceVersion | None) -> dict | None:
+def _active_comparative_version(
+    session: Session,
+    *,
+    tenant_id: UUID,
+    engagement_id: UUID,
+    notes_json: dict,
+) -> ComparativeSourceVersion | None:
+    raw_version_id = notes_json.get("comparative_source_version_id")
+    if not raw_version_id:
+        return None
+    try:
+        version_id = UUID(str(raw_version_id))
+    except ValueError:
+        return None
+    return session.scalar(
+        select(ComparativeSourceVersion).where(
+            ComparativeSourceVersion.version_id == version_id,
+            ComparativeSourceVersion.tenant_id == tenant_id,
+            ComparativeSourceVersion.engagement_id == engagement_id,
+        )
+    )
+
+
+def _comparative_version_payload(
+    row: ComparativeSourceVersion | None,
+    *,
+    required_targets: set[str],
+) -> dict | None:
     if row is None:
         return None
+    facts = [dict(fact) for fact in (row.facts_json or []) if isinstance(fact, dict)]
+    edits = [dict(edit) for edit in (row.edits_json or []) if isinstance(edit, dict)]
+    edits_by_fact_id = {
+        str(edit.get("fact_id")): edit for edit in edits if edit.get("fact_id") is not None
+    }
+    review_items = []
+    for fact in facts:
+        fact_id = str(fact.get("fact_id") or "")
+        target_code = str(fact.get("key") or "")
+        edit = edits_by_fact_id.get(fact_id, {})
+        action = str(edit.get("action") or "ACCEPTED")
+        accepted_amount = str(fact.get("amount"))
+        review_items.append(
+            {
+                "fact_id": fact_id,
+                "target_code": target_code,
+                "target_label": _COMPARATIVE_FACT_LABELS.get(target_code, target_code),
+                "proposed_amount": (
+                    str(edit["proposed_amount"])
+                    if edit.get("proposed_amount") is not None
+                    else None
+                ),
+                "accepted_amount": accepted_amount,
+                "action": action,
+                "edited": action in {"AMOUNT_EDITED", "MAPPED"},
+                "excluded": False,
+                "reason": edit.get("reason"),
+            }
+        )
+    accepted_fact_ids = {item["fact_id"] for item in review_items}
+    for edit in edits:
+        if edit.get("action") != "EXCLUDED" or str(edit.get("fact_id")) in accepted_fact_ids:
+            continue
+        target_code = str(edit.get("target_code") or "")
+        review_items.append(
+            {
+                "fact_id": str(edit.get("fact_id") or ""),
+                "target_code": target_code or None,
+                "target_label": _COMPARATIVE_FACT_LABELS.get(target_code, target_code) or None,
+                "accepted_amount": None,
+                "proposed_amount": (
+                    str(edit["proposed_amount"])
+                    if edit.get("proposed_amount") is not None
+                    else None
+                ),
+                "action": "EXCLUDED",
+                "edited": False,
+                "excluded": True,
+                "reason": edit.get("reason"),
+            }
+        )
+    complete, missing_targets = comparative_fact_completeness(
+        facts,
+        edits,
+        required_targets,
+    )
+    validations = [dict(issue) for issue in (row.validations_json or []) if isinstance(issue, dict)]
     return {
         "version_id": str(row.version_id),
         "version_number": row.version_number,
@@ -2453,14 +2606,29 @@ def _comparative_version_payload(row: ComparativeSourceVersion | None) -> dict |
         "normalized_revision_sha256": row.normalized_sha256_hex,
         "period_start": row.selected_period_start.isoformat(),
         "period_end": row.selected_period_end.isoformat(),
+        "expected_period": {
+            "start": row.expected_period_start.isoformat(),
+            "end": row.expected_period_end.isoformat(),
+        },
+        "selected_period": {
+            "start": row.selected_period_start.isoformat(),
+            "end": row.selected_period_end.isoformat(),
+        },
         "prepared_by": str(row.prepared_by),
         "prepared_at": _iso(row.prepared_at),
         "reviewed_by": str(row.reviewed_by) if row.reviewed_by else None,
         "reviewed_at": _iso(row.reviewed_at),
         "review_comment": row.review_comment,
-        "facts": list(row.facts_json or []),
-        "edits": list(row.edits_json or []),
-        "validations": list(row.validations_json or []),
+        "facts": facts,
+        "edits": edits,
+        "validations": validations,
+        "issues": validations,
+        "review_items": review_items,
+        "exceptions": [item for item in review_items if item["action"] != "ACCEPTED"],
+        "completeness": {
+            "is_complete": complete,
+            "missing_targets": list(missing_targets),
+        },
         "raw_file_retained": False,
     }
 
@@ -2470,7 +2638,7 @@ def _ledger_payload(
     *,
     comparative_balances: dict[str, dict[str, Decimal]] | None = None,
 ) -> dict:
-    opening_balance = float(row.opening_balance) if row.opening_balance is not None else None
+    opening_balance = _decimal_text(row.opening_balance)
     previous_year_balance = _manual_comparative_balance_for(
         ledger_id=str(row.ledger_id),
         ledger_name=row.ledger_name,
@@ -2482,15 +2650,15 @@ def _ledger_payload(
         "tally_parent_group": row.source_parent_group,
         "tally_primary_group": None,
         "opening_balance_cy": opening_balance,
-        "closing_balance_cy": float(row.closing_balance),
+        "closing_balance_cy": _decimal_text(row.closing_balance),
         "closing_balance_py": (
-            float(previous_year_balance) if previous_year_balance is not None else None
+            _decimal_text(previous_year_balance) if previous_year_balance is not None else None
         ),
         "is_control_account": False,
     }
 
 
-def _normalised_comparative_balances(value: dict) -> dict[str, dict[str, float]]:
+def _normalised_comparative_balances(value: dict) -> dict[str, dict[str, str]]:
     if not isinstance(value, dict):
         raise ValueError("Comparative balances must be grouped by ledger id or ledger name.")
     return {
@@ -2499,17 +2667,19 @@ def _normalised_comparative_balances(value: dict) -> dict[str, dict[str, float]]
     }
 
 
-def _normalised_comparative_balance_section(value: object, section: str) -> dict[str, float]:
+def _normalised_comparative_balance_section(value: object, section: str) -> dict[str, str]:
     if value is None or value == "":
         return {}
     if not isinstance(value, dict):
         raise ValueError("Comparative balances must be grouped by ledger id or ledger name.")
-    cleaned: dict[str, float] = {}
+    cleaned: dict[str, str] = {}
     for raw_key, raw_amount in value.items():
         key = str(raw_key).strip()
         if not key or raw_amount is None or raw_amount == "":
             continue
-        cleaned[key] = float(_comparative_decimal(raw_amount, key=key, section=section))
+        cleaned[key] = (
+            _decimal_text(_comparative_decimal(raw_amount, key=key, section=section)) or "0"
+        )
     return cleaned
 
 
@@ -2560,11 +2730,21 @@ def _trial_balance_summary_payload(
     primary = (
         by_id.get(ledgers[0].ingestion_id) if ledgers else (ingestions[-1] if ingestions else None)
     )
-    return trial_balance_summary(
-        (row.closing_balance for row in ledgers),
-        source_channel=primary.source_channel.value if primary is not None else None,
-        normalized_revision_sha256=(primary.normalized_sha256_hex if primary is not None else None),
-    )
+    balances = [row.closing_balance for row in ledgers]
+    debit_total = sum((abs(balance) for balance in balances if balance < 0), Decimal("0.00"))
+    credit_total = sum((balance for balance in balances if balance > 0), Decimal("0.00"))
+    difference = (debit_total - credit_total).quantize(Decimal("0.01"))
+    return {
+        "debit_total_cy": _decimal_text(debit_total.quantize(Decimal("0.01"))),
+        "credit_total_cy": _decimal_text(credit_total.quantize(Decimal("0.01"))),
+        "difference_cy": _decimal_text(difference),
+        "is_tallied": abs(difference) <= Decimal("0.01"),
+        "ledger_count": len(balances),
+        "source_channel": primary.source_channel.value if primary is not None else None,
+        "normalized_revision_sha256": (
+            primary.normalized_sha256_hex if primary is not None else None
+        ),
+    }
 
 
 def _bill_rows(

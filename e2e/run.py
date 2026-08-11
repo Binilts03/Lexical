@@ -43,7 +43,9 @@ def signup_provisional_engagement(page: Page) -> None:
     token = login.value.json()["access_token"]
     page.wait_for_url(f"{BASE_URL}/upload")
     page.get_by_role("heading", name="Sources").wait_for()
-    page.get_by_text("Important Notice to Preparers:", exact=False).wait_for()
+    page.get_by_text(
+        "Before importing: use the final, reconciled trial balance", exact=False
+    ).wait_for()
 
     auth_headers = {"Authorization": f"Bearer {token}"}
     me = page.request.get(f"{API_URL}/auth/me", headers=auth_headers)
@@ -65,7 +67,7 @@ def signup_provisional_engagement(page: Page) -> None:
     page.wait_for_timeout(500)
     page.locator('input[type="file"]').first.set_input_files(str(TRIAL_BALANCE_FIXTURE))
     limitations = page.get_by_role(
-        "checkbox", name="I understand that formulas", exact=False
+        "checkbox", name="I confirm this is the intended accounting export", exact=False
     )
     limitations.check()
     analyze_button = page.get_by_role("button", name="Analyse without retaining file")
@@ -75,8 +77,12 @@ def signup_provisional_engagement(page: Page) -> None:
     page.get_by_role("heading", name="Review proposed import").wait_for()
     page.get_by_text("Original file deleted after analysis", exact=False).wait_for()
     assert page.get_by_text(TRIAL_BALANCE_FIXTURE.name).count() == 0
+    ledger_reviews = page.locator('input[aria-label^="Reviewed "]')
+    assert ledger_reviews.count() > 0, "source analysis did not render ledger review rows"
+    for index in range(ledger_reviews.count()):
+        ledger_reviews.nth(index).check()
     page.get_by_role(
-        "checkbox", name="I confirm this is the final source", exact=False
+        "checkbox", name="I reviewed every displayed ledger", exact=False
     ).check()
     page.get_by_role("button", name="Confirm and import source").click()
     page.get_by_text("Import Successful", exact=False).wait_for(timeout=30000)
@@ -90,7 +96,7 @@ def signup_provisional_engagement(page: Page) -> None:
         str(comparative_fixture)
     )
     page.get_by_role(
-        "checkbox", name="I understand that formulas, active PDF content", exact=False
+        "checkbox", name="I understand that Lexical reads clear values", exact=False
     ).check()
     page.get_by_role("button", name="Analyse previous statements").click()
     page.get_by_role("heading", name="Review proposed import").wait_for()
@@ -108,6 +114,29 @@ def signup_provisional_engagement(page: Page) -> None:
     print("Successfully verified exact-period comparative import and older-period exclusion.")
 
     page.screenshot(path=ARTIFACTS / "signup-provisional-success.png", full_page=True)
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(f"{BASE_URL}/upload")
+    page.get_by_role("heading", name="Sources").wait_for()
+    viewport_width = page.evaluate("document.documentElement.clientWidth")
+    content_width = page.evaluate("document.documentElement.scrollWidth")
+    overflowing = page.evaluate(
+        """Array.from(document.querySelectorAll('body *')).map((element) => {
+          const rect = element.getBoundingClientRect();
+          return { tag: element.tagName, className: String(element.className || ''), width: Math.round(rect.width), right: Math.round(rect.right) };
+        }).filter((item) => item.right > document.documentElement.clientWidth + 1).slice(0, 10)"""
+    )
+    layout = page.evaluate(
+        """Object.fromEntries(['.app-shell', '.app-main', '.context-strip', '.context-actions', '.mobile-section-nav', '.workbench-layout', '.main-pane', '.stage-tabs'].map((selector) => {
+          const element = document.querySelector(selector); const rect = element?.getBoundingClientRect();
+          return [selector, element && rect ? { left: Math.round(rect.left), right: Math.round(rect.right), width: Math.round(rect.width), clientWidth: element.clientWidth, scrollWidth: element.scrollWidth } : null];
+        }))"""
+    )
+    assert content_width <= viewport_width, (
+        f"mobile page overflows horizontally: {content_width}px > {viewport_width}px; {layout}; {overflowing}"
+    )
+    sign_out_box = page.get_by_role("button", name="Sign out").bounding_box()
+    assert sign_out_box and sign_out_box["height"] >= 44, "mobile Sign out target is below 44px"
+    page.screenshot(path=ARTIFACTS / "sources-mobile-390.png", full_page=True)
 
 
 def _write_comparative_fixture(path: Path, entity_name: str) -> None:

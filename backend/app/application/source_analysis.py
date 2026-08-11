@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.application.classification_persistence import classify_engagement_ledgers
+from app.application.comparative_requirements import applicable_comparative_targets
 from app.application.engagement_state import invalidate_note_review_approvals
 from app.application.import_persistence import persist_normalized_ledgers
 from app.application.ingestion_processing import _persist_import_issues
@@ -28,13 +29,19 @@ from app.domain.source_analysis import (
     COMPARATIVE_FACTS,
     AnalysisError,
     CandidateFact,
+    EngagementContext,
     IssueSeverity,
     SourceAnalysis,
     SourcePurpose,
+    expected_comparative_period,
     sign_analysis,
     verify_analysis_signature,
 )
-from app.domain.source_analysis.validation import validate_comparative_facts
+from app.domain.source_analysis.validation import (
+    comparative_fact_completeness,
+    validate_comparative_facts,
+    validate_trial_balance,
+)
 from app.persistence.models import (
     ComparativeSourceVersion,
     ComparativeVersionStatus,
@@ -48,18 +55,6 @@ from app.persistence.models import (
 
 _PARSER_VERSION = "source-analysis-v1"
 _COMPARATIVE_FACT_KEYS = {definition.key for definition in COMPARATIVE_FACTS}
-_NOTE_BACKED_FACT_KEYS = {
-    definition.key for definition in COMPARATIVE_FACTS if definition.note_number is not None
-}
-_REQUIRED_COMPARATIVE_FACE_FACTS = {
-    "BS_TOTAL_ASSETS",
-    "BS_TOTAL_OWNERS_FUNDS_AND_LIABILITIES",
-    "PNL_TOTAL_INCOME",
-    "PNL_TOTAL_EXPENSES",
-    "PNL_PROFIT_BEFORE_TAX",
-    "PNL_TAX_EXPENSE",
-    "PNL_PROFIT_FOR_YEAR",
-}
 
 
 def encode_analysis_token(
@@ -130,6 +125,11 @@ def commit_current_trial_balance(
 ) -> RawIngestion:
     _require_purpose(analysis, SourcePurpose.CURRENT_TRIAL_BALANCE)
     _require_no_hard_blocks(analysis)
+    if validate_trial_balance(analysis.ledgers):
+        raise AnalysisError(
+            "ANALYSIS_HAS_HARD_BLOCKS",
+            "The trial balance no longer tallies and cannot be confirmed.",
+        )
     expected_period = (engagement.period_start, engagement.period_end)
     if (
         analysis.selected_period is None
@@ -198,10 +198,8 @@ def commit_current_trial_balance(
                 ledger_name=row.ledger_name,
                 source_parent_group=row.source_parent_group,
                 source_account_type=row.source_account_type,
-                opening_balance=(
-                    float(row.opening_balance) if row.opening_balance is not None else None
-                ),
-                closing_balance=float(row.closing_balance),
+                opening_balance=(row.opening_balance if row.opening_balance is not None else None),
+                closing_balance=row.closing_balance,
                 source_channel=import_source_channel,
             )
             for row in analysis.ledgers
@@ -215,7 +213,7 @@ def commit_current_trial_balance(
                     else Severity.WARNING
                 ),
                 message=issue.message,
-                difference=float(issue.difference) if issue.difference is not None else None,
+                difference=issue.difference,
             )
             for issue in analysis.issues
         ],
@@ -305,7 +303,15 @@ def commit_comparative_source(
         if excluded:
             if not reason:
                 raise AnalysisError("EDIT_REASON_REQUIRED", "An exclusion requires a reason.")
-            edits_json.append({"fact_id": fact_id, "action": "EXCLUDED", "reason": reason})
+            edits_json.append(
+                {
+                    "fact_id": fact_id,
+                    "action": "EXCLUDED",
+                    "target_code": original.key,
+                    "proposed_amount": _decimal_text(original.amount),
+                    "reason": reason,
+                }
+            )
             continue
         if decision.get("accepted_amount") is None:
             raise AnalysisError("ACCEPTED_AMOUNT_REQUIRED", "An accepted fact needs an amount.")
@@ -325,16 +331,16 @@ def commit_comparative_source(
         facts_json.append(
             {"fact_id": fact_id, "key": original.key, "amount": _decimal_text(accepted)}
         )
-        if accepted != original.amount:
-            edits_json.append(
-                {
-                    "fact_id": fact_id,
-                    "action": "AMOUNT_EDITED",
-                    "proposed_amount": _decimal_text(original.amount),
-                    "accepted_amount": _decimal_text(accepted),
-                    "reason": reason,
-                }
-            )
+        edits_json.append(
+            {
+                "fact_id": fact_id,
+                "action": "AMOUNT_EDITED" if accepted != original.amount else "ACCEPTED",
+                "target_code": original.key,
+                "proposed_amount": _decimal_text(original.amount),
+                "accepted_amount": _decimal_text(accepted),
+                "reason": reason or None,
+            }
+        )
     for fact_id, unmapped_line in unmapped.items():
         decision = decisions[fact_id]
         excluded = bool(decision.get("excluded"))
@@ -345,7 +351,15 @@ def commit_comparative_source(
                 "Every mapped or excluded source line requires a reason.",
             )
         if excluded:
-            edits_json.append({"fact_id": fact_id, "action": "EXCLUDED", "reason": reason})
+            edits_json.append(
+                {
+                    "fact_id": fact_id,
+                    "action": "EXCLUDED",
+                    "target_code": None,
+                    "proposed_amount": _decimal_text(unmapped_line.amount),
+                    "reason": reason,
+                }
+            )
             continue
         target_code = str(decision.get("target_code") or "")
         if target_code not in _COMPARATIVE_FACT_KEYS:
@@ -371,6 +385,7 @@ def commit_comparative_source(
                 "fact_id": fact_id,
                 "action": "MAPPED",
                 "target_code": target_code,
+                "proposed_amount": _decimal_text(unmapped_line.amount),
                 "accepted_amount": _decimal_text(accepted),
                 "reason": reason,
             }
@@ -456,7 +471,17 @@ def commit_comparative_source(
     notes_json["comparative_source_version_id"] = str(version.version_id)
     notes_json["comparative_facts"] = {row["key"]: row["amount"] for row in facts_json}
     notes_json["comparative_source_status"] = ComparativeVersionStatus.PREPARER_CONFIRMED.value
-    notes_json["comparative_source_complete"] = _comparative_facts_complete(facts_json)
+    notes_json["comparative_source_complete"] = _comparative_facts_complete(
+        facts_json,
+        edits_json,
+        required_targets=applicable_comparative_targets(
+            session,
+            tenant_id=tenant_id,
+            engagement_id=engagement.engagement_id,
+        ),
+    )
+    notes_json.pop("comparative_balances", None)
+    notes_json.pop("prior_engagement_source", None)
     invalidate_note_review_approvals(
         notes_json,
         note_numbers=set(range(1, 31)),
@@ -496,7 +521,16 @@ def submit_comparative_version(
         )
     if version.status != ComparativeVersionStatus.PREPARER_CONFIRMED:
         raise AnalysisError("INVALID_COMPARATIVE_STATUS", "This version cannot be submitted.")
-    if not _comparative_facts_complete(version.facts_json):
+    _require_current_expected_period(session, version)
+    if not _comparative_facts_complete(
+        version.facts_json,
+        version.edits_json,
+        required_targets=applicable_comparative_targets(
+            session,
+            tenant_id=version.tenant_id,
+            engagement_id=version.engagement_id,
+        ),
+    ):
         raise AnalysisError(
             "INCOMPLETE_COMPARATIVE_SET",
             "Balance Sheet, Profit and Loss, and note comparatives must be complete before review.",
@@ -527,6 +561,9 @@ def review_comparative_version(
         raise AnalysisError(
             "INVALID_COMPARATIVE_STATUS", "Only a submitted version can be reviewed."
         )
+    if approve:
+        _require_current_expected_period(session, version)
+        _require_complete_review_evidence(session, version)
     version.status = (
         ComparativeVersionStatus.REVIEWER_APPROVED
         if approve
@@ -696,9 +733,86 @@ def _fact_id(index: int, fact: CandidateFact) -> str:
     return f"{index}:{fact.key}"
 
 
-def _comparative_facts_complete(facts: list[dict[str, Any]]) -> bool:
-    keys = {str(row.get("key") or "") for row in facts}
-    return _REQUIRED_COMPARATIVE_FACE_FACTS <= keys and bool(keys & _NOTE_BACKED_FACT_KEYS)
+def _comparative_facts_complete(
+    facts: list[dict[str, Any]],
+    review_items: list[dict[str, Any]],
+    *,
+    required_targets: set[str],
+) -> bool:
+    complete, _missing = comparative_fact_completeness(
+        facts,
+        review_items,
+        required_targets,
+    )
+    return complete
+
+
+def _require_complete_review_evidence(
+    session: Session,
+    version: ComparativeSourceVersion,
+) -> None:
+    complete, _missing = comparative_fact_completeness(
+        version.facts_json or [],
+        version.edits_json or [],
+        applicable_comparative_targets(
+            session,
+            tenant_id=version.tenant_id,
+            engagement_id=version.engagement_id,
+        ),
+    )
+    if not complete:
+        raise AnalysisError(
+            "INCOMPLETE_COMPARATIVE_SET",
+            "The submitted comparative version is no longer complete and cannot be approved.",
+        )
+    if (
+        version.expected_period_start != version.selected_period_start
+        or version.expected_period_end != version.selected_period_end
+    ):
+        raise AnalysisError(
+            "COMPARATIVE_PERIOD_MISMATCH",
+            "Only the exact predecessor period may be approved.",
+        )
+    if any(
+        isinstance(issue, dict) and issue.get("severity") == IssueSeverity.HARD_BLOCK.value
+        for issue in (version.validations_json or [])
+    ):
+        raise AnalysisError(
+            "COMPARATIVE_VALIDATION_FAILED",
+            "The submitted comparative version has unresolved accounting validation errors.",
+        )
+
+
+def _require_current_expected_period(
+    session: Session,
+    version: ComparativeSourceVersion,
+) -> None:
+    engagement = session.scalar(
+        select(Engagement).where(
+            Engagement.tenant_id == version.tenant_id,
+            Engagement.engagement_id == version.engagement_id,
+        )
+    )
+    if engagement is None:
+        raise AnalysisError("ENGAGEMENT_NOT_FOUND", "Engagement not found.")
+    expected = expected_comparative_period(
+        EngagementContext(
+            period_start=engagement.period_start,
+            period_end=engagement.period_end,
+            comparative_period_start=engagement.comparative_period_start,
+            comparative_period_end=engagement.comparative_period_end,
+            entity_name="Engagement entity",
+        )
+    )
+    current_period = (expected.start, expected.end)
+    if (version.expected_period_start, version.expected_period_end) != current_period or (
+        version.selected_period_start,
+        version.selected_period_end,
+    ) != current_period:
+        raise AnalysisError(
+            "COMPARATIVE_PERIOD_MISMATCH",
+            "The comparative version does not match the engagement's current expected period.",
+        )
 
 
 def _canonical_sha256(value: object) -> str:

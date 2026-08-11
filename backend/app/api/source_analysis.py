@@ -104,9 +104,16 @@ async def analyze_engagement_source(
         )
     parsed_purpose = _source_purpose(purpose)
     parsed_format = _source_format(source_format)
-    if parsed_purpose == SourcePurpose.CURRENT_TRIAL_BALANCE and parsed_format == SourceFormat.PDF:
+    if parsed_format == SourceFormat.PDF:
         raise HTTPException(
-            status_code=422, detail="PDF cannot be used as a current trial balance."
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "code": "PDF_ANALYSIS_UNAVAILABLE",
+                "message": (
+                    "PDF analysis is temporarily unavailable until isolated, sandboxed "
+                    "document processing is enabled. Upload an Excel workbook instead."
+                ),
+            },
         )
     context = _source_context(session, tenant_id, engagement)
     content = await read_limited_request_stream(request)

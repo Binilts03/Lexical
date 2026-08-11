@@ -4,7 +4,6 @@ import type {
   SourceAnalysisFact,
   SourceAnalysisResponse,
 } from "../api/types";
-import { money } from "../workflow/format";
 import { Alert } from "./Primitives";
 
 const EMPTY_UNMAPPED: SourceAnalysisResponse["analysis"]["unmapped_lines"] = [];
@@ -15,6 +14,10 @@ interface FactDecision {
   excluded: boolean;
   reason: string;
   targetCode: string;
+}
+
+interface LedgerDecision {
+  reviewed: boolean;
 }
 
 export function SourceAnalysisReview({
@@ -34,6 +37,7 @@ export function SourceAnalysisReview({
   const [attested, setAttested] = useState(false);
   const [periodExpansionConfirmed, setPeriodExpansionConfirmed] = useState(false);
   const [factDecisions, setFactDecisions] = useState<Record<string, FactDecision>>({});
+  const [ledgerDecisions, setLedgerDecisions] = useState<Record<string, LedgerDecision>>({});
   const [expired, setExpired] = useState(() => Date.parse(analysis.expires_at) <= Date.now());
   const comparative = analysis.purpose === "PRIOR_FINANCIAL_STATEMENTS";
   const headingId = `source-analysis-${analysis.purpose.toLowerCase()}`;
@@ -41,7 +45,12 @@ export function SourceAnalysisReview({
   const expectedPeriod = periodLabel(analysis.expected_period);
   const declarationPeriod = declarationPeriodLabel(analysis.selected_period ?? analysis.expected_period);
   const periodMismatch = comparative && !sameExactPeriod(analysis.expected_period, analysis.selected_period);
-  const hardBlocked = expired || periodMismatch || analysis.issues.some((issue) => issue.severity === "HARD_BLOCK");
+  const trialBalanceMismatch = !comparative && Boolean(analysis.tb_summary) && (
+    !analysis.tb_summary?.is_tallied
+    || !decimalIsZero(analysis.tb_summary.difference)
+    || !sameDecimal(analysis.tb_summary.debit_total, analysis.tb_summary.credit_total)
+  );
+  const hardBlocked = expired || periodMismatch || trialBalanceMismatch || analysis.issues.some((issue) => issue.severity === "HARD_BLOCK");
   const periodExpansionPending = comparative
     && Boolean(analysis.period_expansion_confirmation_required)
     && !periodExpansionConfirmed;
@@ -54,6 +63,9 @@ export function SourceAnalysisReview({
       ...analysis.facts.map((fact) => [fact.fact_id, decisionFromFact(fact)] as const),
       ...unmappedLines.map((line) => [line.fact_id, decisionFromUnmapped(line.proposed_amount)] as const),
     ]));
+    setLedgerDecisions(Object.fromEntries(
+      analysis.ledgers.map((ledger) => [ledger.row_id, { reviewed: false }]),
+    ));
     document.getElementById(headingId)?.focus();
     const remaining = Date.parse(analysis.expires_at) - Date.now();
     if (remaining <= 0) return;
@@ -61,14 +73,16 @@ export function SourceAnalysisReview({
     return () => window.clearTimeout(timer);
   }, [analysis.expires_at, analysis.facts, analysisToken, headingId, unmappedLines]);
 
-  const decisionsNeedReasons = useMemo(
+  const factDecisionsNeedReasons = useMemo(
     () => analysis.facts.some((fact) => needsReason(fact, factDecisions[fact.fact_id]))
       || unmappedLines.some((line) => unmappedNeedsAttention(factDecisions[line.fact_id])),
     [analysis.facts, factDecisions, unmappedLines],
   );
+  const ledgerReviewIncomplete = analysis.ledgers.some((ledger) => !ledgerDecisions[ledger.row_id]?.reviewed);
+  const decisionsNeedReasons = factDecisionsNeedReasons || ledgerReviewIncomplete;
   const declaration = comparative
     ? `I confirm these corresponding figures are for ${declarationPeriod} and agree to the prior-period financial statements after the recorded edits.`
-    : `I confirm this is the final source for ${declarationPeriod}, all applicable year-end entries are posted, and the proposed figures are correct.`;
+    : `I reviewed every displayed ledger for ${declarationPeriod} and confirm the proposed figures agree to the final trial balance.`;
   const canCommit = !busy && !hardBlocked && !periodExpansionPending && attested && !decisionsNeedReasons;
 
   async function commit() {
@@ -76,7 +90,13 @@ export function SourceAnalysisReview({
     await onCommit({
       analysis_token: analysisToken,
       declaration,
-      ledger_decisions: analysis.ledgers.map((ledger) => ({ accepted: true, row_id: ledger.row_id })),
+      ledger_decisions: analysis.ledgers.map((ledger) => {
+        return {
+          accepted: true,
+          row_id: ledger.row_id,
+          reason: null,
+        };
+      }),
       fact_decisions: [...analysis.facts.map((fact) => {
         const decision = factDecisions[fact.fact_id] ?? decisionFromFact(fact);
         return {
@@ -107,7 +127,7 @@ export function SourceAnalysisReview({
           <h3 id={headingId} tabIndex={-1}>Review proposed import</h3>
           <p className="muted">Nothing becomes part of the engagement until you confirm this analysis.</p>
         </div>
-        <span className={`status-pill ${hardBlocked ? "warning" : "ok"}`}>{hardBlocked ? "Cannot confirm" : "Ready for review"}</span>
+        <span aria-live="polite" className={`status-pill ${hardBlocked ? "warning" : "ok"}`} role="status">{hardBlocked ? "Cannot confirm" : "Ready for review"}</span>
       </div>
 
       <p aria-live="polite" className="raw-deletion-receipt" role="status">
@@ -118,10 +138,11 @@ export function SourceAnalysisReview({
         <div><dt>Expected period</dt><dd>{expectedPeriod || "Not available"}</dd></div>
         <div><dt>Selected period</dt><dd>{selectedPeriod || "Not selected"}</dd></div>
         <div><dt>Entity detected</dt><dd>{analysis.entity?.name || "Not detected"}</dd></div>
-        <div><dt>Currency and unit</dt><dd>{[analysis.currency, analysis.unit].filter(Boolean).join(" · ") || "Not detected"}</dd></div>
+        <div><dt>Currency and unit</dt><dd>{currencyAndUnitLabel(analysis.currency, analysis.unit)}</dd></div>
       </dl>
 
       {periodMismatch ? <Alert tone="error">The selected period does not exactly match the expected immediately preceding period. No amounts are shown.</Alert> : null}
+      {trialBalanceMismatch ? <Alert tone="error">The trial balance does not tally. Correct the source and upload it again before confirming any figures.</Alert> : null}
       {expired ? <Alert tone="error">This analysis expired. Discard it and upload the source again.</Alert> : null}
 
       {analysis.ignored_period_labels.length ? (
@@ -142,13 +163,17 @@ export function SourceAnalysisReview({
         <ul aria-label="Source analysis findings" className="analysis-issue-list">
           {analysis.issues.map((issue) => (
             <li className={`analysis-issue ${issue.severity.toLowerCase()}`} key={`${issue.code}-${issue.message}`} role={issue.severity === "HARD_BLOCK" ? "alert" : undefined}>
-              <strong>{issue.code}</strong><span>{issue.severity.replace(/_/g, " ")}</span><p>{issue.message}</p>
+              <strong>{issueTitle(issue.code)}</strong><span>{severityLabel(issue.severity)}</span><p>{issue.message}</p>
+              <details className="technical-detail"><summary>Technical detail</summary><code>{issue.code}</code></details>
             </li>
           ))}
         </ul>
       ) : <Alert tone="success">No analysis findings require attention.</Alert>}
 
       {!hardBlocked && !periodExpansionPending && analysis.tb_summary ? <TrialBalanceSummary summary={analysis.tb_summary} /> : null}
+      {!hardBlocked && !periodExpansionPending && !comparative && analysis.ledgers.length ? (
+        <TrialBalanceLedgerReview decisions={ledgerDecisions} ledgers={analysis.ledgers} onChange={setLedgerDecisions} />
+      ) : null}
       {!hardBlocked && !periodExpansionPending && comparative && analysis.facts.length ? (
         <ComparativeFactTable decisions={factDecisions} facts={analysis.facts} onChange={setFactDecisions} />
       ) : null}
@@ -164,7 +189,8 @@ export function SourceAnalysisReview({
 
       {!hardBlocked && !periodExpansionPending ? (
         <div className="source-analysis-attestation">
-          {decisionsNeedReasons ? <Alert tone="warning">Enter a reason for every edited or excluded figure before confirming.</Alert> : null}
+          {factDecisionsNeedReasons ? <Alert tone="warning">Enter a reason for every edited or excluded comparative figure before confirming.</Alert> : null}
+          {ledgerReviewIncomplete ? <Alert tone="warning">Review every ledger row before confirming. If a ledger is wrong, correct the source and upload it again.</Alert> : null}
           <label className="check-row">
             <input checked={attested} onChange={(event: { target: { checked: boolean } }) => setAttested(event.target.checked)} type="checkbox" />
             <span>{declaration}</span>
@@ -186,9 +212,75 @@ function TrialBalanceSummary({ summary }: { summary: NonNullable<SourceAnalysisR
   return (
     <section aria-label="Trial balance analysis" className="analysis-summary-grid">
       <div><span>Ledgers</span><strong>{summary.ledger_count}</strong></div>
-      <div><span>Total debit</span><strong>{money(summary.debit_total)}</strong></div>
-      <div><span>Total credit</span><strong>{money(summary.credit_total)}</strong></div>
-      <div className={summary.is_tallied ? "ok" : "danger"}><span>Difference</span><strong>{money(summary.difference)}</strong></div>
+      <div><span>Total debit</span><strong>{formatDecimalString(summary.debit_total)}</strong></div>
+      <div><span>Total credit</span><strong>{formatDecimalString(summary.credit_total)}</strong></div>
+      <div className={summary.is_tallied ? "ok" : "danger"}><span>Difference</span><strong>{formatDecimalString(summary.difference)}</strong></div>
+    </section>
+  );
+}
+
+function TrialBalanceLedgerReview({ decisions, ledgers, onChange }: {
+  decisions: Record<string, LedgerDecision>;
+  ledgers: SourceAnalysisResponse["analysis"]["ledgers"];
+  onChange: (value: Record<string, LedgerDecision>) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<"ALL" | "REVIEWED" | "PENDING">("ALL");
+  const normalizedQuery = query.trim().toLocaleLowerCase();
+  const rows = ledgers.filter((ledger) => {
+    const decision = decisions[ledger.row_id] ?? { reviewed: false };
+    const matchesFilter = filter === "ALL"
+      || (filter === "REVIEWED" && decision.reviewed)
+      || (filter === "PENDING" && !decision.reviewed);
+    const matchesQuery = !normalizedQuery
+      || ledger.ledger_name.toLocaleLowerCase().includes(normalizedQuery)
+      || (ledger.parent_group ?? "").toLocaleLowerCase().includes(normalizedQuery);
+    return matchesFilter && matchesQuery;
+  });
+  const reviewedCount = ledgers.filter((ledger) => decisions[ledger.row_id]?.reviewed).length;
+
+  function update(rowId: string, change: Partial<LedgerDecision>) {
+    const current = decisions[rowId] ?? { reviewed: false };
+    onChange({ ...decisions, [rowId]: { ...current, ...change } });
+  }
+
+  return (
+    <section aria-labelledby="trial-balance-ledger-heading" className="ledger-review">
+      <div className="ledger-review-heading">
+        <div>
+          <h4 id="trial-balance-ledger-heading">Review every ledger</h4>
+          <p className="muted">Search the complete proposed trial balance and mark each row after checking its ledger and amount.</p>
+        </div>
+        <span aria-live="polite" className={reviewedCount === ledgers.length ? "status-pill ok" : "status-pill warning"} role="status">{reviewedCount} of {ledgers.length} reviewed</span>
+      </div>
+      <div className="ledger-review-toolbar">
+        <label className="field ledger-search"><span>Search ledgers</span><input onChange={(event: { target: { value: string } }) => setQuery(event.target.value)} placeholder="Ledger or parent group" type="search" value={query} /></label>
+        <label className="field ledger-filter"><span>Show</span><select onChange={(event: { target: { value: string } }) => setFilter(event.target.value as typeof filter)} value={filter}><option value="ALL">All ledgers</option><option value="PENDING">Pending review</option><option value="REVIEWED">Reviewed</option></select></label>
+      </div>
+      <p aria-live="polite" className="ledger-result-count" role="status">Showing {rows.length} of {ledgers.length} ledgers.</p>
+      <div aria-label="Proposed trial balance ledgers" className="table-wrap source-analysis-table-wrap" role="region" tabIndex={0}>
+        <table className="review-table source-analysis-table ledger-review-table">
+          <caption>Debit and credit are presented separately so each proposed amount can be checked before import.</caption>
+          <thead><tr><th scope="col">Ledger</th><th scope="col">Parent group</th><th scope="col">Opening balance</th><th scope="col">Debit</th><th scope="col">Credit</th><th scope="col">Reviewed</th></tr></thead>
+          <tbody>
+            {rows.map((ledger) => {
+              const decision = decisions[ledger.row_id] ?? { reviewed: false };
+              const closing = decimalParts(ledger.closing_balance);
+              return (
+                <tr className={decision.reviewed ? "reviewed-row" : undefined} key={ledger.row_id}>
+                  <th data-label="Ledger" scope="row">{ledger.ledger_name}</th>
+                  <td data-label="Parent group">{ledger.parent_group || "Not provided"}</td>
+                  <td data-label="Opening balance">{balanceWithSide(ledger.opening_balance)}</td>
+                  <td data-label="Debit">{closing?.sign === "-" ? formatDecimalString(closing.magnitude) : "—"}</td>
+                  <td data-label="Credit">{closing?.sign !== "-" ? formatDecimalString(closing?.magnitude ?? ledger.closing_balance) : "—"}</td>
+                  <td data-label="Reviewed"><label className="compact-check"><input aria-label={`Reviewed ${ledger.ledger_name}`} checked={decision.reviewed} onChange={(event: { target: { checked: boolean } }) => update(ledger.row_id, { reviewed: event.target.checked })} type="checkbox" /><span>{decision.reviewed ? "Reviewed" : "Pending"}</span></label></td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {!rows.length ? <Alert tone="warning">No ledgers match this search and filter.</Alert> : null}
     </section>
   );
 }
@@ -219,7 +311,7 @@ function ComparativeFactTable({
             return (
               <tr key={fact.fact_id}>
                 <td><strong>{fact.target_label}</strong><small>{fact.statement} · {fact.target_code}</small></td>
-                <td>{money(fact.proposed_amount)}</td>
+                <td>{formatDecimalString(fact.proposed_amount)}</td>
                 <td><input aria-label={`${fact.target_label} accepted amount`} disabled={decision.excluded} inputMode="decimal" onChange={(event: { target: { value: string } }) => update(fact.fact_id, { acceptedAmount: event.target.value })} type="text" value={decision.acceptedAmount} /></td>
                 <td>{fact.source_label || "Not labelled"}<small>{fact.source_location || "Location unavailable"}</small></td>
                 <td><input aria-label={`Exclude ${fact.target_label}`} checked={decision.excluded} onChange={(event: { target: { checked: boolean } }) => update(fact.fact_id, { excluded: event.target.checked })} type="checkbox" /></td>
@@ -345,4 +437,76 @@ function displayDate(value: string, month: "short" | "long" = "short") {
   const parsed = new Date(`${value}T00:00:00`);
   if (Number.isNaN(parsed.getTime())) return value;
   return new Intl.DateTimeFormat("en-IN", { day: "numeric", month, year: "numeric" }).format(parsed);
+}
+
+function balanceWithSide(value?: string | null) {
+  if (value == null || value === "") return "Not provided";
+  const parts = decimalParts(value);
+  if (!parts) return value;
+  if (/^0(?:\.0*)?$/.test(parts.magnitude)) return formatDecimalString(parts.magnitude);
+  return `${formatDecimalString(parts.magnitude)} ${parts.sign === "-" ? "Dr" : "Cr"}`;
+}
+
+function decimalParts(value: string) {
+  const match = value.trim().match(/^([+-]?)(\d+)(?:\.(\d+))?$/);
+  if (!match) return null;
+  return { magnitude: `${match[2]}.${match[3] ?? ""}`, sign: match[1] };
+}
+
+function formatDecimalString(value: string) {
+  const parts = decimalParts(value);
+  if (!parts) return value;
+  const integer = parts.magnitude.split(".")[0].replace(/^0+(?=\d)/, "") || "0";
+  const fraction = parts.magnitude.split(".")[1] ?? "";
+  const lastThree = integer.slice(-3);
+  const leading = integer.slice(0, -3);
+  const groupedLeading = leading.replace(/\B(?=(\d{2})+(?!\d))/g, ",");
+  const grouped = groupedLeading ? `${groupedLeading},${lastThree}` : lastThree;
+  const displayedFraction = fraction.length < 2 ? fraction.padEnd(2, "0") : fraction;
+  const sign = parts.sign === "-" && !/^0(?:\.0*)?$/.test(parts.magnitude) ? "-" : "";
+  return `${sign}${grouped}.${displayedFraction}`;
+}
+
+function sameDecimal(left: string, right: string) {
+  const normalizedLeft = canonicalDecimal(left);
+  return normalizedLeft !== null && normalizedLeft === canonicalDecimal(right);
+}
+
+function decimalIsZero(value: string) {
+  return canonicalDecimal(value) === "0";
+}
+
+function canonicalDecimal(value: string) {
+  const match = value.trim().match(/^([+-]?)(\d+)(?:\.(\d+))?$/);
+  if (!match) return null;
+  const integer = match[2].replace(/^0+(?=\d)/, "") || "0";
+  const fraction = (match[3] ?? "").replace(/0+$/, "");
+  if (integer === "0" && !fraction) return "0";
+  return `${match[1] === "-" ? "-" : ""}${integer}${fraction ? `.${fraction}` : ""}`;
+}
+
+function currencyAndUnitLabel(currency?: string | null, unit?: string | null) {
+  const unitLabels: Record<string, string> = {
+    FULL_RUPEES: "full rupees",
+    LAKHS: "lakhs",
+    MILLIONS: "millions",
+    RUPEES: "rupees",
+    THOUSANDS: "thousands",
+  };
+  const parts = [currency, unit ? (unitLabels[unit] ?? unit.toLocaleLowerCase().replace(/_/g, " ")) : null].filter(Boolean);
+  return parts.join(" · ") || "Not detected";
+}
+
+function severityLabel(severity: string) {
+  if (severity === "HARD_BLOCK") return "Must be corrected";
+  if (severity === "REVIEW_REQUIRED") return "Needs review";
+  return "Information";
+}
+
+function issueTitle(code: string) {
+  const labels: Record<string, string> = {
+    COMPARATIVE_PERIOD_MISMATCH: "Previous-year period does not match",
+    TALLY_TRIAL_BALANCE_OPENING_BALANCES_REQUIRED: "Opening balances are missing",
+  };
+  return labels[code] ?? code.toLocaleLowerCase().replace(/_/g, " ").replace(/^.|\s./g, (value) => value.toLocaleUpperCase());
 }

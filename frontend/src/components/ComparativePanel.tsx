@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type {
   EngagementState,
   EngagementStateUpdatePayload,
+  ComparativeReviewItem,
   PriorEngagementCandidate,
   SourceAnalysisCommitPayload,
   SourceAnalysisFormat,
@@ -58,7 +59,7 @@ export function ComparativePanel({
   const [entries, setEntries] = useState<Record<string, Entry>>({});
   const [selectedPriorId, setSelectedPriorId] = useState("");
   const [selectedMethod, setSelectedMethod] = useState(() => comparativeMethod(source));
-  const [uploadFormat, setUploadFormat] = useState<"XLSX" | "PDF">("XLSX");
+  const uploadFormat = "XLSX" as const;
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadFileInputKey, setUploadFileInputKey] = useState(0);
   const [analysis, setAnalysis] = useState<SourceAnalysisResponse | null>(null);
@@ -66,9 +67,16 @@ export function ComparativePanel({
   const analysisRequestId = useMemo(() => ({ current: 0 }), []);
   const [versionActionComment, setVersionActionComment] = useState("");
   const comparativeVersion = state?.source_data.comparative_source_version;
-  const versionFacts = comparativeVersion?.facts ?? [];
-  const versionEdits = comparativeVersion?.edits ?? [];
   const versionValidations = comparativeVersion?.validations ?? [];
+  const reviewItems = comparativeVersion?.review_items ?? [];
+  const reviewExceptions = comparativeVersion?.exceptions ?? [];
+  const periodGate = comparativePeriodGate(state);
+  const hasBlockingVersionValidation = versionValidations.some((issue) => issue.severity === "HARD_BLOCK");
+  const comparativeVersionPeriodMatches = samePeriod(comparativeVersion?.expected_period, comparativeVersion?.selected_period);
+  const comparativeVersionApprovalBlocked = hasBlockingVersionValidation
+    || comparativeVersion?.completeness?.is_complete !== true
+    || !comparativeVersionPeriodMatches;
+  const manualEntriesValid = Object.values(entries).every((entry) => validUnsignedDecimal(entry.debit) && validUnsignedDecimal(entry.credit));
 
   useEffect(() => {
     setEntries(Object.fromEntries(ledgers.map((ledger) => [ledgerKey(ledger), entryFromLedger(ledger)])));
@@ -91,18 +99,11 @@ export function ComparativePanel({
   }, [source, state?.meta.engagement_id]);
 
   useEffect(() => {
-    analysisRequestId.current += 1;
-    setUploadFile(null);
-    setAnalysis(null);
-    setLimitationsAcknowledged(false);
-    setUploadFileInputKey((current) => current + 1);
-  }, [uploadFormat]);
-
-  useEffect(() => {
     setVersionActionComment("");
   }, [comparativeVersion?.status, comparativeVersion?.version_id]);
 
   async function chooseSource(nextSource: string) {
+    analysisRequestId.current += 1;
     setSelectedMethod(nextSource);
     setUploadFile(null);
     setAnalysis(null);
@@ -117,7 +118,7 @@ export function ComparativePanel({
   }
 
   async function analyzeComparativeSource() {
-    if (!uploadFile) return;
+    if (!uploadFile || !periodGate.valid) return;
     const file = uploadFile;
     const requestId = ++analysisRequestId.current;
     setUploadFile(null);
@@ -141,8 +142,8 @@ export function ComparativePanel({
   }
 
   async function saveManualComparatives() {
-    const byLedgerId: Record<string, number | null> = {};
-    const byLedgerName: Record<string, number | null> = {};
+    const byLedgerId: Record<string, string | null> = {};
+    const byLedgerName: Record<string, string | null> = {};
     for (const ledger of ledgers) {
       const entry = entries[ledgerKey(ledger)] ?? { credit: "", debit: "" };
       const value = comparativeValue(entry);
@@ -167,7 +168,8 @@ export function ComparativePanel({
       </div>
 
       {manualComparativesLocked && !canReview ? <Alert tone="warning">Manual comparative figures are locked after their initial save. An assigned reviewer or firm administrator can amend them.</Alert> : null}
-      <p className="period-context comparative-period-context">Expected immediately preceding period: {periodRange(state?.period?.comparative_start, state?.period?.comparative_end)}</p>
+      <p className={`period-context comparative-period-context ${periodGate.valid ? "" : "invalid"}`}>Expected immediately preceding period: {periodRange(state?.entity.comparative_period?.start, state?.entity.comparative_period?.end)}</p>
+      {!periodGate.valid ? <Alert tone="error">{periodGate.message} Previous-statement upload is unavailable until the engagement period is corrected.</Alert> : null}
       <div aria-disabled={!canEditComparatives} className="role-fieldset">
       <fieldset className="choice-grid" disabled={busy || !canEditComparatives}>
         <legend>Comparative source</legend>
@@ -185,7 +187,7 @@ export function ComparativePanel({
         </label>
         <label className={selectedMethod === "UPLOADED_STATEMENTS" ? "choice-card selected" : "choice-card"}>
           <input checked={selectedMethod === "UPLOADED_STATEMENTS"} disabled={!canPrepare} name="comparative-source" onChange={() => void chooseSource("UPLOADED_STATEMENTS")} type="radio" />
-          <span><strong>Upload previous financial statements</strong><small>Analyse Excel or PDF and propose only the exact immediately preceding period.</small></span>
+          <span><strong>Upload previous financial statements</strong><small>Analyse an Excel workbook and propose only the exact immediately preceding period.</small></span>
         </label>
       </fieldset>
 
@@ -212,11 +214,12 @@ export function ComparativePanel({
       {selectedMethod === "UPLOADED_STATEMENTS" && canPrepare ? (
         <div className="prior-statement-upload">
           <div className="source-selector-grid">
-            <label className="field"><span>Previous statements format</span><select disabled={busy || !canEditComparatives} onChange={(event: InputValueEvent) => setUploadFormat(event.target.value as "XLSX" | "PDF")} value={uploadFormat}><option value="XLSX">Excel workbook (.xlsx)</option><option value="PDF">PDF financial statements</option></select><small>Born-digital PDFs are preferred. All PDF figures require confirmation.</small></label>
-            <div className="field"><span>Previous-year source file</span><FileField accept={uploadFormat === "XLSX" ? ".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : ".pdf,application/pdf"} disabled={busy || !canEditComparatives} fileName={uploadFile?.name} help="The original file is deleted immediately after analysis." key={uploadFileInputKey} label={`Select previous statements ${uploadFormat === "XLSX" ? "Excel workbook" : "PDF"}`} onChange={(fileList) => setUploadFile(Array.from(fileList ?? [])[0] ?? null)} /></div>
+            <div className="format-choice"><span>Previous statements format</span><strong>Excel workbook (.xlsx) · recommended</strong><small>PDF and scanned-document analysis is temporarily unavailable while its security controls are completed.</small></div>
+            <div className="field"><span>Previous-year source file</span><FileField accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={busy || !canEditComparatives || !periodGate.valid} fileName={uploadFile?.name} help="The original workbook is deleted immediately after analysis." key={uploadFileInputKey} label="Select previous statements Excel workbook" onChange={(fileList) => setUploadFile(Array.from(fileList ?? [])[0] ?? null)} /></div>
           </div>
-          <label className="check-row"><input checked={limitationsAcknowledged} onChange={(event: { target: { checked: boolean } }) => setLimitationsAcknowledged(event.target.checked)} type="checkbox" /><span>I understand that formulas, active PDF content, scans without text, and ambiguous period columns cannot be imported automatically.</span></label>
-          <button className="primary" disabled={busy || !canEditComparatives || !uploadFile || !limitationsAcknowledged} onClick={() => void analyzeComparativeSource()} type="button">{busy ? "Analysing…" : "Analyse previous statements"}</button>
+          <Alert>Only amounts headed by {periodGate.valid ? periodRange(state?.entity.comparative_period?.start, state?.entity.comparative_period?.end) : "the configured exact previous period"} will be proposed. Other period columns are ignored.</Alert>
+          <label className="check-row"><input checked={limitationsAcknowledged} disabled={!periodGate.valid} onChange={(event: { target: { checked: boolean } }) => setLimitationsAcknowledged(event.target.checked)} type="checkbox" /><span>I understand that Lexical reads clear values and period headings only; it does not run formulas, macros, or external links.</span></label>
+          <button className="primary" disabled={busy || !canEditComparatives || !periodGate.valid || !uploadFile || !limitationsAcknowledged} onClick={() => void analyzeComparativeSource()} type="button">{busy ? "Analysing…" : "Analyse previous statements"}</button>
           {analysis ? <SourceAnalysisReview analysisResponse={analysis} busy={busy} onCommit={commitComparativeSource} onDiscard={() => setAnalysis(null)} /> : null}
         </div>
       ) : null}
@@ -236,15 +239,16 @@ export function ComparativePanel({
                       <tr key={key}>
                         <td><strong>{ledger.ledger_name}</strong><small>{ledger.tally_parent_group || "No source group"}</small></td>
                         <td>{currentBalanceLabel(ledger.closing_balance_cy)}</td>
-                        <td><input aria-label={`${ledger.ledger_name} prior-year debit`} disabled={!canEditComparatives} inputMode="decimal" min="0" onChange={(event: InputValueEvent) => updateEntry(key, "debit", event.target.value)} step="0.01" type="number" value={entry.debit} /></td>
-                        <td><input aria-label={`${ledger.ledger_name} prior-year credit`} disabled={!canEditComparatives} inputMode="decimal" min="0" onChange={(event: InputValueEvent) => updateEntry(key, "credit", event.target.value)} step="0.01" type="number" value={entry.credit} /></td>
+                        <td><input aria-invalid={!validUnsignedDecimal(entry.debit)} aria-label={`${ledger.ledger_name} prior-year debit`} disabled={!canEditComparatives} inputMode="decimal" onChange={(event: InputValueEvent) => updateEntry(key, "debit", event.target.value)} pattern="\d+(\.\d+)?" type="text" value={entry.debit} /></td>
+                        <td><input aria-invalid={!validUnsignedDecimal(entry.credit)} aria-label={`${ledger.ledger_name} prior-year credit`} disabled={!canEditComparatives} inputMode="decimal" onChange={(event: InputValueEvent) => updateEntry(key, "credit", event.target.value)} pattern="\d+(\.\d+)?" type="text" value={entry.credit} /></td>
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
             </div>
-            <button className="primary" disabled={busy || !canEditComparatives} onClick={() => void saveManualComparatives()} type="button">Save comparative figures</button>
+            {!manualEntriesValid ? <Alert tone="error">Enter amounts using digits and an optional decimal point only.</Alert> : null}
+            <button className="primary" disabled={busy || !canEditComparatives || !manualEntriesValid} onClick={() => void saveManualComparatives()} type="button">Save comparative figures</button>
           </div>
         ) : <Alert tone="warning">Import the current-year trial balance before entering ledger-level comparative figures.</Alert>
       ) : null}
@@ -255,14 +259,17 @@ export function ComparativePanel({
             <span className={`status-pill ${comparativeVersion.status === "REVIEWER_APPROVED" ? "ok" : "warning"}`}>{comparativeVersionLabel(comparativeVersion.status)}</span>
           </div>
           {comparativeVersion.review_comment ? <Alert tone={comparativeVersion.status === "CHANGES_REQUESTED" ? "warning" : "neutral"}>Reviewer comment: {comparativeVersion.review_comment}</Alert> : null}
-          {versionValidations.length ? <ul aria-label="Persisted comparative validations" className="analysis-issue-list">{versionValidations.map((issue) => <li className={`analysis-issue ${issue.severity.toLowerCase()}`} key={`${issue.code}-${issue.message}`}><strong>{issue.code}</strong><span>{issue.severity.replace(/_/g, " ")}</span><p>{issue.message}</p></li>)}</ul> : <Alert tone="success">No persisted validation exceptions.</Alert>}
-          {versionEdits.length ? <div className="table-wrap"><table aria-label="Comparative edits and exclusions" className="compact-table"><thead><tr><th>Action</th><th>Target</th><th>Accepted amount</th><th>Reason</th></tr></thead><tbody>{versionEdits.map((edit) => <tr key={`${edit.fact_id}-${edit.action}`}><td>{edit.action.replace(/_/g, " ")}</td><td>{edit.target_code || "Excluded source line"}</td><td>{edit.accepted_amount == null ? "-" : money(edit.accepted_amount)}</td><td>{edit.reason}</td></tr>)}</tbody></table></div> : null}
-          <div className="table-wrap"><table aria-label="Accepted comparative figures" className="compact-table"><thead><tr><th>Canonical statement target</th><th>Accepted amount</th></tr></thead><tbody>{versionFacts.map((fact) => <tr key={fact.fact_id}><td>{fact.key}</td><td>{money(fact.amount)}</td></tr>)}</tbody></table></div>
-          {canPrepare && comparativeVersion.status === "PREPARER_CONFIRMED" ? <div className="version-action-box"><label className="field"><span>Submission note for reviewer</span><textarea onChange={(event: InputValueEvent) => setVersionActionComment(event.target.value)} value={versionActionComment} /></label><button className="primary" disabled={busy} onClick={() => void onSubmitComparativeSourceVersion(versionActionComment.trim())} type="button">Submit comparative set for review</button></div> : null}
+          {comparativeVersion.expected_period && comparativeVersion.selected_period ? <dl className="analysis-facts comparative-review-periods"><div><dt>Expected previous period</dt><dd>{periodRange(comparativeVersion.expected_period.start, comparativeVersion.expected_period.end)}</dd></div><div><dt>Period found in source</dt><dd>{periodRange(comparativeVersion.selected_period.start, comparativeVersion.selected_period.end)}</dd></div></dl> : <Alert tone="error">Period review evidence is unavailable. Submit a new source version before approval.</Alert>}
+          {!comparativeVersionPeriodMatches ? <Alert tone="error">The source period does not exactly match the expected previous period. Approval is blocked.</Alert> : null}
+          {comparativeVersion.completeness?.is_complete === false ? <Alert tone="error">This comparative set is incomplete. Missing statement lines: {comparativeVersion.completeness.missing_targets.map(friendlyTarget).join(", ")}.</Alert> : null}
+          {versionValidations.length ? <><p className="review-exception-summary" role="status">Review {versionValidations.length} validation {versionValidations.length === 1 ? "finding" : "findings"} before approval.</p><ul aria-label="Persisted comparative validations" className="analysis-issue-list">{versionValidations.map((issue) => <li className={`analysis-issue ${issue.severity.toLowerCase()}`} key={`${issue.code}-${issue.message}`}><strong>{friendlyIssueTitle(issue.code)}</strong><span>{friendlySeverity(issue.severity)}</span><p>{issue.message}</p><details className="technical-detail"><summary>Technical detail</summary><code>{issue.code}</code></details></li>)}</ul></> : <Alert tone="success">No persisted validation exceptions.</Alert>}
+          {reviewExceptions.length ? <ReviewItemsTable caption="Edits, mappings, and exclusions requiring reviewer attention" items={reviewExceptions} label="Comparative exceptions" /> : <Alert tone="success">No figures were edited, remapped, or excluded.</Alert>}
+          <ReviewItemsTable caption="Every figure in the persisted comparative set" items={reviewItems} label="All comparative figures" />
+          {canPrepare && comparativeVersion.status === "PREPARER_CONFIRMED" ? <div className="version-action-box">{comparativeVersionApprovalBlocked ? <Alert tone="error">Correct the period, completeness, and mandatory validation findings before submitting this set.</Alert> : null}<label className="field"><span>Submission note for reviewer</span><textarea onChange={(event: InputValueEvent) => setVersionActionComment(event.target.value)} value={versionActionComment} /></label><button className="primary" disabled={busy || comparativeVersionApprovalBlocked} onClick={() => void onSubmitComparativeSourceVersion(versionActionComment.trim())} type="button">Submit comparative set for review</button></div> : null}
           {canPrepare && comparativeVersion.status === "CHANGES_REQUESTED" ? <Alert tone="warning">Upload and confirm a corrected source to create a new version before resubmission.</Alert> : null}
-          {canReview && comparativeVersion.status === "SUBMITTED" ? <div className="version-action-box"><label className="field"><span>Reviewer comment</span><textarea onChange={(event: InputValueEvent) => setVersionActionComment(event.target.value)} value={versionActionComment} /></label><div className="action-row"><button disabled={busy || !versionActionComment.trim()} onClick={() => void onReviewComparativeSourceVersion(false, versionActionComment.trim())} type="button">Return for changes</button><button className="primary" disabled={busy} onClick={() => void onReviewComparativeSourceVersion(true, versionActionComment.trim())} type="button">Approve comparative set</button></div></div> : null}
+          {canReview && comparativeVersion.status === "SUBMITTED" ? <div className="version-action-box">{comparativeVersionApprovalBlocked ? <Alert tone="error">Approval is blocked until the period, completeness, and mandatory validation checks all pass.</Alert> : null}<label className="field"><span>Reviewer comment</span><textarea onChange={(event: InputValueEvent) => setVersionActionComment(event.target.value)} value={versionActionComment} /></label><div className="action-row"><button disabled={busy || !versionActionComment.trim()} onClick={() => void onReviewComparativeSourceVersion(false, versionActionComment.trim())} type="button">Return for changes</button><button className="primary" disabled={busy || comparativeVersionApprovalBlocked} onClick={() => void onReviewComparativeSourceVersion(true, versionActionComment.trim())} type="button">Approve reviewed figures</button></div></div> : null}
           {comparativeVersion.status === "REVIEWER_APPROVED" ? <Alert tone="success">The reviewer approved this comparative set. A later edit will create a new version and invalidate this approval.</Alert> : null}
-          <p className="raw-deletion-receipt">Original uploaded file not retained.</p>
+          <p className="raw-deletion-receipt">Original uploaded file not retained. Re-upload the source if the reviewer needs to inspect its visual layout again.</p>
         </section>
       ) : null}
       </div>
@@ -288,25 +295,53 @@ function RollForwardSummary({ preview }: { preview: Record<string, unknown> }) {
   return <Alert tone="warning">Preview: {notes} note sections will be copied; {resets} current-year schedule sections will still require update. Current source evidence is not copied from the prior year.</Alert>;
 }
 
+function ReviewItemsTable({ caption, items, label }: { caption: string; items: ComparativeReviewItem[]; label: string }) {
+  if (!items.length) return <Alert tone="warning">No persisted figures are available for review.</Alert>;
+  return (
+    <div aria-label={label} className="table-wrap" role="region" tabIndex={0}>
+      <table aria-label={label} className="compact-table comparative-review-table">
+        <caption>{caption}</caption>
+        <thead><tr><th scope="col">Statement line</th><th scope="col">Action</th><th scope="col">Proposed amount</th><th scope="col">Accepted amount</th><th scope="col">Reason</th></tr></thead>
+        <tbody>{items.map((item) => <tr key={`${item.fact_id}-${item.action}`}><td><strong>{item.target_label || "Excluded source line"}</strong>{item.target_code ? <details className="technical-detail"><summary>Technical detail</summary><code>{item.target_code}</code></details> : null}</td><td>{friendlyAction(item.action)}</td><td>{item.proposed_amount == null ? "—" : formatDecimalString(item.proposed_amount)}</td><td>{item.accepted_amount == null ? "—" : formatDecimalString(item.accepted_amount)}</td><td>{item.reason || "No change recorded"}</td></tr>)}</tbody>
+      </table>
+    </div>
+  );
+}
+
 function ledgerKey(ledger: TrialBalanceLedger) {
   return ledger.ledger_id || ledger.ledger_name;
 }
 
 function entryFromLedger(ledger: TrialBalanceLedger): Entry {
-  const value = Number(ledger.closing_balance_py);
-  if (!Number.isFinite(value) || value === 0) return { credit: "", debit: "" };
-  return value > 0 ? { credit: String(value), debit: "" } : { credit: "", debit: String(Math.abs(value)) };
+  const value = String(ledger.closing_balance_py ?? "0").trim();
+  if (decimalSign(value) === 0) return { credit: "", debit: "" };
+  return decimalSign(value) > 0 ? { credit: absoluteDecimal(value), debit: "" } : { credit: "", debit: absoluteDecimal(value) };
 }
 
-function comparativeValue(entry: Entry) {
-  if (entry.debit !== "") return -Number(entry.debit);
-  if (entry.credit !== "") return Number(entry.credit);
+function comparativeValue(entry: Entry): string | null {
+  if (entry.debit !== "") return decimalSign(entry.debit) === 0 ? "0" : `-${absoluteDecimal(entry.debit)}`;
+  if (entry.credit !== "") return absoluteDecimal(entry.credit);
   return null;
 }
 
-function currentBalanceLabel(value: number) {
-  const amount = Number(value);
-  return `${money(Math.abs(amount))} ${amount < 0 ? "Dr" : "Cr"}`;
+function decimalSign(value: string) {
+  const normalized = value.trim();
+  if (!/^[+-]?\d+(?:\.\d+)?$/.test(normalized) || /^[+-]?0+(?:\.0+)?$/.test(normalized)) return 0;
+  return normalized.startsWith("-") ? -1 : 1;
+}
+
+function absoluteDecimal(value: string) {
+  return value.trim().replace(/^[+-]/, "");
+}
+
+function validUnsignedDecimal(value: string) {
+  return value === "" || /^\d+(?:\.\d+)?$/.test(value);
+}
+
+function currentBalanceLabel(value: number | string) {
+  const raw = String(value).trim();
+  const debit = raw.startsWith("-");
+  return `${formatDecimalString(raw.replace(/^[+-]/, ""))} ${debit ? "Dr" : "Cr"}`;
 }
 
 function sourceLabel(source: string) {
@@ -326,6 +361,63 @@ function comparativeMethod(source: string) {
 function periodRange(start?: string | null, end?: string | null) {
   if (!start || !end) return "Not configured";
   return `${displayDate(start)} to ${displayDate(end)}`;
+}
+
+function comparativePeriodGate(state: EngagementState | null) {
+  const start = state?.entity.comparative_period?.start;
+  const end = state?.entity.comparative_period?.end;
+  const currentStart = state?.period?.start;
+  if (!start || !end) return { message: "Configure the exact immediately preceding reporting period first.", valid: false };
+  if (!isIsoDate(start) || !isIsoDate(end) || start > end) return { message: "The configured previous reporting period is invalid.", valid: false };
+  if (!currentStart || !isIsoDate(currentStart)) return { message: "Configure the current reporting period before adding previous-year statements.", valid: false };
+  if (end >= currentStart) return { message: "The previous reporting period must end before the current reporting period starts.", valid: false };
+  return { message: "", valid: true };
+}
+
+function isIsoDate(value: string) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
+}
+
+function friendlySeverity(severity: string) {
+  if (severity === "HARD_BLOCK" || severity === "ERROR") return "Must be corrected";
+  if (severity === "REVIEW_REQUIRED" || severity === "WARNING") return "Needs review";
+  return "Information";
+}
+
+function friendlyIssueTitle(code: string) {
+  const labels: Record<string, string> = {
+    COMPARATIVE_PERIOD_MISMATCH: "Previous-year period does not match",
+    COMPARATIVE_INCOMPLETE: "Previous-year figures are incomplete",
+  };
+  return labels[code] ?? friendlyTarget(code);
+}
+
+function friendlyTarget(value: string) {
+  return value.toLocaleLowerCase().replace(/_/g, " ").replace(/^.|\s./g, (character) => character.toLocaleUpperCase());
+}
+
+function friendlyAction(action: ComparativeReviewItem["action"]) {
+  if (action === "AMOUNT_EDITED") return "Amount edited";
+  if (action === "MAPPED") return "Mapped by preparer";
+  if (action === "EXCLUDED") return "Excluded";
+  return "Accepted as proposed";
+}
+
+function samePeriod(expected?: { start: string; end: string }, selected?: { start: string; end: string }) {
+  return Boolean(expected && selected && expected.start === selected.start && expected.end === selected.end);
+}
+
+function formatDecimalString(value: string) {
+  const match = value.trim().match(/^([+-]?)(\d+)(?:\.(\d+))?$/);
+  if (!match) return value;
+  const integer = match[2].replace(/^0+(?=\d)/, "") || "0";
+  const fraction = match[3] ?? "";
+  const lastThree = integer.slice(-3);
+  const leading = integer.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ",");
+  const grouped = leading ? `${leading},${lastThree}` : lastThree;
+  const displayedFraction = fraction.length < 2 ? fraction.padEnd(2, "0") : fraction;
+  const sign = match[1] === "-" && !/^0(?:\.0*)?$/.test(`${integer}.${fraction}`) ? "-" : "";
+  return `${sign}${grouped}.${displayedFraction}`;
 }
 
 function comparativeVersionLabel(status: string) {

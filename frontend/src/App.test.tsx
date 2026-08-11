@@ -231,7 +231,7 @@ describe("CA financial statement preparation workflow", () => {
 
     await screen.findByRole("heading", { name: "Sources" });
     await user.upload(screen.getByLabelText(/Select trial balance XML/i), new File(["<ENVELOPE />"], "TrialBal.xml", { type: "text/xml" }));
-    await user.click(screen.getByRole("checkbox", { name: /I understand that formulas/i }));
+    await user.click(screen.getByRole("checkbox", { name: /intended accounting export/i }));
     await user.click(screen.getByRole("button", { name: "Analyse without retaining file" }));
 
     expect(await screen.findByRole("heading", { name: "Review proposed import" })).toBeInTheDocument();
@@ -513,7 +513,7 @@ describe("CA financial statement preparation workflow", () => {
   it("shows prior-year and capital movement cues on user data", async () => {
     const user = userEvent.setup();
     const state = sampleState();
-    state.entity.comparative_period = { source: "PRIOR_ENGAGEMENT" };
+    state.entity.comparative_period = comparativePeriod("PRIOR_ENGAGEMENT");
     state.meta.prior_engagement_id = "prior-1";
     state.validations.review_findings = [
       {
@@ -540,7 +540,7 @@ describe("CA financial statement preparation workflow", () => {
 
   it("shows the full source warning and locks saved manual comparatives for processors", async () => {
     const state = sampleState();
-    state.entity.comparative_period = { source: "MANUAL_ENTRY" };
+    state.entity.comparative_period = comparativePeriod("MANUAL_ENTRY");
     state.source_data.trial_balance[0].closing_balance_py = -900;
     state.source_data.trial_balance[1].closing_balance_py = 900;
     mockStateFetch(state, {
@@ -549,7 +549,7 @@ describe("CA financial statement preparation workflow", () => {
     render(<App />);
 
     await screen.findByRole("heading", { name: "Sources" });
-    expect(screen.getByText(/quality and accuracy of the financial statements are directly dependent/i)).toBeInTheDocument();
+    expect(screen.getByText(/Before importing: use the final, reconciled trial balance/i)).toBeInTheDocument();
     expect(screen.getByText(/manual comparative figures are locked after their initial save/i)).toBeInTheDocument();
     expect(screen.getByLabelText("Bank prior-year debit")).toBeDisabled();
   });
@@ -557,7 +557,7 @@ describe("CA financial statement preparation workflow", () => {
   it("lets the assigned preparer submit the confirmed comparative version without displaying its technical id", async () => {
     const user = userEvent.setup();
     const state = sampleState();
-    state.entity.comparative_period = { source: "EXCEL_IMPORT" };
+    state.entity.comparative_period = comparativePeriod("EXCEL_IMPORT");
     state.source_data.comparative_source_version = comparativeVersion("PREPARER_CONFIRMED");
     mockStateFetch(state, {
       me: { email: "processor@example.test", firm_name: "Demo Firm", name: "Processor", role: "processor", tenant_id: "tenant-1", user_id: "user-1" },
@@ -576,7 +576,7 @@ describe("CA financial statement preparation workflow", () => {
   it("requires a reviewer reason when returning a submitted comparative version", async () => {
     const user = userEvent.setup();
     const state = sampleState();
-    state.entity.comparative_period = { source: "EXCEL_IMPORT" };
+    state.entity.comparative_period = comparativePeriod("EXCEL_IMPORT");
     state.source_data.comparative_source_version = comparativeVersion("SUBMITTED");
     mockStateFetch(state, { me: reviewerUser() });
     const returnVersion = vi.spyOn(EngineApi.prototype, "returnComparativeSourceVersion").mockResolvedValue({});
@@ -591,8 +591,8 @@ describe("CA financial statement preparation workflow", () => {
     await user.click(returnButton);
 
     expect(returnVersion).toHaveBeenCalledWith("comparative-version-internal-id", "Reconcile Note 16 to the face statement");
-    await waitFor(() => expect(screen.getByRole("button", { name: "Approve comparative set" })).toBeEnabled());
-    await user.click(screen.getByRole("button", { name: "Approve comparative set" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Approve reviewed figures" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Approve reviewed figures" }));
     expect(approveVersion).toHaveBeenCalledWith("comparative-version-internal-id", "Reconcile Note 16 to the face statement");
   });
 
@@ -861,12 +861,14 @@ describe("CA financial statement preparation workflow", () => {
 
     await screen.findByRole("heading", { name: "Sources" });
     await user.upload(screen.getByLabelText(/Select trial balance XML/i), new File(["<xml />"], "replacement.xml", { type: "text/xml" }));
-    await user.click(screen.getByRole("checkbox", { name: /I understand that formulas/i }));
+    await user.click(screen.getByRole("checkbox", { name: /intended accounting export/i }));
     await user.click(screen.getByRole("button", { name: "Analyse without retaining file" }));
 
     const confirm = await screen.findByRole("button", { name: "Confirm and import source" });
     expect(confirm).toBeDisabled();
-    await user.click(screen.getByRole("checkbox", { name: /I confirm this is the final source for 1 April 2024 to 31 March 2025/i }));
+    await user.click(screen.getByRole("checkbox", { name: "Reviewed Bank" }));
+    await user.click(screen.getByRole("checkbox", { name: "Reviewed Capital" }));
+    await user.click(screen.getByRole("checkbox", { name: /I reviewed every displayed ledger for 1 April 2024 to 31 March 2025/i }));
     expect(confirm).toBeEnabled();
   });
 
@@ -1014,8 +1016,10 @@ function sourceAnalysisResponse(overrides: Partial<SourceAnalysisResponse["analy
 
 function comparativeVersion(status: "PREPARER_CONFIRMED" | "SUBMITTED") {
   return {
+    completeness: { is_complete: true, missing_targets: [] },
     currency: "INR",
     edits: [],
+    expected_period: { end: "2025-03-31", start: "2024-04-01" },
     facts: [],
     normalized_revision_sha256: "a".repeat(64),
     period_end: "2025-03-31",
@@ -1024,15 +1028,22 @@ function comparativeVersion(status: "PREPARER_CONFIRMED" | "SUBMITTED") {
     prepared_by: "user-1",
     presentation_unit: "FULL_RUPEES",
     raw_file_retained: false as const,
+    review_items: [{ accepted_amount: "1000", action: "ACCEPTED" as const, edited: false, excluded: false, fact_id: "fact-1", proposed_amount: null, reason: null, target_code: "BS_TOTAL_ASSETS", target_label: "Total assets" }],
+    exceptions: [],
     review_comment: null,
     reviewed_at: null,
     reviewed_by: null,
+    selected_period: { end: "2025-03-31", start: "2024-04-01" },
     source_format: "XLSX",
     status,
     version_id: "comparative-version-internal-id",
     version_number: 1,
     validations: [],
   };
+}
+
+function comparativePeriod(source: string) {
+  return { end: "2025-03-31", source, start: "2024-04-01" };
 }
 
 function sampleState(): EngagementState {

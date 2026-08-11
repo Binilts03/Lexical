@@ -3,7 +3,19 @@ export function humanize(value: string) {
 }
 
 export function money(value: number | string | null | undefined | unknown) {
-  return new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2, minimumFractionDigits: 2 }).format(Number(value ?? 0));
+  const raw = typeof value === "string" ? value.trim() : String(value ?? 0);
+  const match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(raw);
+  if (!match) return new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2, minimumFractionDigits: 2 }).format(Number(value ?? 0));
+  const negative = match[1] === "-";
+  const fraction = (match[3] ?? "").padEnd(3, "0");
+  let scaled = BigInt(match[2]) * 100n + BigInt(fraction.slice(0, 2));
+  if (fraction[2] >= "5") scaled += 1n;
+  const integer = (scaled / 100n).toString();
+  const decimals = (scaled % 100n).toString().padStart(2, "0");
+  const grouped = integer.length <= 3
+    ? integer
+    : `${integer.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ",")},${integer.slice(-3)}`;
+  return `${negative && scaled !== 0n ? "-" : ""}${grouped}.${decimals}`;
 }
 
 export function text(value: unknown) {

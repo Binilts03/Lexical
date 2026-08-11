@@ -105,6 +105,8 @@ export interface ComparativeSourceVersion {
   normalized_revision_sha256: string;
   period_start: string;
   period_end: string;
+  expected_period: { start: string; end: string };
+  selected_period: { start: string; end: string };
   prepared_by: string;
   prepared_at?: string | null;
   reviewed_by?: string | null;
@@ -120,7 +122,25 @@ export interface ComparativeSourceVersion {
     reason: string;
   }>;
   validations: SourceAnalysisIssue[];
+  review_items: ComparativeReviewItem[];
+  exceptions: ComparativeReviewItem[];
+  completeness: {
+    is_complete: boolean;
+    missing_targets: string[];
+  };
   raw_file_retained: false;
+}
+
+export interface ComparativeReviewItem {
+  fact_id: string;
+  target_code: string | null;
+  target_label: string | null;
+  accepted_amount: string | null;
+  proposed_amount?: string | null;
+  action: "ACCEPTED" | "AMOUNT_EDITED" | "MAPPED" | "EXCLUDED";
+  edited: boolean;
+  excluded: boolean;
+  reason: string | null;
 }
 
 export interface UserCreatePayload {
@@ -139,8 +159,8 @@ export interface EngagementCreatePayload {
 }
 
 export interface ComparativeBalancesPayload {
-  by_ledger_id?: Record<string, number | null>;
-  by_ledger_name?: Record<string, number | null>;
+  by_ledger_id?: Record<string, string | null>;
+  by_ledger_name?: Record<string, string | null>;
 }
 
 export interface EngagementStateUpdatePayload {
@@ -193,9 +213,9 @@ export interface PriorEngagementCandidate {
 }
 
 export interface TrialBalanceSummary {
-  debit_total_cy: number;
-  credit_total_cy: number;
-  difference_cy: number;
+  debit_total_cy: number | string;
+  credit_total_cy: number | string;
+  difference_cy: number | string;
   is_tallied: boolean;
   ledger_count: number;
   source_channel: string | null;
@@ -207,9 +227,9 @@ export interface TrialBalanceLedger {
   ledger_name: string;
   tally_parent_group?: string | null;
   tally_primary_group?: string | null;
-  opening_balance_cy?: number | null;
-  closing_balance_cy: number;
-  closing_balance_py?: number | null;
+  opening_balance_cy?: number | string | null;
+  closing_balance_cy: number | string;
+  closing_balance_py?: number | string | null;
   is_control_account?: boolean;
   account_code?: string | null;
 }

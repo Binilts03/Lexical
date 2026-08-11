@@ -10,6 +10,8 @@
 | End-to-end accountant workflow | [end-to-end-user-flow.md](end-to-end-user-flow.md) |
 | Product requirements and output rules | [handoff/00_MASTER_PRD.md](handoff/00_MASTER_PRD.md) |
 | Data import contract | [handoff/03_DATA_IMPORT_SPECIFICATION.md](handoff/03_DATA_IMPORT_SPECIFICATION.md) |
+| OCR and PDF extraction decision | [ocr-pdf-extraction-landscape-research.md](ocr-pdf-extraction-landscape-research.md) |
+| Year-round MSME product opportunities | [msme-year-round-product-opportunities-research.md](msme-year-round-product-opportunities-research.md) |
 | Note applicability | [handoff/04_NOTE_APPLICABILITY_MATRIX.md](handoff/04_NOTE_APPLICABILITY_MATRIX.md) |
 | Notes building guide | [handoff/05_NOTES_BUILDING_GUIDE.md](handoff/05_NOTES_BUILDING_GUIDE.md) |
 | Backend/frontend workbench contract | [BACKEND_WORKBENCH_CONTRACT.md](BACKEND_WORKBENCH_CONTRACT.md) |

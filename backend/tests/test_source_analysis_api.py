@@ -18,7 +18,15 @@ from sqlalchemy.pool import StaticPool
 
 from app.api import source_analysis as source_analysis_api
 from app.api.auth import create_access_token
+from app.application import source_analysis as source_analysis_application
 from app.core.config import get_settings
+from app.domain.source_analysis import (
+    CandidateLedger,
+    ReportingPeriod,
+    SourceAnalysis,
+    SourceFormat,
+    SourcePurpose,
+)
 from app.main import app
 from app.persistence.models import (
     Base,
@@ -243,6 +251,108 @@ def test_current_trial_balance_commit_persists_only_metadata_and_normalized_ledg
         ("Cash-in-Hand", Decimal("-1000.00")),
     ]
     assert list(tmp_path.rglob("*")) == []
+
+
+def test_current_trial_balance_commit_preserves_decimal_amounts_beyond_float_precision(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    session = _session()
+    seeded = _seed_engagement(session)
+    exact_amount = Decimal("9007199254740993.27")
+    captured_result = None
+
+    def exact_analysis(_content: bytes, **kwargs) -> SourceAnalysis:
+        return SourceAnalysis(
+            purpose=SourcePurpose.CURRENT_TRIAL_BALANCE,
+            source_format=SourceFormat.XLSX,
+            ledgers=(
+                CandidateLedger("Exact debit", -exact_amount),
+                CandidateLedger("Exact credit", exact_amount),
+            ),
+            selected_period=ReportingPeriod(date(2025, 4, 1), date(2026, 3, 31)),
+            context_fingerprint=kwargs["context"].fingerprint(),
+        )
+
+    monkeypatch.setattr(source_analysis_api, "analyze_source", exact_analysis)
+
+    def capture_exact_ledgers(*_args, result, **_kwargs):
+        nonlocal captured_result
+        captured_result = result
+        return []
+
+    monkeypatch.setattr(
+        source_analysis_application,
+        "persist_normalized_ledgers",
+        capture_exact_ledgers,
+    )
+    with _client(session, tmp_path) as client:
+        analyzed = _analyze(
+            client,
+            seeded.engagement_id,
+            b"sanitized workbook bytes",
+            actor=seeded.processor,
+        )
+        assert analyzed.status_code == 200, analyzed.text
+        assert analyzed.json()["analysis"]["ledgers"][0]["closing_balance"] == str(-exact_amount)
+        committed = _commit(
+            client,
+            seeded.engagement_id,
+            seeded.processor,
+            analyzed.json(),
+            declaration=_current_declaration(),
+        )
+
+    assert committed.status_code == 200, committed.text
+    assert captured_result is not None
+    assert sorted(row.closing_balance for row in captured_result.ledgers) == [
+        -exact_amount,
+        exact_amount,
+    ]
+
+
+def test_current_trial_balance_commit_recomputes_balance_instead_of_trusting_issue_metadata(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    session = _session()
+    seeded = _seed_engagement(session)
+
+    def inconsistent_analysis(_content: bytes, **kwargs) -> SourceAnalysis:
+        return SourceAnalysis(
+            purpose=SourcePurpose.CURRENT_TRIAL_BALANCE,
+            source_format=SourceFormat.XLSX,
+            ledgers=(
+                CandidateLedger("Debit", Decimal("-100")),
+                CandidateLedger("Credit", Decimal("99")),
+            ),
+            issues=(),
+            selected_period=ReportingPeriod(date(2025, 4, 1), date(2026, 3, 31)),
+            context_fingerprint=kwargs["context"].fingerprint(),
+        )
+
+    monkeypatch.setattr(source_analysis_api, "analyze_source", inconsistent_analysis)
+    with _client(session, tmp_path) as client:
+        analyzed = _analyze(
+            client,
+            seeded.engagement_id,
+            b"sanitized workbook bytes",
+            actor=seeded.processor,
+        )
+        assert analyzed.status_code == 200, analyzed.text
+        assert analyzed.json()["analysis"]["issues"] == []
+        assert analyzed.json()["analysis"]["tb_summary"]["is_tallied"] is False
+        committed = _commit(
+            client,
+            seeded.engagement_id,
+            seeded.processor,
+            analyzed.json(),
+            declaration=_current_declaration(),
+        )
+
+    assert committed.status_code == 422
+    assert committed.json()["detail"]["code"] == "ANALYSIS_HAS_HARD_BLOCKS"
+    _assert_no_source_records(session)
 
 
 def test_analysis_token_rejects_tampering_cross_engagement_binding_and_replay(

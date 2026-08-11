@@ -14,6 +14,8 @@ links:
 
 Research date: 10 August 2026
 
+> Implementation status (11 August 2026): ephemeral Tally XML/Tally NCE XML/current-TB XLSX analysis and strict prior-statement XLSX review are implemented. All PDF/OCR analysis currently fails closed before request-body parsing; the PDF/OCR sections below describe the gated future design, not a supported production capability.
+
 ## Recommendation
 
 Build one accountant-facing **Source Analysis module** with two clearly separate jobs:

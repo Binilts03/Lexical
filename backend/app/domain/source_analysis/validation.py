@@ -1,9 +1,81 @@
 from __future__ import annotations
 
 from collections import Counter
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
+from .facts import COMPARATIVE_FACTS
 from .models import AnalysisIssue, CandidateFact, CandidateLedger, IssueSeverity
+
+_REQUIRED_COMPARATIVE_FACE_FACTS = {
+    "BS_TOTAL_ASSETS",
+    "BS_TOTAL_OWNERS_FUNDS_AND_LIABILITIES",
+    "PNL_PROFIT_BEFORE_TAX",
+    "PNL_PROFIT_FOR_YEAR",
+    "PNL_TAX_EXPENSE",
+    "PNL_TOTAL_EXPENSES",
+    "PNL_TOTAL_INCOME",
+}
+_FACE_NOTE_REQUIREMENTS = {
+    definition.key: f"NOTE_{definition.note_number}_TOTAL"
+    for definition in COMPARATIVE_FACTS
+    if definition.note_number is not None and not definition.key.startswith("NOTE_")
+}
+
+
+def comparative_fact_completeness(
+    facts: list[dict],
+    review_items: list[dict],
+    required_targets: set[str] | None = None,
+) -> tuple[bool, tuple[str, ...]]:
+    facts_by_id = {
+        str(row.get("fact_id")): row
+        for row in facts
+        if isinstance(row, dict) and row.get("fact_id")
+    }
+    evidence_by_id = {
+        str(row.get("fact_id")): row
+        for row in review_items
+        if isinstance(row, dict) and row.get("fact_id")
+    }
+    missing: set[str] = set()
+    facts_by_key = {str(row.get("key")): row for row in facts_by_id.values() if row.get("key")}
+    if not facts_by_id:
+        missing.add("AT_LEAST_ONE_ACCEPTED_FIGURE")
+    missing.update(_REQUIRED_COMPARATIVE_FACE_FACTS - facts_by_key.keys())
+    missing.update((required_targets or set()) - facts_by_key.keys())
+    if not any(key.startswith("NOTE_") for key in facts_by_key):
+        missing.add("AT_LEAST_ONE_NOTE_TOTAL")
+    for face_key, note_key in _FACE_NOTE_REQUIREMENTS.items():
+        face = facts_by_key.get(face_key)
+        if (
+            face is not None
+            and _is_nonzero_decimal(face.get("amount"))
+            and note_key not in facts_by_key
+        ):
+            missing.add(note_key)
+    for fact_id, evidence in evidence_by_id.items():
+        target_code = str(evidence.get("target_code") or "")
+        if not target_code and not _is_nonzero_decimal(evidence.get("proposed_amount")):
+            continue
+        if evidence.get("action") == "EXCLUDED":
+            if not str(evidence.get("reason") or "").strip():
+                missing.add(target_code or fact_id)
+            continue
+        fact = facts_by_id.get(fact_id)
+        if fact is None or (target_code and str(fact.get("key") or "") != target_code):
+            missing.add(target_code or fact_id)
+    for fact_id, fact in facts_by_id.items():
+        if fact_id not in evidence_by_id:
+            missing.add(str(fact.get("key") or fact_id))
+    ordered_missing = tuple(sorted(missing))
+    return not ordered_missing, ordered_missing
+
+
+def _is_nonzero_decimal(value: object) -> bool:
+    try:
+        return Decimal(str(value)) != 0
+    except (InvalidOperation, TypeError, ValueError):
+        return True
 
 
 def validate_trial_balance(ledgers: tuple[CandidateLedger, ...]) -> tuple[AnalysisIssue, ...]:

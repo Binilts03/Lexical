@@ -212,7 +212,7 @@ CSV trial-balance import is not exposed by Source Analysis in this release. Add 
 
 ### 5.1 Source Options (user chooses)
 1. **Previous financial statements `.xlsx`:** select only the exact immediately preceding period after entity, unit, mapping, and arithmetic checks
-2. **Born-digital previous financial statements PDF:** propose confirmed facts only; image-only/scanned PDF is blocked because OCR is not yet supported
+2. **PDF (roadmap):** all previous-statement PDFs currently fail closed before the request body is read. Born-digital parsing and scanned-PDF OCR remain disabled until an isolated, no-retention benchmark proves exact-period, table, sign, unit, completeness, and accounting-reconciliation safety.
 3. **Prior engagement in system:** pull from the same entity's exact approved predecessor engagement
 4. **Manual entry:** user enters comparative figures with an audit trail
 5. **First financial statements:** nil comparatives after an explicit first-year declaration

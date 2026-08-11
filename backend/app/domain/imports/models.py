@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date
+from decimal import Decimal
 from enum import StrEnum
 from uuid import uuid4
 
@@ -34,7 +35,7 @@ class ImportIssue:
     code: str
     severity: Severity
     message: str
-    difference: float | None = None
+    difference: Decimal | float | None = None
 
 
 class ImportHardBlock(ValueError):
@@ -48,8 +49,8 @@ class NormalizedLedger:
     ledger_name: str
     source_parent_group: str | None
     source_account_type: str | None
-    opening_balance: float | None
-    closing_balance: float
+    opening_balance: Decimal | float | None
+    closing_balance: Decimal | float
     source_channel: SourceChannel
     import_id: str = field(default_factory=lambda: str(uuid4()))
 

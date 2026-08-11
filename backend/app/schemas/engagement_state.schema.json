@@ -48,7 +48,7 @@
           "event_id": { "type": "string" },
           "action": {
             "type": "string",
-            "enum": ["ASSIGNED", "SOURCE_REFRESHED", "SUBMITTED_FOR_REVIEW", "APPROVED", "RETURNED_TO_DRAFT", "REOPENED", "COMMENTED", "VALIDATION_OVERRIDE", "COMPARATIVE_AMENDED", "NOTE_SUBMITTED", "NOTE_APPROVED", "NOTE_CHANGES_REQUESTED", "SECTION_SUBMITTED", "SECTION_APPROVED", "SECTION_CHANGES_REQUESTED"]
+            "enum": ["ASSIGNED", "SOURCE_REFRESHED", "SOURCE_ANALYSIS_CONFIRMED", "SUBMITTED_FOR_REVIEW", "APPROVED", "RETURNED_TO_DRAFT", "REOPENED", "COMMENTED", "VALIDATION_OVERRIDE", "COMPARATIVE_AMENDED", "COMPARATIVE_CONFIRMED", "COMPARATIVE_SUPERSEDED", "COMPARATIVE_SUBMITTED", "COMPARATIVE_APPROVED", "COMPARATIVE_RETURNED", "NOTE_SUBMITTED", "NOTE_APPROVED", "NOTE_CHANGES_REQUESTED", "SECTION_SUBMITTED", "SECTION_APPROVED", "SECTION_CHANGES_REQUESTED"]
           },
           "actor_id": { "type": "string" },
           "processor_id": { "type": ["string", "null"] },
@@ -330,9 +330,9 @@
           "description": "Source trial balance control totals computed from signed ledger balances; positive balances are credits and negative balances are debits.",
           "required": ["debit_total_cy", "credit_total_cy", "difference_cy", "is_tallied", "ledger_count", "source_channel", "normalized_revision_sha256"],
           "properties": {
-            "debit_total_cy": { "type": "number" },
-            "credit_total_cy": { "type": "number" },
-            "difference_cy": { "type": "number" },
+            "debit_total_cy": { "type": "string" },
+            "credit_total_cy": { "type": "string" },
+            "difference_cy": { "type": "string" },
             "is_tallied": { "type": "boolean" },
             "ledger_count": { "type": "integer", "minimum": 0 },
             "source_channel": { "type": ["string", "null"], "enum": ["TALLY_XML", "TALLY_NCE_XML", "ZOHO_API", "EXCEL", "CSV", null] },
@@ -350,9 +350,9 @@
               "ledger_name": { "type": "string" },
               "tally_parent_group": { "type": ["string", "null"], "description": "Immediate parent group from Tally" },
               "tally_primary_group": { "type": ["string", "null"], "description": "Top-level group from Tally hierarchy" },
-              "opening_balance_cy": { "type": ["number", "null"], "description": "Signed: positive=credit, negative=debit" },
-              "closing_balance_cy": { "type": "number", "description": "Signed: positive=credit, negative=debit" },
-              "closing_balance_py": { "type": ["number", "null"] },
+              "opening_balance_cy": { "type": ["string", "null"], "description": "Exact signed decimal string: positive=credit, negative=debit" },
+              "closing_balance_cy": { "type": "string", "description": "Exact signed decimal string: positive=credit, negative=debit" },
+              "closing_balance_py": { "type": ["string", "null"] },
               "is_control_account": { "type": "boolean", "default": false }
             }
           }
@@ -430,6 +430,7 @@
         },
         "comparative_source_version": {
           "type": ["object", "null"],
+          "required": ["version_id", "version_number", "status", "source_format", "currency", "presentation_unit", "normalized_revision_sha256", "expected_period", "selected_period", "facts", "edits", "validations", "issues", "review_items", "exceptions", "completeness", "raw_file_retained"],
           "properties": {
             "version_id": { "type": "string" },
             "version_number": { "type": "integer", "minimum": 1 },
@@ -440,6 +441,22 @@
             "normalized_revision_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
             "period_start": { "type": "string", "format": "date" },
             "period_end": { "type": "string", "format": "date" },
+            "expected_period": {
+              "type": "object",
+              "required": ["start", "end"],
+              "properties": {
+                "start": { "type": "string", "format": "date" },
+                "end": { "type": "string", "format": "date" }
+              }
+            },
+            "selected_period": {
+              "type": "object",
+              "required": ["start", "end"],
+              "properties": {
+                "start": { "type": "string", "format": "date" },
+                "end": { "type": "string", "format": "date" }
+              }
+            },
             "prepared_by": { "type": "string" },
             "prepared_at": { "type": ["string", "null"], "format": "date-time" },
             "reviewed_by": { "type": ["string", "null"] },
@@ -448,6 +465,34 @@
             "facts": { "type": "array", "items": { "type": "object" } },
             "edits": { "type": "array", "items": { "type": "object" } },
             "validations": { "type": "array", "items": { "type": "object" } },
+            "issues": { "type": "array", "items": { "type": "object" } },
+            "review_items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["fact_id", "target_code", "target_label", "proposed_amount", "accepted_amount", "action", "edited", "excluded", "reason"],
+                "properties": {
+                  "fact_id": { "type": "string" },
+                  "target_code": { "type": ["string", "null"] },
+                  "target_label": { "type": ["string", "null"] },
+                  "accepted_amount": { "type": ["string", "null"] },
+                  "proposed_amount": { "type": ["string", "null"] },
+                  "action": { "type": "string", "enum": ["ACCEPTED", "AMOUNT_EDITED", "MAPPED", "EXCLUDED"] },
+                  "edited": { "type": "boolean" },
+                  "excluded": { "type": "boolean" },
+                  "reason": { "type": ["string", "null"] }
+                }
+              }
+            },
+            "exceptions": { "type": "array", "items": { "type": "object" } },
+            "completeness": {
+              "type": "object",
+              "required": ["is_complete", "missing_targets"],
+              "properties": {
+                "is_complete": { "type": "boolean" },
+                "missing_targets": { "type": "array", "items": { "type": "string" } }
+              }
+            },
             "raw_file_retained": { "const": false }
           }
         },
@@ -746,7 +791,7 @@
             },
             "undistributed_surplus": { "type": "object", "properties": { "cy": { "type": "number" }, "py": { "type": ["number", "null"] } } },
             "total_cy": { "type": "number" },
-            "total_py": { "type": ["number", "null"] }
+            "total_py": { "type": ["number", "string", "null"] }
           }
         },
 
@@ -778,7 +823,7 @@
                 "secured": { "$ref": "#/definitions/BorrowingCategory" },
                 "unsecured": { "$ref": "#/definitions/BorrowingCategory" },
                 "total_cy": { "type": "number" },
-                "total_py": { "type": ["number", "null"] }
+                "total_py": { "type": ["number", "string", "null"] }
               }
             },
             "short_term": {
@@ -787,7 +832,7 @@
                 "secured": { "$ref": "#/definitions/BorrowingCategory" },
                 "unsecured": { "$ref": "#/definitions/BorrowingCategory" },
                 "total_cy": { "type": "number" },
-                "total_py": { "type": ["number", "null"] }
+                "total_py": { "type": ["number", "string", "null"] }
               }
             },
             "footnotes": {
@@ -998,7 +1043,7 @@
             "current_tax_cy": { "type": "number" },
             "deferred_tax_cy": { "type": "number", "default": 0 },
             "profit_loss_for_year_cy": { "type": "number" },
-            "profit_loss_for_year_py": { "type": ["number", "null"], "description": "Null when no prior-year comparatives exist; comparative income minus expenses, pre-tax (no PY tax split in comparatives)" }
+            "profit_loss_for_year_py": { "type": ["number", "string", "null"], "description": "Null when no prior-year comparatives exist; comparative income minus expenses, pre-tax (no PY tax split in comparatives)" }
           }
         },
         "cash_flow": {
@@ -1138,7 +1183,7 @@
         },
         "inventory_breakup": { "$ref": "#/definitions/InventoryBreakup" },
         "total_cy": { "type": "number" },
-        "total_py": { "type": ["number", "null"] }
+        "total_py": { "type": ["number", "string", "null"] }
       }
     },
 
@@ -1186,7 +1231,7 @@
         "items": { "type": "array", "items": { "$ref": "#/definitions/InventoryItem" } },
         "other_description": { "type": "string" },
         "total_cy": { "type": "number" },
-        "total_py": { "type": ["number", "null"] }
+        "total_py": { "type": ["number", "string", "null"] }
       },
       "additionalProperties": false
     },
@@ -1321,7 +1366,7 @@
         "finance_lease_cy": { "type": "number", "default": 0 },
         "other_loans_cy": { "type": "number", "default": 0 },
         "total_cy": { "type": "number" },
-        "total_py": { "type": ["number", "null"] }
+        "total_py": { "type": ["number", "string", "null"] }
       }
     },
 

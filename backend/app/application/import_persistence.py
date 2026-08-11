@@ -307,11 +307,11 @@ def _invalidate_note_reviews_after_source_refresh(
         engagement.approved_at = None
 
 
-def _optional_money(value: float | None) -> Decimal | None:
+def _optional_money(value: Decimal | float | None) -> Decimal | None:
     if value is None:
         return None
     return _money(value)
 
 
-def _money(value: float) -> Decimal:
+def _money(value: Decimal | float) -> Decimal:
     return Decimal(str(value)).quantize(_CENT)

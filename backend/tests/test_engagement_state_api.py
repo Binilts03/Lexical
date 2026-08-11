@@ -18,6 +18,8 @@ from app.persistence.models import (
     ClassificationConfidence,
     ClassificationSource,
     ClientEntity,
+    ComparativeSourceVersion,
+    ComparativeVersionStatus,
     Engagement,
     EngagementComplianceProfile,
     EngagementStateRecord,
@@ -161,9 +163,9 @@ def test_engagement_state_api_persists_setup_controls_and_returns_canonical_sect
     assert payload["note_review"]["note_3"]["title"] == "Proprietor's Capital Account"
     assert payload["source_data"]["import_log"][0]["format"] == "TALLY_XML"
     assert payload["source_data"]["trial_balance_summary"] == {
-        "debit_total_cy": 100000.0,
-        "credit_total_cy": 100000.0,
-        "difference_cy": 0.0,
+        "debit_total_cy": "100000.00",
+        "credit_total_cy": "100000.00",
+        "difference_cy": "0.00",
         "is_tallied": True,
         "ledger_count": 2,
         "source_channel": "TALLY_XML",
@@ -537,8 +539,8 @@ def test_engagement_state_api_populates_manual_comparative_balances() -> None:
     assert payload["notes"]["note_3"]["total_py"] == 95000.0
     assert payload["notes"]["note_17"]["rows"][0]["previous_year"] == -90000.0
     assert payload["notes"]["note_17"]["total_py"] == -90000.0
-    assert payload["source_data"]["trial_balance"][0]["closing_balance_py"] == 95000.0
-    assert payload["source_data"]["trial_balance"][1]["closing_balance_py"] == -90000.0
+    assert payload["source_data"]["trial_balance"][0]["closing_balance_py"] == "95000"
+    assert payload["source_data"]["trial_balance"][1]["closing_balance_py"] == "-90000"
 
 
 def test_manual_comparatives_lock_after_first_save_and_reviewer_amendments_are_audited() -> None:
@@ -1883,6 +1885,7 @@ def test_roll_forward_copies_prior_year_state_and_marks_mappings_for_review() ->
     }
     assert payload["notes"]["note_1"]["registration_details_narrative"] == "GST 29ABCDE1234F1Z5"
     assert payload["notes"]["note_2"]["revenue_recognition"] == "Recognised on transfer of control."
+
     assert payload["notes"]["note_3"]["note_3a"]["partners"][0]["opening_balance"] == 100000.0
     assert payload["notes"]["note_3"]["note_3a"]["partners"][0]["py_closing_balance"] == 100000.0
     assert payload["notes"]["note_5"]["borrowings"][0]["amount_py"] == 300000.0
@@ -1959,6 +1962,72 @@ def test_roll_forward_copies_prior_year_state_and_marks_mappings_for_review() ->
     assert rolled_mapping["classification_source"] == "PRIOR_YEAR"
     assert rolled_mapping["confirmed"] is False
     assert session.get(Engagement, current_engagement_id).prior_engagement_id == prior_engagement_id
+
+
+def test_roll_forward_supersedes_replaced_uploaded_comparative_version() -> None:
+    session = _session()
+    tenant_id, user, prior_engagement_id, current_engagement_id = _seed_roll_forward_pair(session)
+    version = ComparativeSourceVersion(
+        version_id=uuid4(),
+        analysis_id=uuid4(),
+        tenant_id=tenant_id,
+        engagement_id=current_engagement_id,
+        version_number=1,
+        source_format="XLSX",
+        parser_version="source-analysis-v1",
+        normalized_sha256_hex="a" * 64,
+        expected_period_start=date(2024, 4, 1),
+        expected_period_end=date(2025, 3, 31),
+        selected_period_start=date(2024, 4, 1),
+        selected_period_end=date(2025, 3, 31),
+        currency="INR",
+        presentation_unit="RUPEES",
+        facts_json=[],
+        edits_json=[],
+        validations_json=[],
+        declaration="Sanitized comparative declaration.",
+        status=ComparativeVersionStatus.REVIEWER_APPROVED,
+        prepared_by=user.user_id,
+    )
+    current_state = EngagementStateRecord(
+        engagement_id=current_engagement_id,
+        tenant_id=tenant_id,
+        comparative_source="UPLOADED_STATEMENTS",
+        notes_json={"comparative_source_version_id": str(version.version_id)},
+        updated_by=user.user_id,
+    )
+    session.add_all([version, current_state])
+    session.commit()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        response = TestClient(app).post(
+            f"/engine/engagements/{current_engagement_id}/roll-forward",
+            headers={"Authorization": f"Bearer {create_access_token(user)}"},
+            json={
+                "tenant_id": str(tenant_id),
+                "prior_engagement_id": str(prior_engagement_id),
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200, response.text
+    session.refresh(version)
+    assert version.status == ComparativeVersionStatus.SUPERSEDED
+    assert (
+        session.scalar(
+            select(EngagementWorkflowEvent).where(
+                EngagementWorkflowEvent.tenant_id == tenant_id,
+                EngagementWorkflowEvent.engagement_id == current_engagement_id,
+                EngagementWorkflowEvent.action == "COMPARATIVE_SUPERSEDED",
+            )
+        )
+        is not None
+    )
 
 
 def test_roll_forward_candidates_and_preview_are_read_only() -> None:

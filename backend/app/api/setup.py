@@ -31,6 +31,8 @@ from app.domain.engagement_setup import (
 )
 from app.persistence.models import (
     ClientEntity,
+    ComparativeSourceVersion,
+    ComparativeVersionStatus,
     Engagement,
     EngagementStatus,
     EngagementWorkflowEvent,
@@ -721,6 +723,21 @@ def update_engagement(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=(
                     "Reporting period and basis cannot change after source data has been imported."
+                ),
+            )
+        comparative_version = session.scalar(
+            select(ComparativeSourceVersion.version_id).where(
+                ComparativeSourceVersion.tenant_id == tenant_id,
+                ComparativeSourceVersion.engagement_id == engagement_id,
+                ComparativeSourceVersion.status != ComparativeVersionStatus.SUPERSEDED,
+            )
+        )
+        if comparative_version is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    "Reporting period and basis cannot change after comparative figures "
+                    "have been confirmed. Change the comparative source first."
                 ),
             )
         period_start = payload.period_start or engagement.period_start

@@ -35,6 +35,19 @@ def test_standard_indian_financial_year_has_exact_immediately_preceding_period()
     assert period.end == date(2025, 3, 31)
 
 
+def test_standard_financial_year_rejects_configured_older_or_partial_period() -> None:
+    context = EngagementContext(
+        period_start=date(2025, 4, 1),
+        period_end=date(2026, 3, 31),
+        entity_name="Example & Co",
+        comparative_period_start=date(2023, 4, 1),
+        comparative_period_end=date(2024, 3, 31),
+    )
+
+    with pytest.raises(AnalysisError, match="COMPARATIVE_PERIOD_MISMATCH"):
+        expected_comparative_period(context)
+
+
 def test_irregular_period_requires_trusted_comparative_dates() -> None:
     context = EngagementContext(
         period_start=date(2025, 8, 1),

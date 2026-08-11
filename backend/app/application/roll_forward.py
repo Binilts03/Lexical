@@ -13,9 +13,12 @@ from app.persistence.models import (
     BillOutstandingRecord,
     ClassificationConfidence,
     ClassificationSource,
+    ComparativeSourceVersion,
+    ComparativeVersionStatus,
     Engagement,
     EngagementComplianceProfile,
     EngagementStateRecord,
+    EngagementWorkflowEvent,
     LedgerClassification,
     RawIngestion,
     StockSummaryRecord,
@@ -162,6 +165,31 @@ def roll_forward_engagement(
 
     current_state = _state_record(session, tenant_id=tenant_id, engagement_id=engagement_id)
     prior_state = _state_record(session, tenant_id=tenant_id, engagement_id=prior_engagement_id)
+
+    replaced_versions = list(
+        session.scalars(
+            select(ComparativeSourceVersion).where(
+                ComparativeSourceVersion.tenant_id == tenant_id,
+                ComparativeSourceVersion.engagement_id == engagement_id,
+                ComparativeSourceVersion.status != ComparativeVersionStatus.SUPERSEDED,
+            )
+        )
+    )
+    for version in replaced_versions:
+        version.status = ComparativeVersionStatus.SUPERSEDED
+    if replaced_versions:
+        session.add(
+            EngagementWorkflowEvent(
+                tenant_id=tenant_id,
+                engagement_id=engagement_id,
+                action="COMPARATIVE_SUPERSEDED",
+                actor_id=updated_by,
+                comment=(
+                    "Superseded the uploaded comparative source when the approved prior "
+                    "engagement was applied."
+                ),
+            )
+        )
 
     current.prior_engagement_id = prior_engagement_id
     current_state.comparative_source = "PRIOR_ENGAGEMENT"

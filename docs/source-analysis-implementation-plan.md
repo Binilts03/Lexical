@@ -2,7 +2,7 @@
 
 ## Outcome
 
-Replace durable uploaded-source storage with one authenticated, ephemeral Source Analysis module. The first release supports current trial balances from ordinary Tally XML, Tally NCE XML, and `.xlsx`, plus previous-period financial statements from structured `.xlsx` and born-digital PDF. Scanned PDF/OCR remains blocked until a sanitized accountant-reviewed evaluation corpus proves it reliable.
+Replace durable uploaded-source storage with one authenticated, ephemeral Source Analysis module. The current release supports current trial balances from ordinary Tally XML, Tally NCE XML, and `.xlsx`, plus previous-period financial statements from structured `.xlsx`. Every PDF request currently fails closed before its body is read. Born-digital PDF parsing and scanned-PDF OCR remain benchmark-gated roadmap work until an isolated, sanitized, accountant-reviewed evaluation proves exact-period, table, sign, unit, completeness, and reconciliation safety.
 
 Original upload bytes, filenames, raw-file hashes, extracted snippets, and ignored-period amounts must never be written to object storage, PostgreSQL, logs, traces, queues, backups, or browser persistence. Confirmed normalized accounting facts, validation results, edits, approvals, and audit events remain durable engagement records.
 
@@ -42,9 +42,9 @@ Original upload bytes, filenames, raw-file hashes, extracted snippets, and ignor
    - Detect entity, currency, presentation unit, statement section, and all periods before amounts.
    - Map through a finite server-owned ICAI fact registry; never accept arbitrary JSON paths.
    - Unmapped material rows require accountant mapping or explicit exclusion with reason.
-5. Born-digital PDF:
-   - Reject encrypted, active-content, embedded-file, excessive-page, malformed, and image-only PDFs.
-   - Extract text in memory and require confirmation for every proposed amount.
+5. PDF roadmap (disabled in the current release):
+   - Keep rejecting the request before its body is read.
+   - Before any pilot, isolate parsing, reject encrypted or active content and hostile bounds, extract only in ephemeral memory, and require confirmation for every grounded proposal.
 6. Comparative confirmation and independent review:
    - Persist immutable normalized versions and edit deltas.
    - Project approved facts into comparative note/statement fields without inventing prior ledgers.

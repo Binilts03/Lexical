@@ -14,6 +14,7 @@ import { Alert, Field, FileField, IssueList, Page } from "../components/Primitiv
 import { SourceAnalysisReview } from "../components/SourceAnalysisReview";
 import { money } from "../workflow/format";
 import { sourceProcessed, statementBasisImportNotice } from "../workflow/model";
+import { stagePaths } from "../routes";
 
 type CurrentSourceChoice = SourceAnalysisFormat | "ZOHO";
 
@@ -58,7 +59,7 @@ export function DataIngestionPage({
   state: EngagementState | null;
   zohoForm: { authorizationCode: string; authorizationState: string; authorizationUrl: string; organizationId: string };
 }) {
-  const [sourcePurpose, setSourcePurpose] = useState<SourceAnalysisPurpose>("CURRENT_TRIAL_BALANCE");
+  const sourcePurpose: SourceAnalysisPurpose = "CURRENT_TRIAL_BALANCE";
   const [sourceChoice, setSourceChoice] = useState<CurrentSourceChoice>("TALLY_XML");
   const [sourceFile, setSourceFile] = useState<File | null>(null);
   const [sourceFileInputKey, setSourceFileInputKey] = useState(0);
@@ -80,7 +81,7 @@ export function DataIngestionPage({
     setSourceAnalysis(null);
     setLimitationsAcknowledged(false);
     setSourceFileInputKey((current) => current + 1);
-  }, [state?.meta.engagement_id, sourceChoice, sourcePurpose]);
+  }, [state?.meta.engagement_id, sourceChoice]);
 
   async function analyzeCurrentSource() {
     if (!sourceFile || sourceChoice === "ZOHO") return;
@@ -119,11 +120,10 @@ export function DataIngestionPage({
       {/* Method switcher — radio/tab toggle instead of two equal cards */}
       <section className="panel import-method-panel">
         <div className="source-selector-heading">
-          <div><h3>Current-year source</h3><p>Choose what you are providing first, then its format. Supporting schedules supplement rather than replace the trial balance.</p></div>
+          <div><h3>Current-year trial balance</h3><p>Choose the source format exported by your accounting system.</p></div>
           <span className="period-context">Current period: {periodRange(state?.period?.start, state?.period?.end)}</span>
         </div>
-        <div className="source-selector-grid">
-          <label className="field"><span>What are you providing?</span><select disabled={busy || !canPrepare} onChange={(event: { target: { value: string } }) => setSourcePurpose(event.target.value as SourceAnalysisPurpose)} value={sourcePurpose}><option value="CURRENT_TRIAL_BALANCE">Current-year trial balance</option><option disabled value="SUPPORTING_SCHEDULE">Supporting schedule (planned)</option></select><small>Supporting schedules enrich a trial balance but cannot replace it; direct supporting-file analysis is not enabled in this release.</small></label>
+        <div className="source-selector-grid source-selector-grid-single">
           <label className="field"><span>Format or source</span><select disabled={busy || !canPrepare} onChange={(event: { target: { value: string } }) => setSourceChoice(event.target.value as CurrentSourceChoice)} value={sourceChoice}><option value="TALLY_XML">Ordinary Tally XML</option><option value="TALLY_NCE_XML">Tally NCE XML</option><option value="XLSX">Excel workbook (.xlsx)</option><option value="ZOHO">Connected Zoho Books</option></select><small>Choose the format actually exported by the accounting system.</small></label>
         </div>
         {sourceChoice !== "ZOHO" ? (
@@ -136,9 +136,8 @@ export function DataIngestionPage({
               </div>
             </div>
             {sourceChoice === "XLSX" ? <label className="field sign-convention-field"><span>Positive signed balances represent</span><select onChange={(event: { target: { value: string } }) => setPositiveValuesRepresent(event.target.value as "" | "DEBIT" | "CREDIT")} value={positiveValuesRepresent}><option value="">Auto-detect from debit/credit columns</option><option value="DEBIT">Debit balances</option><option value="CREDIT">Credit balances</option></select><small>Use this only for a single signed-balance column.</small></label> : null}
-            <label className="check-row"><input checked={limitationsAcknowledged} onChange={(event: { target: { checked: boolean } }) => setLimitationsAcknowledged(event.target.checked)} type="checkbox" /><span>I understand that formulas, macros, external links, scanned PDFs, and ambiguous periods cannot be imported automatically.</span></label>
+            <label className="check-row"><input checked={limitationsAcknowledged} onChange={(event: { target: { checked: boolean } }) => setLimitationsAcknowledged(event.target.checked)} type="checkbox" /><span>{sourceAcknowledgement(sourceChoice)}</span></label>
             <button className="primary" disabled={busy || !canUseBackend || !canPrepare || !engagementLoaded || !sourceFile || !limitationsAcknowledged} onClick={() => void analyzeCurrentSource()} type="button"><UploadCloud aria-hidden="true" size={16} />{busy ? "Analysing…" : "Analyse without retaining file"}</button>
-            {supportingNeeds.length ? <div className="supporting-file-prompt" role="status"><TriangleAlert aria-hidden="true" size={18} /><div><strong>Additional schedules would improve the notes</strong><p>{supportingNeeds.map((need) => need.reason).join(" ")} Enter these details in User Data until direct supporting-file analysis is enabled.</p></div></div> : null}
             <SourceCardStatus available={hasSourceData} importedAt={latestImportAt} title="Confirmed normalized source" />
           </div>
         ) : (
@@ -185,6 +184,17 @@ export function DataIngestionPage({
         )}
         {sourceAnalysis ? <SourceAnalysisReview analysisResponse={sourceAnalysis} busy={busy} onCommit={commitCurrentSource} onDiscard={() => setSourceAnalysis(null)} /> : null}
       </section>
+
+      {hasSourceData ? (
+        <section aria-labelledby="supporting-schedules-heading" className="panel supporting-schedules-panel">
+          <div className="section-heading-row">
+            <div><h3 id="supporting-schedules-heading">Recommended supporting schedules</h3><p className="muted">Add detail after the trial balance is confirmed. Supporting schedules enrich individual notes and never replace the primary trial balance.</p></div>
+            <span className="status-pill warning">Upload support planned</span>
+          </div>
+          {supportingNeeds.length ? <div className="supporting-file-prompt" role="status"><TriangleAlert aria-hidden="true" size={18} /><div><strong>Details needed for this engagement</strong><ul>{supportingNeeds.map((need) => <li key={need.reason}>{need.reason}</li>)}</ul><p>Enter these details in User Data for now. Direct schedule-file analysis remains unavailable.</p></div></div> : <Alert tone="success">No additional supporting schedule has been identified from the current trial balance.</Alert>}
+          <a className="button-link" href={stagePaths["User Data"]}>Enter supporting details in User Data</a>
+        </section>
+      ) : null}
 
       <SourceSummary state={state} />
       <ComparativePanel
@@ -295,9 +305,10 @@ function ImportNotice({ text }: { text: string }) {
   return (
     <div className="import-notice">
       <AlertCircle aria-hidden="true" size={14} />
-      <span>
-        <strong>Important Notice to Preparers:</strong> This engine prepares financial statements from accounting data exported from your ERP or accounting software. The quality and accuracy of the financial statements are directly dependent on the completeness and correctness of the source data. All books of account must be finalised, all year-end adjustments must be passed, and all ledger balances must be verified and reconciled before importing data into this system. Importing unfinalised or unadjusted data will produce sub-optimal or incorrect output. The CA firm is responsible for verifying the source data before importing. {text}
-      </span>
+      <details>
+        <summary><strong>Before importing: use the final, reconciled trial balance</strong></summary>
+        <p>Post all applicable year-end entries and resolve known ledger differences before analysis. Lexical proposes figures for your review; your firm remains responsible for confirming the source and accepted amounts. {text}</p>
+      </details>
     </div>
   );
 }
@@ -380,14 +391,14 @@ function TrialBalanceTable({ state }: { state: EngagementState | null }) {
           </thead>
           <tbody>
             {rows.map((row, index) => {
-              const closing = Number(row.closing_balance_cy ?? 0);
+              const closing = signedDecimal(row.closing_balance_cy ?? 0);
               return (
                 <tr key={row.ledger_id ?? row.ledger_name}>
                   <td>{index + 1}</td>
                   <td>{row.ledger_name}</td>
                   <td>{row.account_code ?? "-"}</td>
-                  <td>{closing < 0 ? money(Math.abs(closing)) : "-"}</td>
-                  <td>{closing > 0 ? money(closing) : "-"}</td>
+                  <td>{closing.sign < 0 ? money(closing.magnitude) : "-"}</td>
+                  <td>{closing.sign > 0 ? money(closing.magnitude) : "-"}</td>
                 </tr>
               );
             })}
@@ -422,6 +433,12 @@ function ImportLog({ entries }: { entries: Array<Record<string, unknown>> }) {
       })}
     </section>
   );
+}
+
+function signedDecimal(value: number | string) {
+  const match = /^([+-]?)(\d+(?:\.\d+)?)$/.exec(String(value).trim());
+  if (!match || /^0+(?:\.0+)?$/.test(match[2])) return { magnitude: "0", sign: 0 };
+  return { magnitude: match[2], sign: match[1] === "-" ? -1 : 1 };
 }
 
 function supportingFileNeeds(state: EngagementState | null) {
@@ -468,6 +485,11 @@ function fileLabel(format: SourceAnalysisFormat, purpose: SourceAnalysisPurpose)
   if (format === "XLSX") return `Select ${subject} Excel workbook`;
   if (format === "TALLY_NCE_XML") return `Select ${subject} Tally NCE XML`;
   return `Select ${subject} XML`;
+}
+
+function sourceAcknowledgement(format: CurrentSourceChoice) {
+  if (format === "XLSX") return "I understand that Lexical reads values and clearly identified ledger columns only; it does not run formulas, macros, or external links.";
+  return "I confirm this is the intended accounting export. Lexical will analyse it once and will not retain the original file.";
 }
 
 function periodRange(start?: string | null, end?: string | null) {

@@ -1127,7 +1127,11 @@ def _write_canonical_note_rows(
     total_row = header_row + max(1, len(payload_rows)) + 1
     sheet.cell(row=total_row, column=1, value=f"Total Note {note_number}")
     sheet.cell(row=total_row, column=3, value=float(note.get("total_cy") or 0))
-    sheet.cell(row=total_row, column=4, value=note.get("total_py"))
+    sheet.cell(
+        row=total_row,
+        column=4,
+        value=_amount(note.get("total_py")) if note.get("total_py") is not None else None,
+    )
     sheet.cell(row=total_row, column=5, value=_canonical_note_status(note))
     _style_table(sheet, header_row=header_row, total_row=total_row)
     return total_row
