@@ -1,6 +1,6 @@
 {
   "installCommand": "npm --prefix frontend ci",
-  "buildCommand": "if [ \"$VERCEL_ENV\" = \"production\" ]; then alembic upgrade head; fi && npm --prefix frontend run build",
+  "buildCommand": "npm --prefix frontend run build",
   "outputDirectory": "frontend/dist",
   "functions": {
     "api/index.py": {
