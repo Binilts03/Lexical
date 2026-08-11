@@ -19,7 +19,9 @@ export function UserDataPage({
   onApproveNote,
   onReturnNote,
   onSave,
+  onSaveAndNext,
   onSubmitNote,
+  onSubmitReadyNotes,
   onUpdateState,
   reviewComment,
   selectedNote,
@@ -41,8 +43,10 @@ export function UserDataPage({
   onApproveNote: (noteNumber: number) => void;
   onReturnNote: (noteNumber: number, reason: string) => void;
   onSave: () => Promise<boolean | undefined>;
-  onSubmitNote: (noteNumber: number) => Promise<void>;
-  onUpdateState: (payload: EngagementStateUpdatePayload) => Promise<void>;
+  onSaveAndNext: () => Promise<boolean | undefined>;
+  onSubmitNote: (noteNumber: number) => Promise<boolean | void>;
+  onSubmitReadyNotes: () => Promise<boolean | void>;
+  onUpdateState: (payload: EngagementStateUpdatePayload) => Promise<boolean | void>;
   reviewComment: string;
   selectedNote: VisibleNote | undefined;
   setReviewComment: (value: string) => void;
@@ -60,13 +64,13 @@ export function UserDataPage({
       {!canUseBackend ? <Alert>Select or create a client engagement before saving preparation data.</Alert> : null}
       {canUseBackend && !canPrepare && !canReview ? <Alert>This engagement is not assigned to your account. Preparation data is read-only.</Alert> : null}
 
-      <div className="ud-status-grid two-up">
+      <div className="ud-status-grid two-up" id="preparation-summary" tabIndex={-1}>
         <StatusCard
           title="Outstanding information"
           ok={missingIssues.length === 0}
           okLabel="Required information complete"
           issueLabel={`${missingIssues.length} field${missingIssues.length !== 1 ? "s" : ""} need input`}
-          body={missingIssues.length ? <ul className="action-issue-list">{missingIssues.map((issue) => <li key={issue.code}><span>{issue.message}</span><button onClick={() => onOpenIssue(issue.noteKey, issue.field)} type="button">Enter information</button></li>)}</ul> : null}
+          body={missingIssues.length ? <ul className="action-issue-list">{missingIssues.map((issue) => <li key={issue.code}><span>{issue.message}</span><button onClick={() => onOpenIssue(issue.noteKey, issue.field)} type="button">{`Open Note ${state?.note_review[issue.noteKey]?.note_number ?? ""}: ${issue.field ? issue.field.split("_").join(" ") : "details"}`}</button></li>)}</ul> : null}
         />
         <StatusCard
           title="Capital movement"
@@ -87,19 +91,24 @@ export function UserDataPage({
             <h3>Notes and workings</h3>
             <p className="muted">Review imported values, provide only missing information, and complete the applicable structured schedules.</p>
           </div>
+          {canPrepare ? <button disabled={busy} onClick={() => void onSubmitReadyNotes()} type="button">Submit all ready notes</button> : null}
         </div>
         <NoteEditor
           busy={busy}
           canPrepare={canPrepare}
           canReview={canReview}
+          error={error}
           manualInputs={manualInputs}
           notes={notes}
           onChooseNote={onChooseNote}
           onApproveNote={onApproveNote}
           onReturnNote={onReturnNote}
           onSave={onSave}
+          onSaveAndNext={onSaveAndNext}
           onSubmitNote={onSubmitNote}
+          outstandingCount={missingIssues.length}
           reviewComment={reviewComment}
+          resolutionMessage={missingIssues.find((issue) => issue.noteKey === selectedNote?.[0])?.message ?? null}
           saveLabel="Save note and working"
           selectedNote={selectedNote}
           setReviewComment={setReviewComment}

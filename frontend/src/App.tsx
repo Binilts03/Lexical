@@ -635,11 +635,19 @@ export function App() {
     });
   }
 
-  async function saveManualData() {
+  async function saveManualData(advanceToNext = false) {
     if (!selectedNote) return;
-    return run(activeStage, "Save user data", async () => {
-      setState(await api.updateState(noteUpdatePayload(selectedNote[0], selectedNote[1].note_number, manualInputs, structuredSchedule)));
+    let nextState: EngagementState | null = null;
+    const saved = await run(activeStage, "Save user data", async () => {
+      nextState = await api.updateState(noteUpdatePayload(selectedNote[0], selectedNote[1].note_number, manualInputs, structuredSchedule));
+      setState(nextState);
     });
+    if (saved && advanceToNext && nextState) {
+      const nextIssue = manualFieldIssues(nextState)[0];
+      if (nextIssue) openManualIssue(nextIssue.noteKey, nextIssue.field);
+      else setStatus("All outstanding preparation information is complete.");
+    }
+    return saved;
   }
 
   async function createExport(exportFormat: "XLSX" | "PDF", mode: "DRAFT" | "FINAL") {
@@ -650,9 +658,15 @@ export function App() {
   }
 
   async function submitNoteForReview(noteNumber: number) {
-    await run(activeStage, "Submit note for review", async () => {
+    return run(activeStage, "Submit note for review", async () => {
       setState(await api.submitNote(noteNumber, noteReviewComment));
       setNoteReviewComment("");
+    });
+  }
+
+  async function submitReadyNotesForReview() {
+    return run(activeStage, "Submit ready notes for review", async () => {
+      setState(await api.submitReadyNotes("All objectively complete notes are ready for review."));
     });
   }
 
@@ -706,7 +720,7 @@ export function App() {
   }
 
   async function updateEngagementState(payload: EngagementStateUpdatePayload) {
-    await run(activeStage, "Update engagement state", async () => {
+    return run(activeStage, "Update engagement state", async () => {
       setState(await api.updateState(payload));
     });
   }
@@ -754,16 +768,24 @@ export function App() {
     setNoteReviewComment("");
   }
 
-  function openManualIssue(noteKey: string, field?: string) {
-    chooseNote(noteKey);
+  function openManualIssue(noteKey?: string, field?: string, focus = "manual_field") {
+    if (noteKey) chooseNote(noteKey);
     navigateStage("User Data");
     let attempts = 0;
     const focusInput = () => {
-      const target = field
+      const target = field && noteKey
         ? document.getElementById(`manual-field-${noteKey}-${field}`)
-        : document.querySelector(".note-detail input, .note-detail textarea, .note-detail select, .note-detail button");
+        : focus === "note_schedule" && noteKey
+          ? document.getElementById(`structured-schedule-${noteKey}`)
+          : focus === "entity_profile"
+            ? document.getElementById("engagement-profile")
+            : focus === "preparation_summary"
+              ? document.getElementById("preparation-summary")
+              : document.querySelector(".note-detail input, .note-detail textarea, .note-detail select, .note-detail button");
       if (target instanceof HTMLElement) {
-        target.scrollIntoView({ behavior: "smooth", block: "center" });
+        if (typeof target.scrollIntoView === "function") {
+          target.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
         target.focus({ preventScroll: true });
         return;
       }
@@ -902,7 +924,9 @@ export function App() {
             onApproveNote={approveNoteForReview}
             onReturnNote={returnNoteForReview}
             onSave={saveManualData}
+            onSaveAndNext={() => saveManualData(true)}
             onSubmitNote={submitNoteForReview}
+            onSubmitReadyNotes={submitReadyNotesForReview}
             onUpdateState={updateEngagementState}
             reviewComment={noteReviewComment}
             selectedNote={selectedNote}

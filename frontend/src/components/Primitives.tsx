@@ -49,7 +49,7 @@ export function FileField({ accept = ".xml", disabled = false, help, label, file
 }
 
 export function Alert({ children, tone = "neutral" }: { children: ReactNode; tone?: "error" | "neutral" | "success" | "warning" }) {
-  return <p className={`alert ${tone}`}>{children}</p>;
+  return <p className={`alert ${tone}`} role={tone === "error" ? "alert" : undefined}>{children}</p>;
 }
 
 export function Facts({ rows }: { rows: Array<[string, string]> }) {

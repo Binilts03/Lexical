@@ -5,24 +5,18 @@ import "../test/setup";
 import { SourceAnalysisReview } from "./SourceAnalysisReview";
 
 describe("SourceAnalysisReview", () => {
-  it("requires explicit review of every current-year ledger and sends only accepted rows", async () => {
+  it("requires one final-source attestation and keeps the full ledger list as optional evidence", async () => {
     const user = userEvent.setup();
     const onCommit = vi.fn().mockResolvedValue(undefined);
     render(<SourceAnalysisReview analysisResponse={currentTrialBalanceAnalysis()} busy={false} onCommit={onCommit} onDiscard={vi.fn()} />);
 
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Confirm and import source" })).toBeDisabled();
+    await user.click(screen.getByText("View all 2 imported ledgers"));
     expect(screen.getByRole("table")).toHaveTextContent("Sales");
     expect(screen.getByRole("table")).toHaveTextContent("Sundry Debtors");
-    expect(screen.getByRole("button", { name: "Confirm and import source" })).toBeDisabled();
-    expect(screen.getByText("0 of 2 reviewed")).toBeInTheDocument();
 
-    await user.type(screen.getByRole("searchbox", { name: "Search ledgers" }), "sales");
-    expect(screen.getByRole("table")).toHaveTextContent("Sales");
-    expect(screen.getByRole("table")).not.toHaveTextContent("Sundry Debtors");
-    await user.clear(screen.getByRole("searchbox", { name: "Search ledgers" }));
-
-    await user.click(screen.getByRole("checkbox", { name: "Reviewed Sales" }));
-    await user.click(screen.getByRole("checkbox", { name: "Reviewed Sundry Debtors" }));
-    await user.click(screen.getByRole("checkbox", { name: /I reviewed every displayed ledger/i }));
+    await user.click(screen.getByRole("checkbox", { name: /I confirm this is the intended final trial balance/i }));
     await user.click(screen.getByRole("button", { name: "Confirm and import source" }));
 
     expect(onCommit).toHaveBeenCalledWith(expect.objectContaining({
@@ -86,7 +80,7 @@ describe("SourceAnalysisReview", () => {
     response.analysis.facts[0].proposed_amount = "999999";
     render(<SourceAnalysisReview analysisResponse={response} busy={false} onCommit={vi.fn()} onDiscard={vi.fn()} />);
 
-    expect(screen.getByRole("alert")).toHaveTextContent("Expected FY 2024-25 but found FY 2023-24");
+    expect(screen.getByText("Expected FY 2024-25 but found FY 2023-24.")).toBeInTheDocument();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
     expect(screen.queryByText("999,999.00")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Confirm previous-year figures" })).toBeDisabled();

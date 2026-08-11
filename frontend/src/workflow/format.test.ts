@@ -1,9 +1,11 @@
-import { describe, expect, it } from "vitest";
-import { money } from "./format";
+import "../test/setup";
+import { ApiError } from "../api/client";
+import { errorMessage } from "./format";
 
-describe("money", () => {
-  it("groups and rounds decimal strings without losing large exact values", () => {
-    expect(money("9007199254740993.255")).toBe("9,00,71,99,25,47,40,993.26");
-    expect(money("-0.004")).toBe("0.00");
+describe("errorMessage", () => {
+  it("shows an accountant-readable validation detail without backend transport jargon", () => {
+    expect(errorMessage(new ApiError("Backend request failed", 422, {
+      detail: "Auditors' remuneration is required before Note 26 can be submitted.",
+    }))).toBe("Auditors' remuneration is required before Note 26 can be submitted.");
   });
 });

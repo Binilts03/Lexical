@@ -230,6 +230,11 @@ def test_engagement_state_api_persists_setup_controls_and_returns_canonical_sect
             "code": "BALANCE_SHEET_NOT_BALANCED",
             "severity": "ERROR",
             "message": "Prepared balance sheet totals do not balance; difference is 2500.00.",
+            "remediation": {
+                "focus": "preparation_summary",
+                "label": "Review the notes contributing to the balance sheet",
+                "surface": "PREPARATION",
+            },
         }
     ]
 
@@ -1495,6 +1500,37 @@ def test_note_review_handoff_is_persisted_in_canonical_state_and_workflow() -> N
     assert workflow_actions == {"NOTE_SUBMITTED", "NOTE_APPROVED", "NOTE_CHANGES_REQUESTED"}
 
 
+def test_preparer_can_submit_all_ready_notes_without_submitting_blocked_notes() -> None:
+    session = _session()
+    tenant_id, user, engagement_id = _seed_engagement(session)
+    engagement = session.get(Engagement, engagement_id)
+    assert engagement is not None
+    entity = session.get(ClientEntity, engagement.entity_id)
+    assert entity is not None
+    entity.nature_of_business = ""
+    session.commit()
+    access_token = create_access_token(user)
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        response = TestClient(app).post(
+            f"/engine/engagements/{engagement_id}/notes/submit-ready",
+            headers={"Authorization": f"Bearer {access_token}"},
+            json={"comment": "All automatically prepared notes are ready."},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["note_review"]["note_17"]["status"] == "SUBMITTED"
+    assert payload["note_review"]["note_1"]["status"] == "DRAFT"
+    assert any(event["action"] == "NOTE_SUBMITTED" for event in payload["workflow"])
+
+
 def test_note_review_handoff_rejects_approved_engagement() -> None:
     session = _session()
     tenant_id, user, engagement_id = _seed_engagement(session)
@@ -1548,6 +1584,7 @@ def test_note_review_approval_rejects_incomplete_note_data() -> None:
 
     assert response.status_code == 422
     assert "Note 3 cannot be approved" in response.json()["detail"]
+    assert "capital accounts require owner/partner schedule rows" in response.json()["detail"]
     assert "NOTE_3_OWNER_CAPITAL_SCHEDULE_REQUIRED" in response.json()["detail"]
     note_review = state_response.json()["note_review"]["note_3"]
     assert note_review["status"] == "DRAFT"

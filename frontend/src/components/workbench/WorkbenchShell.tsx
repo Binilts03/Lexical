@@ -30,13 +30,13 @@ interface WorkbenchShellProps {
   onCreateClient: () => void;
   onCreateTeamUser: Parameters<typeof SectionPage>[0]["onCreateTeamUser"];
   onLoadClient: (engagementId?: string) => Promise<void>;
-  onOpenManualIssue: (noteKey: string, field?: string) => void;
+  onOpenManualIssue: (noteKey?: string, field?: string, focus?: string) => void;
   onNavigateSection: (section: AppSection) => void;
   onNavigateStage: (stage: Stage) => void;
   onOverrideClassification: (ledgerId: string, payload: ClassificationOverridePayload) => Promise<void>;
   onOverrideValidation: Parameters<typeof SectionPage>[0]["onOverrideValidation"];
   onSaveFirmTemplates: (templates: Record<string, string>) => Promise<void>;
-  onUpdateState: (payload: EngagementStateUpdatePayload) => Promise<void>;
+  onUpdateState: (payload: EngagementStateUpdatePayload) => Promise<boolean | void>;
   onUpdateAssignment: Parameters<typeof SectionPage>[0]["onUpdateAssignment"];
   onUpdateEntity: Parameters<typeof SectionPage>[0]["onUpdateEntity"];
   onUpdateTeamUser: Parameters<typeof SectionPage>[0]["onUpdateTeamUser"];

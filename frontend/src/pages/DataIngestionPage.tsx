@@ -52,7 +52,7 @@ export function DataIngestionPage({
   onPreviewPrior: (priorEngagementId: string) => Promise<void>;
   onReviewComparativeSourceVersion: (approve: boolean, comment: string) => Promise<void>;
   onSubmitComparativeSourceVersion: (comment: string) => Promise<void>;
-  onUpdateState: (payload: EngagementStateUpdatePayload) => Promise<void>;
+  onUpdateState: (payload: EngagementStateUpdatePayload) => Promise<boolean | void>;
   priorCandidates: PriorEngagementCandidate[];
   rollForwardPreview: Record<string, unknown> | null;
   setZohoForm: (setter: (current: { authorizationCode: string; authorizationState: string; authorizationUrl: string; organizationId: string }) => { authorizationCode: string; authorizationState: string; authorizationUrl: string; organizationId: string }) => void;
@@ -217,7 +217,7 @@ export function DataIngestionPage({
   );
 }
 
-function BasisWorkflow({ busy, canPrepare, onUpdateState, state }: { busy: boolean; canPrepare: boolean; onUpdateState: (payload: EngagementStateUpdatePayload) => Promise<void>; state: EngagementState | null }) {
+function BasisWorkflow({ busy, canPrepare, onUpdateState, state }: { busy: boolean; canPrepare: boolean; onUpdateState: (payload: EngagementStateUpdatePayload) => Promise<boolean | void>; state: EngagementState | null }) {
   const basis = state?.meta.statement_basis ?? "ACTUAL";
   const stored = state?.basis_details?.[basis.toLowerCase()] ?? {};
   const [saveMessage, setSaveMessage] = useState("");

@@ -5,7 +5,7 @@ import { Save } from "lucide-react";
 
 interface EngagementProfileFormProps {
   state: EngagementState | null;
-  onUpdateState: (payload: EngagementStateUpdatePayload) => Promise<void>;
+  onUpdateState: (payload: EngagementStateUpdatePayload) => Promise<boolean | void>;
   busy: boolean;
   canPrepare: boolean;
 }
@@ -15,6 +15,7 @@ export function EngagementProfileForm({ state, onUpdateState, busy, canPrepare }
   const ops = state?.entity.preparation_profile?.operations || {};
   const ownership = state?.entity.preparation_profile?.ownership || {};
   const [saveMessage, setSaveMessage] = useState("");
+  const [saving, setSaving] = useState(false);
 
   const [form, setForm] = useState({
     is_msme: Boolean(msme.is_msme),
@@ -44,11 +45,14 @@ export function EngagementProfileForm({ state, onUpdateState, busy, canPrepare }
       rounding_basis: state?.entity.rounding_basis || "FULL_RUPEES",
       has_current_accounts: Boolean(ownership.has_current_accounts),
     });
-    setSaveMessage("");
   }, [state]);
 
+  useEffect(() => setSaveMessage(""), [state?.meta.engagement_id]);
+
   const handleSave = async () => {
-    await onUpdateState({
+    setSaving(true);
+    setSaveMessage("");
+    const saved = await onUpdateState({
       is_msme: form.is_msme,
       as18_as28_exempt: form.as18_as28_exempt,
       as22_deferred_tax_exemption_availed: form.as22_deferred_tax_exemption_availed,
@@ -67,7 +71,8 @@ export function EngagementProfileForm({ state, onUpdateState, busy, canPrepare }
         },
       },
     });
-    setSaveMessage("Entity facts saved and note applicability recalculated.");
+    setSaving(false);
+    if (saved !== false) setSaveMessage("Entity facts saved and note applicability recalculated.");
   };
 
   const setField = (key: keyof typeof form, val: boolean | string) => {
@@ -76,7 +81,7 @@ export function EngagementProfileForm({ state, onUpdateState, busy, canPrepare }
   };
 
   return (
-    <section className="panel">
+    <section className="panel" id="engagement-profile" tabIndex={-1}>
       <div className="ud-status-header" style={{ marginBottom: 16 }}>
         <div>
           <h3>Entity facts that control the notes</h3>
@@ -153,10 +158,10 @@ export function EngagementProfileForm({ state, onUpdateState, busy, canPrepare }
       </div>
 
       <div>
-        <button type="button" className="primary" onClick={() => void handleSave()} disabled={busy || !canPrepare}>
-          <Save size={16} /> Save entity facts
+        <button type="button" className="primary" onClick={() => void handleSave()} disabled={busy || saving || !canPrepare}>
+          <Save size={16} /> {saving ? "Saving entity facts" : "Save entity facts"}
         </button>
-        {saveMessage ? <span className="inline-save-confirmation"><Save aria-hidden="true" size={14} />{saveMessage}</span> : null}
+        {saveMessage ? <span className="inline-save-confirmation" role="status"><Save aria-hidden="true" size={14} />{saveMessage}</span> : null}
       </div>
       </fieldset>
     </section>

@@ -369,6 +369,12 @@ td small { color: var(--ink-subtle); font-size: .68rem; margin-top: 3px; }
 .role-notice { background: var(--source-soft); border-left: 3px solid var(--source); color: #244c6b; font-size: .72rem; line-height: 1.45; margin: 0; padding: 8px 10px; }
 .save-row { align-items: center; display: flex; flex-wrap: wrap; gap: 10px; }
 .inline-save-confirmation { align-items: center; color: var(--success); display: inline-flex; font-size: .72rem; gap: 5px; margin-left: 8px; }
+.resolution-context { background: var(--warning-soft); border-left: 3px solid var(--warning); display: grid; gap: 3px; padding: 10px 12px; scroll-margin-top: 110px; }
+.resolution-context strong { font-size: .78rem; }
+.resolution-context span, .resolution-context small { color: var(--ink-subtle); font-size: .72rem; }
+.sticky-note-actions { background: color-mix(in srgb, var(--surface-raised) 94%, transparent); border-top: 1px solid var(--line); bottom: 0; margin: 4px -16px -16px; padding: 10px 16px; position: sticky; z-index: 4; }
+.sticky-note-actions [data-testid="note-mutation-feedback"] { flex: 1 1 100%; outline: none; }
+.sticky-note-actions .alert { margin: 0; }
 .derived-fact { background: var(--surface-muted); border-left: 2px solid var(--accent); color: var(--ink); font-size: .73rem; line-height: 1.45; padding: 8px 10px; }
 .derived-fact span { color: var(--ink-subtle); }
 .action-issue-list, .dashboard-action-list, .validation-action-list { display: grid; gap: 7px; list-style: none; margin: 0; padding: 0; }
@@ -403,17 +409,18 @@ td small { color: var(--ink-subtle); font-size: .68rem; margin-top: 3px; }
 .ud-status-card { border: 0; border-radius: 0; }
 .ud-status-header { align-items: center; display: flex; gap: 12px; justify-content: space-between; }
 .ud-status-header h3 { margin: 0; }
-.note-editor { border: 1px solid var(--line); display: grid; grid-template-columns: 270px minmax(0, 1fr); min-height: 560px; }
-.note-list { background: var(--surface-muted); border-right: 1px solid var(--line); max-height: 820px; overflow: auto; padding: 8px; }
+.note-editor { border: 1px solid var(--line); display: block; min-height: 560px; }
+.note-list { align-items: stretch; background: var(--surface-muted); border-bottom: 1px solid var(--line); display: flex; gap: 4px; max-height: none; overflow-x: auto; padding: 8px; position: sticky; top: 0; z-index: 3; }
 .note-list-heading { color: var(--ink-subtle); font-size: .68rem; font-weight: 700; letter-spacing: .04em; margin: 5px 6px 8px; text-transform: uppercase; }
 .note-list-count { background: var(--surface-raised); color: var(--ink); font-family: var(--font-data); padding: 2px 5px; }
-.note-list button { align-items: flex-start; background: transparent; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; color: var(--ink-subtle); display: grid; gap: 2px; justify-content: stretch; min-height: 60px; padding: 9px 8px; text-align: left; width: 100%; }
+.note-list button { align-items: flex-start; background: transparent; border: 1px solid var(--line); border-radius: 0; color: var(--ink-subtle); display: grid; flex: 0 0 190px; gap: 2px; justify-content: stretch; min-height: 60px; padding: 9px 8px; text-align: left; width: 190px; }
 .note-list button span { color: var(--ink-subtle); font-family: var(--font-data); font-size: .65rem; }
 .note-list button strong { color: var(--ink); font-size: .76rem; line-height: 1.3; }
 .note-list button small { font-size: .65rem; }
-.note-list button[aria-current="page"] { background: var(--surface-raised); box-shadow: inset 2px 0 var(--accent); }
+.note-list button[aria-current="page"] { background: var(--surface-raised); box-shadow: inset 0 2px var(--accent); }
 .note-detail { display: grid; align-content: start; gap: 12px; min-width: 0; padding: 16px; }
 .note-detail h4 { font-size: 1rem; margin: 0; overflow-wrap: anywhere; }
+.note-detail [tabindex="-1"]:focus { outline: 2px solid var(--accent); outline-offset: 3px; }
 .note-empty-state { align-items: center; color: var(--ink-subtle); display: flex; flex-direction: column; justify-content: center; min-height: 480px; text-align: center; }
 .note-empty-state strong { color: var(--ink); margin-top: 10px; }
 .note-empty-state p { max-width: 42ch; }

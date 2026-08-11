@@ -20,6 +20,7 @@ from app.api.workflow_auth import (
 from app.application.engagement_state import (
     build_engagement_state,
     override_validation_blocker,
+    submit_ready_notes,
     update_note_review_status,
     upsert_engagement_state,
 )
@@ -148,6 +149,36 @@ def submit_note_for_review(
             note_number=note_number,
             actor_id=current_user.user_id,
             status_value="SUBMITTED",
+            comment=payload.comment,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+
+
+@router.post("/engagements/{engagement_id}/notes/submit-ready")
+def submit_all_ready_notes(
+    engagement_id: UUID,
+    payload: NoteReviewRequest,
+    session: Annotated[Session, Depends(get_session)],
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> dict:
+    tenant_id = resolve_tenant_id(current_user)
+    require_preparer_action(
+        session,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+        current_user=current_user,
+    )
+    require_mutable_engagement(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    try:
+        return submit_ready_notes(
+            session,
+            tenant_id=tenant_id,
+            engagement_id=engagement_id,
+            actor_id=current_user.user_id,
             comment=payload.comment,
         )
     except ValueError as exc:

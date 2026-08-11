@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { BillingPlanCode, BillingStatusResponse, ClassificationMapping, ClassificationOverridePayload, EngagementState, EntityResponse, ReviewFinding, UserResponse } from "../api/types";
+import type { BillingPlanCode, BillingStatusResponse, Blocker, ClassificationMapping, ClassificationOverridePayload, EngagementState, EntityResponse, ImportIssue, ReviewFinding, UserResponse } from "../api/types";
 import type { ClientEngagement, Stage } from "../workflow/model";
 import { constitutionOptions, periodLabel, statementBasisLabel } from "../workflow/model";
 import type { manualFieldIssues } from "../workflow/notes";
@@ -26,7 +26,7 @@ interface SectionPageProps {
   onRestoreEngagement: (engagementId: string) => Promise<void>;
   onCreateTeamUser: (payload: { email: string; name: string; password?: string; role: "processor" | "reviewer" }) => Promise<void>;
   onLoadClient: (engagementId?: string) => Promise<void>;
-  onOpenManualIssue: (noteKey: string, field?: string) => void;
+  onOpenManualIssue: (noteKey?: string, field?: string, focus?: string) => void;
   onOpenSection: (section: AppSection) => void;
   onOpenWorkflow: (stage: Stage) => void;
   onOpenSetup: () => void;
@@ -172,17 +172,13 @@ export function SectionPage({
     const reviewFindings = state?.validations.review_findings ?? [];
     const blockers = state?.validations.hard_blockers ?? [];
     const warnings = state?.validations.warnings ?? [];
-    const openIssue = (code: string, message: string) => {
-      const context = `${code} ${message}`.toUpperCase();
-      if (/CLASSIF|MAPPING|UNCLASSIFIED|LEDGER/.test(context)) return onOpenSection("mapping");
-      if (/IMPORT|SOURCE|TRIAL|COMPARATIVE|OPENING BALANCE/.test(context)) return onOpenWorkflow("Data Ingestion");
-      const noteNumber = context.match(/NOTE[_ -]?(\d+)/)?.[1];
-      if (noteNumber) {
-        const note = Object.entries(state?.note_review ?? {}).find(([, value]) => String(value.note_number) === noteNumber);
-        if (note) return onOpenManualIssue(note[0]);
-      }
-      if (/SIGN|APPROV|COMPLIANCE|UDIN|FINAL/.test(context)) return onOpenWorkflow("Approval & Final");
-      return onOpenWorkflow("User Data");
+    const openIssue = (item: Blocker | ImportIssue) => {
+      const target = item.remediation;
+      if (!target) return onOpenWorkflow("Data Ingestion");
+      if (target.surface === "MAPPING") return onOpenSection("mapping");
+      if (target.surface === "SOURCES") return onOpenWorkflow("Data Ingestion");
+      if (target.surface === "FINALISE") return onOpenWorkflow("Approval & Final");
+      return onOpenManualIssue(target.note_key, target.field_key, target.focus);
     };
     return (
       <section className="section-page" aria-label="Validation">
@@ -476,9 +472,9 @@ function ValidationActionList({
   onOpen,
   warnings,
 }: {
-  blockers: Array<{ code: string; message: string }>;
-  onOpen: (code: string, message: string) => void;
-  warnings: Array<{ code: string; message: string }>;
+  blockers: Blocker[];
+  onOpen: (item: Blocker | ImportIssue) => void;
+  warnings: ImportIssue[];
 }) {
   const items = [
     ...blockers.map((item) => ({ ...item, kind: "Hard block" })),
@@ -496,7 +492,7 @@ function ValidationActionList({
                 <strong>{humanize(item.code)}</strong>
                 <p>{item.message}</p>
               </div>
-              <button onClick={() => onOpen(item.code, item.message)} type="button">Fix this</button>
+              <button onClick={() => onOpen(item)} type="button">{item.remediation?.label ?? "Open source findings"}</button>
             </li>
           ))}
         </ul>

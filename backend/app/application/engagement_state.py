@@ -182,9 +182,10 @@ def _require_note_ready_for_approval(
         raise ValueError(f"Note {note_number} is not applicable and cannot be approved.")
     blockers = _note_approval_blockers(canonical_state, note_number)
     if blockers:
+        details = _note_approval_blocker_details(canonical_state, note_number, blockers)
         raise ValueError(
             f"Note {note_number} cannot be approved until validation blockers are resolved: "
-            f"{', '.join(blockers[:10])}."
+            f"{' '.join(details[:10])}"
         )
 
 
@@ -205,6 +206,33 @@ def _note_approval_blockers(canonical_state: dict, note_number: int) -> list[str
         if isinstance(blocker, dict) and str(blocker.get("code", "")).startswith(note_prefix)
     )
     return sorted(set(blockers))
+
+
+def _note_approval_blocker_details(
+    canonical_state: dict,
+    note_number: int,
+    blocker_codes: list[str],
+) -> list[str]:
+    note_key = f"note_{note_number}"
+    note = canonical_state.get("notes", {}).get(note_key, {})
+    messages = {
+        str(field): f"{str(field).replace('_', ' ').capitalize()} is required."
+        for field in note.get("missing_manual_fields", [])
+    }
+    for error in note.get("validation_errors", []):
+        if isinstance(error, dict) and error.get("code") and error.get("message"):
+            messages[str(error["code"])] = str(error["message"])
+    note_prefix = f"NOTE_{note_number}_"
+    for blocker in canonical_state.get("validations", {}).get("hard_blockers", []):
+        if not isinstance(blocker, dict):
+            continue
+        code = str(blocker.get("code", ""))
+        if code.startswith(note_prefix) and blocker.get("message"):
+            messages[code] = str(blocker["message"])
+    return [
+        f"{messages[code].rstrip()} [{code}]" if code in messages else code
+        for code in blocker_codes
+    ]
 
 
 def _normalise_validation_code(blocker_code: str) -> str:
@@ -269,6 +297,63 @@ def update_note_review_status(
                 comment=_review_workflow_comment(note_number, section_key, comment),
             )
         )
+    session.commit()
+    return build_engagement_state(session, tenant_id=tenant_id, engagement_id=engagement_id)
+
+
+def submit_ready_notes(
+    session: Session,
+    *,
+    tenant_id: UUID,
+    engagement_id: UUID,
+    actor_id: UUID,
+    comment: str | None = None,
+) -> dict:
+    canonical_state = build_engagement_state(
+        session,
+        tenant_id=tenant_id,
+        engagement_id=engagement_id,
+    )
+    state = _state_record(session, tenant_id=tenant_id, engagement_id=engagement_id)
+    notes_json = dict(state.notes_json or {})
+    review = dict(notes_json.get("review", {}))
+    now = datetime.now(UTC).isoformat()
+    submitted: list[int] = []
+    for note_number in range(1, 31):
+        note_key = f"note_{note_number}"
+        if not canonical_state.get("applicability", {}).get(note_key):
+            continue
+        current = dict(review.get(note_key, {}))
+        if current.get("status", "DRAFT") not in {"DRAFT", "CHANGES_REQUESTED"}:
+            continue
+        if _note_approval_blockers(canonical_state, note_number):
+            continue
+        _apply_review_status(
+            current,
+            "SUBMITTED",
+            actor_id=actor_id,
+            now=now,
+            comment=comment,
+        )
+        review[note_key] = current
+        submitted.append(note_number)
+        session.add(
+            EngagementWorkflowEvent(
+                tenant_id=tenant_id,
+                engagement_id=engagement_id,
+                action="NOTE_SUBMITTED",
+                actor_id=actor_id,
+                comment=_review_workflow_comment(note_number, None, comment),
+            )
+        )
+    if not submitted:
+        raise ValueError(
+            "No notes are ready to submit. Open the outstanding-information queue to "
+            "resolve the remaining requirements."
+        )
+    notes_json["review"] = review
+    state.notes_json = notes_json
+    state.updated_by = actor_id
     session.commit()
     return build_engagement_state(session, tenant_id=tenant_id, engagement_id=engagement_id)
 
@@ -640,6 +725,7 @@ def build_engagement_state(
         statement_basis=engagement.statement_basis.value,
     )
     raw_hard_blockers.extend(_comparative_period_blockers(engagement, state))
+    raw_hard_blockers = [_with_validation_remediation(blocker) for blocker in raw_hard_blockers]
     validation_overrides = _validation_overrides(state.notes_json or {})
     validation_checks = _validation_checks(raw_hard_blockers, validation_overrides)
     hard_blockers = _effective_hard_blockers(raw_hard_blockers, validation_overrides)
@@ -2155,7 +2241,101 @@ def _final_readiness_blockers(
                 ),
             }
         )
-    return blockers
+    return [_with_validation_remediation(blocker) for blocker in blockers]
+
+
+def _with_validation_remediation(blocker: dict) -> dict:
+    if isinstance(blocker.get("remediation"), dict):
+        return blocker
+    code = str(blocker.get("code", "")).upper()
+    target: dict[str, object]
+    if code in {"NO_CLASSIFICATIONS", "TRIAL_BALANCE_NOT_TALLY"} or any(
+        marker in code for marker in ("SOURCE", "IMPORT", "COMPARATIVE_PERIOD", "OPENING_BALANCE")
+    ):
+        target = {
+            "surface": "SOURCES",
+            "focus": "source_summary",
+            "label": "Open source balances",
+        }
+    elif code in {
+        "UNCLASSIFIED_LEDGERS",
+        "CLASSIFICATION_REVIEW_PENDING",
+        "UNCONFIRMED_CLASSIFICATIONS",
+    }:
+        target = {
+            "surface": "MAPPING",
+            "focus": "classification_queue",
+            "label": "Open ledger mapping exceptions",
+        }
+    elif code == "PREPARATION_PROFILE_REQUIRED" or "ROUNDING_BASIS" in code:
+        target = {
+            "surface": "PREPARATION",
+            "focus": "entity_profile",
+            "label": "Open entity facts",
+        }
+    elif code == "BALANCE_SHEET_NOT_BALANCED":
+        target = {
+            "surface": "PREPARATION",
+            "focus": "preparation_summary",
+            "label": "Review the notes contributing to the balance sheet",
+        }
+    elif code in {
+        "ENGAGEMENT_APPROVAL_REQUIRED",
+        "COMPLIANCE_PROFILE_REQUIRED",
+        "NOTE_REVIEW_APPROVAL_REQUIRED",
+    }:
+        target = {
+            "surface": "FINALISE",
+            "focus": "approval_summary",
+            "label": "Open finalisation requirements",
+        }
+    elif code.startswith("NOTE_"):
+        parts = code.split("_")
+        note_number = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else None
+        if note_number is None:
+            target = {
+                "surface": "PREPARATION",
+                "focus": "preparation_summary",
+                "label": "Open preparation",
+            }
+        else:
+            manual_fields = {
+                "NOTE_1_ACTIVITY_REQUIRED": "principal_activity",
+                "NOTE_2_BASIS_REQUIRED": "basis_of_preparation",
+                "NOTE_2_USE_OF_ESTIMATES_POLICY_REQUIRED": "use_of_estimates",
+                "NOTE_2_REVENUE_RECOGNITION_POLICY_REQUIRED": "revenue_recognition",
+                "NOTE_2_INVENTORY_POLICY_REQUIRED": "inventory_policy",
+                "NOTE_2_PPE_POLICY_REQUIRED": "ppe_policy",
+                "NOTE_2_DEPRECIATION_POLICY_REQUIRED": "depreciation_policy",
+                "NOTE_2_INVESTMENTS_POLICY_REQUIRED": "investments_policy",
+                "NOTE_2_EMPLOYEE_BENEFITS_POLICY_REQUIRED": "employee_benefits_policy",
+                "NOTE_2_BORROWING_COSTS_POLICY_REQUIRED": "borrowing_costs_policy",
+                "NOTE_2_FOREIGN_CURRENCY_POLICY_REQUIRED": "foreign_currency_policy",
+                "NOTE_2_TAX_POLICY_REQUIRED": "tax_policy",
+                "NOTE_2_PROVISIONS_POLICY_REQUIRED": "provisions_policy",
+                "NOTE_2_RELATED_PARTY_POLICY_REQUIRED": "related_party_policy",
+                "NOTE_2_LEASES_POLICY_REQUIRED": "leases_policy",
+            }
+            field_key = manual_fields.get(code)
+            target = {
+                "surface": "PREPARATION",
+                "focus": "manual_field" if field_key else "note_schedule",
+                "label": (
+                    f"Open Note {note_number} {field_key.replace('_', ' ')}"
+                    if field_key
+                    else f"Open Note {note_number} schedule"
+                ),
+                "note_key": f"note_{note_number}",
+            }
+            if field_key:
+                target["field_key"] = field_key
+    else:
+        target = {
+            "surface": "PREPARATION",
+            "focus": "preparation_summary",
+            "label": "Open preparation requirements",
+        }
+    return {**blocker, "remediation": target}
 
 
 def _pending_final_note_reviews(applicability: dict, note_review: dict) -> list[str]:
@@ -2846,6 +3026,11 @@ def _issue_payload(row: ImportIssueRecord) -> dict:
         "severity": row.severity,
         "message": row.message,
         "difference": float(row.difference) if row.difference is not None else None,
+        "remediation": {
+            "surface": "SOURCES",
+            "focus": "source_summary",
+            "label": "Open source import findings",
+        },
     }
 
 

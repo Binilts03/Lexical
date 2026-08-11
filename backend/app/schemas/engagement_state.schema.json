@@ -1253,8 +1253,24 @@
         "code": { "type": "string" },
         "severity": { "type": "string", "enum": ["ERROR", "WARNING", "INFO", "HARD_BLOCK"] },
         "message": { "type": "string" },
-        "difference": { "type": ["number", "null"] }
+        "difference": { "type": ["number", "null"] },
+        "remediation": { "$ref": "#/definitions/RemediationTarget" }
       }
+    },
+
+    "RemediationTarget": {
+      "type": "object",
+      "required": ["surface", "focus", "label"],
+      "properties": {
+        "surface": { "type": "string", "enum": ["SOURCES", "MAPPING", "PREPARATION", "FINALISE"] },
+        "focus": { "type": "string" },
+        "label": { "type": "string" },
+        "note_key": { "type": "string", "pattern": "^note_([1-9]|[12][0-9]|30)$" },
+        "field_key": { "type": "string" },
+        "schedule_key": { "type": "string" },
+        "row_id": { "type": "string" }
+      },
+      "additionalProperties": false
     },
 
     "ReviewFinding": {

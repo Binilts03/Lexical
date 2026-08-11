@@ -254,11 +254,57 @@ describe("CA financial statement preparation workflow", () => {
     expect(screen.getAllByText("Not autofilled from source").length).toBeGreaterThan(0);
     expect(screen.getByLabelText("Entity information note preview")).toHaveTextContent("Demo Entity");
     expect(screen.queryByLabelText("Trades goods")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /Note 27/ }));
+    await user.click(screen.getByRole("button", { name: /^Note 27 Contingent liabilities/ }));
     expect(screen.getByText("No imported or user-provided information is available. Complete the applicable fields below.")).toBeInTheDocument();
     expect(screen.getByLabelText("User-provided information")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save note and working" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save and open next outstanding item" })).toBeInTheDocument();
     expect(screen.queryByText("Upload XML package")).not.toBeInTheDocument();
+  });
+
+  it("shows an exact note save error beside the note actions", async () => {
+    const user = userEvent.setup();
+    mockStateFetch(sampleState());
+    vi.spyOn(EngineApi.prototype, "updateState").mockRejectedValue(new Error("The address is required before Note 1 can be saved."));
+    render(<App />);
+
+    await screen.findByRole("heading", { name: "Sources" });
+    await user.click(screen.getByRole("button", { name: "Prepare" }));
+    await user.click(screen.getByRole("button", { name: "Save note and working" }));
+
+    const feedback = await screen.findByTestId("note-mutation-feedback");
+    expect(within(feedback).getByRole("alert")).toHaveTextContent("The address is required before Note 1 can be saved.");
+  });
+
+  it("saves once and moves focus to the next outstanding field", async () => {
+    const user = userEvent.setup();
+    const state = sampleState();
+    const nextState = sampleState();
+    nextState.notes.note_1 = { address: "1 Test Road", legal_name: "Demo Entity", missing_manual_fields: [] };
+    mockStateFetch(state);
+    vi.spyOn(EngineApi.prototype, "updateState").mockResolvedValue(nextState);
+    render(<App />);
+
+    await screen.findByRole("heading", { name: "Sources" });
+    await user.click(screen.getByRole("button", { name: "Prepare" }));
+    await user.click(screen.getByRole("button", { name: "Save and open next outstanding item" }));
+
+    await waitFor(() => expect(screen.getByLabelText("Revenue Recognition Policy")).toHaveFocus());
+  });
+
+  it("submits all objectively ready notes in one action", async () => {
+    const user = userEvent.setup();
+    mockStateFetch(sampleState());
+    render(<App />);
+
+    await screen.findByRole("heading", { name: "Sources" });
+    await user.click(screen.getByRole("button", { name: "Prepare" }));
+    await user.click(screen.getByRole("button", { name: "Submit all ready notes" }));
+
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith(
+      "/engine/engagements/engagement-1/notes/submit-ready",
+      expect.objectContaining({ method: "POST" }),
+    ));
   });
 
   it("shows prefilled asset workings and calculates depreciation before saving Note 11", async () => {
@@ -866,10 +912,34 @@ describe("CA financial statement preparation workflow", () => {
 
     const confirm = await screen.findByRole("button", { name: "Confirm and import source" });
     expect(confirm).toBeDisabled();
-    await user.click(screen.getByRole("checkbox", { name: "Reviewed Bank" }));
-    await user.click(screen.getByRole("checkbox", { name: "Reviewed Capital" }));
-    await user.click(screen.getByRole("checkbox", { name: /I reviewed every displayed ledger for 1 April 2024 to 31 March 2025/i }));
+    await user.click(screen.getByRole("checkbox", { name: /I confirm this is the intended final trial balance/i }));
     expect(confirm).toBeEnabled();
+  });
+
+  it("opens the exact field supplied by a validation remediation target", async () => {
+    const user = userEvent.setup();
+    const state = sampleState();
+    state.validations.hard_blockers = [{
+      code: "NOTE_1_ACTIVITY_REQUIRED",
+      message: "Note 1 address is required.",
+      remediation: {
+        field_key: "address",
+        focus: "manual_field",
+        label: "Open Note 1 address",
+        note_key: "note_1",
+        surface: "PREPARATION",
+      },
+      severity: "ERROR",
+    }];
+    mockStateFetch(state);
+    render(<App />);
+
+    await screen.findByRole("heading", { name: "Sources" });
+    await user.click(screen.getByRole("button", { name: /Validate/ }));
+    await user.click(screen.getByRole("button", { name: "Open Note 1 address" }));
+
+    expect(await screen.findByRole("heading", { name: "Preparation" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText("Address")).toHaveFocus());
   });
 
   it("preserves the current page on reload during a logged in session without duplicate token refreshes", async () => {

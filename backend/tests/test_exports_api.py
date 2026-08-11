@@ -818,6 +818,11 @@ def test_canonical_export_readiness_reflects_unapproved_applicable_notes() -> No
             "code": "NOTE_REVIEW_APPROVAL_REQUIRED",
             "severity": "ERROR",
             "message": "Final export requires reviewer approval for applicable notes: 17.",
+            "remediation": {
+                "focus": "approval_summary",
+                "label": "Open finalisation requirements",
+                "surface": "FINALISE",
+            },
         }
     ]
 

@@ -16,10 +16,6 @@ interface FactDecision {
   targetCode: string;
 }
 
-interface LedgerDecision {
-  reviewed: boolean;
-}
-
 export function SourceAnalysisReview({
   analysisResponse,
   busy,
@@ -37,7 +33,6 @@ export function SourceAnalysisReview({
   const [attested, setAttested] = useState(false);
   const [periodExpansionConfirmed, setPeriodExpansionConfirmed] = useState(false);
   const [factDecisions, setFactDecisions] = useState<Record<string, FactDecision>>({});
-  const [ledgerDecisions, setLedgerDecisions] = useState<Record<string, LedgerDecision>>({});
   const [expired, setExpired] = useState(() => Date.parse(analysis.expires_at) <= Date.now());
   const comparative = analysis.purpose === "PRIOR_FINANCIAL_STATEMENTS";
   const headingId = `source-analysis-${analysis.purpose.toLowerCase()}`;
@@ -63,9 +58,6 @@ export function SourceAnalysisReview({
       ...analysis.facts.map((fact) => [fact.fact_id, decisionFromFact(fact)] as const),
       ...unmappedLines.map((line) => [line.fact_id, decisionFromUnmapped(line.proposed_amount)] as const),
     ]));
-    setLedgerDecisions(Object.fromEntries(
-      analysis.ledgers.map((ledger) => [ledger.row_id, { reviewed: false }]),
-    ));
     document.getElementById(headingId)?.focus();
     const remaining = Date.parse(analysis.expires_at) - Date.now();
     if (remaining <= 0) return;
@@ -78,11 +70,10 @@ export function SourceAnalysisReview({
       || unmappedLines.some((line) => unmappedNeedsAttention(factDecisions[line.fact_id])),
     [analysis.facts, factDecisions, unmappedLines],
   );
-  const ledgerReviewIncomplete = analysis.ledgers.some((ledger) => !ledgerDecisions[ledger.row_id]?.reviewed);
-  const decisionsNeedReasons = factDecisionsNeedReasons || ledgerReviewIncomplete;
+  const decisionsNeedReasons = factDecisionsNeedReasons;
   const declaration = comparative
     ? `I confirm these corresponding figures are for ${declarationPeriod} and agree to the prior-period financial statements after the recorded edits.`
-    : `I reviewed every displayed ledger for ${declarationPeriod} and confirm the proposed figures agree to the final trial balance.`;
+    : `I confirm this is the intended final trial balance for ${declarationPeriod}, and that the displayed debit and credit totals agree to the source.`;
   const canCommit = !busy && !hardBlocked && !periodExpansionPending && attested && !decisionsNeedReasons;
 
   async function commit() {
@@ -172,7 +163,7 @@ export function SourceAnalysisReview({
 
       {!hardBlocked && !periodExpansionPending && analysis.tb_summary ? <TrialBalanceSummary summary={analysis.tb_summary} /> : null}
       {!hardBlocked && !periodExpansionPending && !comparative && analysis.ledgers.length ? (
-        <TrialBalanceLedgerReview decisions={ledgerDecisions} ledgers={analysis.ledgers} onChange={setLedgerDecisions} />
+        <TrialBalanceLedgerEvidence ledgers={analysis.ledgers} />
       ) : null}
       {!hardBlocked && !periodExpansionPending && comparative && analysis.facts.length ? (
         <ComparativeFactTable decisions={factDecisions} facts={analysis.facts} onChange={setFactDecisions} />
@@ -190,7 +181,6 @@ export function SourceAnalysisReview({
       {!hardBlocked && !periodExpansionPending ? (
         <div className="source-analysis-attestation">
           {factDecisionsNeedReasons ? <Alert tone="warning">Enter a reason for every edited or excluded comparative figure before confirming.</Alert> : null}
-          {ledgerReviewIncomplete ? <Alert tone="warning">Review every ledger row before confirming. If a ledger is wrong, correct the source and upload it again.</Alert> : null}
           <label className="check-row">
             <input checked={attested} onChange={(event: { target: { checked: boolean } }) => setAttested(event.target.checked)} type="checkbox" />
             <span>{declaration}</span>
@@ -219,68 +209,40 @@ function TrialBalanceSummary({ summary }: { summary: NonNullable<SourceAnalysisR
   );
 }
 
-function TrialBalanceLedgerReview({ decisions, ledgers, onChange }: {
-  decisions: Record<string, LedgerDecision>;
+function TrialBalanceLedgerEvidence({ ledgers }: {
   ledgers: SourceAnalysisResponse["analysis"]["ledgers"];
-  onChange: (value: Record<string, LedgerDecision>) => void;
 }) {
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<"ALL" | "REVIEWED" | "PENDING">("ALL");
-  const normalizedQuery = query.trim().toLocaleLowerCase();
-  const rows = ledgers.filter((ledger) => {
-    const decision = decisions[ledger.row_id] ?? { reviewed: false };
-    const matchesFilter = filter === "ALL"
-      || (filter === "REVIEWED" && decision.reviewed)
-      || (filter === "PENDING" && !decision.reviewed);
-    const matchesQuery = !normalizedQuery
-      || ledger.ledger_name.toLocaleLowerCase().includes(normalizedQuery)
-      || (ledger.parent_group ?? "").toLocaleLowerCase().includes(normalizedQuery);
-    return matchesFilter && matchesQuery;
-  });
-  const reviewedCount = ledgers.filter((ledger) => decisions[ledger.row_id]?.reviewed).length;
-
-  function update(rowId: string, change: Partial<LedgerDecision>) {
-    const current = decisions[rowId] ?? { reviewed: false };
-    onChange({ ...decisions, [rowId]: { ...current, ...change } });
-  }
+  const [visible, setVisible] = useState(false);
 
   return (
-    <section aria-labelledby="trial-balance-ledger-heading" className="ledger-review">
+    <section aria-labelledby="trial-balance-ledger-heading" className="ledger-review ledger-evidence">
       <div className="ledger-review-heading">
         <div>
-          <h4 id="trial-balance-ledger-heading">Review every ledger</h4>
-          <p className="muted">Search the complete proposed trial balance and mark each row after checking its ledger and amount.</p>
+          <h4 id="trial-balance-ledger-heading">Imported ledger evidence</h4>
+          <p className="muted">The complete ledger list is available for drill-down. Only exceptions require a separate decision.</p>
         </div>
-        <span aria-live="polite" className={reviewedCount === ledgers.length ? "status-pill ok" : "status-pill warning"} role="status">{reviewedCount} of {ledgers.length} reviewed</span>
+        <button aria-expanded={visible} onClick={() => setVisible((current) => !current)} type="button">{visible ? "Hide imported ledgers" : `View all ${ledgers.length} imported ledgers`}</button>
       </div>
-      <div className="ledger-review-toolbar">
-        <label className="field ledger-search"><span>Search ledgers</span><input onChange={(event: { target: { value: string } }) => setQuery(event.target.value)} placeholder="Ledger or parent group" type="search" value={query} /></label>
-        <label className="field ledger-filter"><span>Show</span><select onChange={(event: { target: { value: string } }) => setFilter(event.target.value as typeof filter)} value={filter}><option value="ALL">All ledgers</option><option value="PENDING">Pending review</option><option value="REVIEWED">Reviewed</option></select></label>
-      </div>
-      <p aria-live="polite" className="ledger-result-count" role="status">Showing {rows.length} of {ledgers.length} ledgers.</p>
-      <div aria-label="Proposed trial balance ledgers" className="table-wrap source-analysis-table-wrap" role="region" tabIndex={0}>
+      {visible ? <div aria-label="Imported trial balance ledgers" className="table-wrap source-analysis-table-wrap" role="region" tabIndex={0}>
         <table className="review-table source-analysis-table ledger-review-table">
-          <caption>Debit and credit are presented separately so each proposed amount can be checked before import.</caption>
-          <thead><tr><th scope="col">Ledger</th><th scope="col">Parent group</th><th scope="col">Opening balance</th><th scope="col">Debit</th><th scope="col">Credit</th><th scope="col">Reviewed</th></tr></thead>
+          <caption>Debit and credit are presented separately as evidence supporting the imported totals.</caption>
+          <thead><tr><th scope="col">Ledger</th><th scope="col">Parent group</th><th scope="col">Opening balance</th><th scope="col">Debit</th><th scope="col">Credit</th></tr></thead>
           <tbody>
-            {rows.map((ledger) => {
-              const decision = decisions[ledger.row_id] ?? { reviewed: false };
+            {ledgers.map((ledger) => {
               const closing = decimalParts(ledger.closing_balance);
               return (
-                <tr className={decision.reviewed ? "reviewed-row" : undefined} key={ledger.row_id}>
+                <tr key={ledger.row_id}>
                   <th data-label="Ledger" scope="row">{ledger.ledger_name}</th>
                   <td data-label="Parent group">{ledger.parent_group || "Not provided"}</td>
                   <td data-label="Opening balance">{balanceWithSide(ledger.opening_balance)}</td>
                   <td data-label="Debit">{closing?.sign === "-" ? formatDecimalString(closing.magnitude) : "—"}</td>
                   <td data-label="Credit">{closing?.sign !== "-" ? formatDecimalString(closing?.magnitude ?? ledger.closing_balance) : "—"}</td>
-                  <td data-label="Reviewed"><label className="compact-check"><input aria-label={`Reviewed ${ledger.ledger_name}`} checked={decision.reviewed} onChange={(event: { target: { checked: boolean } }) => update(ledger.row_id, { reviewed: event.target.checked })} type="checkbox" /><span>{decision.reviewed ? "Reviewed" : "Pending"}</span></label></td>
                 </tr>
               );
             })}
           </tbody>
         </table>
-      </div>
-      {!rows.length ? <Alert tone="warning">No ledgers match this search and filter.</Alert> : null}
+      </div> : null}
     </section>
   );
 }

@@ -51,6 +51,9 @@ export function errorMessage(caught: unknown) {
     if (String((caught as { status: unknown }).status) === "500") {
       return "The backend failed while handling this request. The deployment logs have been notified; try again after the fix is deployed.";
     }
+    if (["400", "409", "422"].includes(String((caught as { status: unknown }).status)) && detail) {
+      return detail;
+    }
     return detail ? `Backend request failed (${String((caught as { status: unknown }).status)}): ${detail}` : "Backend request failed. Check the entered details and try again.";
   }
   if (caught instanceof Error) return caught.message;

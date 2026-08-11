@@ -239,6 +239,17 @@ export interface ImportIssue {
   severity: string;
   message: string;
   difference?: number | null;
+  remediation?: RemediationTarget;
+}
+
+export interface RemediationTarget {
+  surface: "SOURCES" | "MAPPING" | "PREPARATION" | "FINALISE";
+  focus: string;
+  label: string;
+  note_key?: string;
+  field_key?: string;
+  schedule_key?: string;
+  row_id?: string;
 }
 
 export interface ValidationCheck {
@@ -255,6 +266,7 @@ export interface Blocker {
   code: string;
   severity: string;
   message: string;
+  remediation?: RemediationTarget;
 }
 
 export interface ExportState {

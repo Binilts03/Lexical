@@ -30,7 +30,7 @@ interface ComparativePanelProps {
   onPreviewPrior: (priorEngagementId: string) => Promise<void>;
   onReviewComparativeSourceVersion: (approve: boolean, comment: string) => Promise<void>;
   onSubmitComparativeSourceVersion: (comment: string) => Promise<void>;
-  onUpdateState: (payload: EngagementStateUpdatePayload) => Promise<void>;
+  onUpdateState: (payload: EngagementStateUpdatePayload) => Promise<boolean | void>;
   priorCandidates: PriorEngagementCandidate[];
   rollForwardPreview: Record<string, unknown> | null;
   state: EngagementState | null;

@@ -316,6 +316,17 @@ export class EngineApi {
     );
   }
 
+  async submitReadyNotes(comment = ""): Promise<EngagementState> {
+    return this.request<EngagementState>(
+      `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/notes/submit-ready`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ comment }),
+      },
+    );
+  }
+
   async approveNote(noteNumber: number, comment = ""): Promise<EngagementState> {
     return this.request<EngagementState>(
       `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/notes/${noteNumber}/approve`,

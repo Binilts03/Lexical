@@ -1,7 +1,7 @@
 import { CheckCircle2, MousePointerClick, RotateCcw, Save, Send } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { EngagementState } from "../api/types";
-import { Field } from "./Primitives";
+import { Alert, Field } from "./Primitives";
 import { FinancialNotePreview } from "./FinancialNotePreview";
 import { ScheduleEditor } from "./ScheduleEditor";
 import { humanize } from "../workflow/format";
@@ -11,14 +11,18 @@ interface NoteEditorProps {
   busy: boolean;
   canPrepare: boolean;
   canReview: boolean;
+  error: string | null;
   manualInputs: Record<string, string>;
   notes: VisibleNote[];
   onChooseNote: (key: string) => void;
   onApproveNote: (noteNumber: number) => void;
   onReturnNote: (noteNumber: number, reason: string) => void;
   onSave: () => Promise<boolean | undefined>;
-  onSubmitNote: (noteNumber: number) => Promise<void>;
+  onSaveAndNext: () => Promise<boolean | undefined>;
+  onSubmitNote: (noteNumber: number) => Promise<boolean | void>;
+  outstandingCount: number;
   reviewComment: string;
+  resolutionMessage: string | null;
   saveLabel: string;
   selectedNote: VisibleNote | undefined;
   setManualInputs: (setter: (current: Record<string, string>) => Record<string, string>) => void;
@@ -32,14 +36,18 @@ export function NoteEditor({
   busy,
   canPrepare,
   canReview,
+  error,
   manualInputs,
   notes,
   onChooseNote,
   onApproveNote,
   onReturnNote,
   onSave,
+  onSaveAndNext,
   onSubmitNote,
+  outstandingCount,
   reviewComment,
+  resolutionMessage,
   saveLabel,
   selectedNote,
   setManualInputs,
@@ -60,20 +68,37 @@ export function NoteEditor({
   const autofilled = hasAutofillData(notePayload);
   const selectedNoteNumber = selectedNote?.[1].note_number;
   const [saveMessage, setSaveMessage] = useState("");
+  const [pendingAction, setPendingAction] = useState<"save" | "submit" | "next" | null>(null);
 
   useEffect(() => setSaveMessage(""), [selectedNote?.[0]]);
+  useEffect(() => {
+    if (error) document.getElementById("note-mutation-feedback")?.focus();
+  }, [error]);
 
   const saveNote = async () => {
     setSaveMessage("");
+    setPendingAction("save");
     const saved = await onSave();
+    setPendingAction(null);
     if (!saved) return false;
     setSaveMessage("Note and working saved.");
     return true;
   };
 
+  const saveAndOpenNext = async () => {
+    setSaveMessage("");
+    setPendingAction("next");
+    const saved = await onSaveAndNext();
+    setPendingAction(null);
+    if (saved) setSaveMessage("Saved. Opening the next outstanding item.");
+  };
+
   const saveAndSubmitNote = async () => {
     if (!selectedNoteNumber || !(await saveNote())) return;
-    await onSubmitNote(selectedNoteNumber);
+    setPendingAction("submit");
+    const submitted = await onSubmitNote(selectedNoteNumber);
+    setPendingAction(null);
+    if (submitted !== false) setSaveMessage("Note saved and submitted for review.");
   };
 
   return (
@@ -121,6 +146,7 @@ export function NoteEditor({
         ) : (
           <>
             <h4>{`Note ${selectedNote[1].note_number}: ${selectedNote[1].title}`}</h4>
+            {resolutionMessage ? <div className="resolution-context" role="status"><strong>Resolve this item</strong><span>{resolutionMessage}</span><small>{outstandingCount} outstanding item{outstandingCount === 1 ? "" : "s"} remain.</small></div> : null}
             <p className="role-notice">{canPrepare ? "You are the assigned processor. Enter information, save the note, and submit it for review." : canReview ? "You are the assigned reviewer. Inspect the prepared information, then approve or return the note." : "This note is read-only because the engagement is not assigned to you."}</p>
             <div className={autofilled ? "autofill-box note-proof-box" : "autofill-box warning"}>
               {autofilled ? <FinancialNotePreview noteKey={selectedNote[0]} payload={notePayload} periodEnd={state?.period?.end} title={selectedNote[1].title} /> : <><strong>Note not yet prepared</strong><p>No imported or user-provided information is available. Complete the applicable fields below.</p></>}
@@ -143,7 +169,7 @@ export function NoteEditor({
                 <p className="muted">No extra fields are required for the selected note.</p>
               )}
               {selectedNote && hasStructuredSchedule(selectedNote[0]) ? (
-                <div className="structured-schedule-box" style={{ marginTop: 16 }}>
+                <div className="structured-schedule-box" id={`structured-schedule-${selectedNote[0]}`} style={{ marginTop: 16 }} tabIndex={-1}>
                   <strong>Structured schedule</strong>
                   <ScheduleEditor
                     noteKey={selectedNote[0]}
@@ -162,9 +188,9 @@ export function NoteEditor({
               {review?.comment ? <p className="muted">{review.comment}</p> : null}
               {canReview ? <Field label="Review comment" help="Required when returning the note to the processor." value={reviewComment} onChange={setReviewComment} /> : null}
               <div className="action-row">
-                {canPrepare ? <button disabled={busy || !selectedNoteNumber} onClick={() => void saveAndSubmitNote()} type="button">
+                {canPrepare ? <button disabled={busy || pendingAction !== null || !selectedNoteNumber} onClick={() => void saveAndSubmitNote()} type="button">
                   <Send aria-hidden="true" size={16} />
-                  Save and submit for review
+                  {pendingAction === "submit" ? "Submitting note" : "Save and submit for review"}
                 </button> : null}
                 {canReview ? <button disabled={busy || !selectedNoteNumber} onClick={() => selectedNoteNumber && onApproveNote(selectedNoteNumber)} type="button">
                   <CheckCircle2 aria-hidden="true" size={16} />
@@ -180,10 +206,17 @@ export function NoteEditor({
                 </button> : null}
               </div>
             </div>
-            {canPrepare ? <div className="save-row"><button className="primary" disabled={busy || !selectedNote} onClick={() => void saveNote()} type="button">
+            {canPrepare ? <div className="save-row sticky-note-actions">
+              <button className="primary" disabled={busy || pendingAction !== null || !selectedNote} onClick={() => void saveNote()} type="button">
               <Save aria-hidden="true" size={16} />
-              {saveLabel}
-            </button>{saveMessage ? <span className="inline-save-confirmation" role="status"><CheckCircle2 aria-hidden="true" size={15} />{saveMessage}</span> : null}</div> : null}
+              {pendingAction === "save" ? "Saving note" : saveLabel}
+              </button>
+              {outstandingCount ? <button disabled={busy || pendingAction !== null || !selectedNote} onClick={() => void saveAndOpenNext()} type="button">{pendingAction === "next" ? "Saving and opening next item" : "Save and open next outstanding item"}</button> : null}
+              <div data-testid="note-mutation-feedback" id="note-mutation-feedback" tabIndex={-1}>
+                {error ? <Alert tone="error">{error}</Alert> : null}
+                {saveMessage ? <span className="inline-save-confirmation" role="status"><CheckCircle2 aria-hidden="true" size={15} />{saveMessage}</span> : null}
+              </div>
+            </div> : null}
           </>
         )}
       </div>
