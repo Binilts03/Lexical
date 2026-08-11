@@ -22,6 +22,45 @@ export function manualFields(note: Record<string, unknown> | undefined) {
   return fields && typeof fields === "object" && !Array.isArray(fields) ? fields as Record<string, unknown> : {};
 }
 
+export function editableTopLevelNoteFields(
+  state: EngagementState | null,
+  noteKey: string,
+  noteNumber: number,
+  payload: Record<string, unknown>,
+) {
+  const fields = new Set(missingManualFields(payload));
+  for (const blocker of state?.validations.hard_blockers ?? []) {
+    if (blocker.remediation?.note_key === noteKey && blocker.remediation.field_key) fields.add(blocker.remediation.field_key);
+  }
+  if (noteNumber === 1) {
+    fields.add("address");
+    fields.add("principal_activity");
+  } else {
+    fields.add("basis_of_preparation");
+    for (const [key, value] of Object.entries(payload)) {
+      if (typeof value === "string" && value.trim() && !NOTE_METADATA_FIELDS.has(key)) fields.add(key);
+    }
+  }
+  return {
+    ...manualFields(payload),
+    ...Object.fromEntries(Array.from(fields, (field) => [field, payload[field] ?? ""])),
+  };
+}
+
+const NOTE_METADATA_FIELDS = new Set([
+  "brief_about_entity",
+  "constitution_text",
+  "missing_manual_fields",
+  "msme_disclosure",
+  "pan",
+  "registration_details_narrative",
+  "reporting_period_text",
+  "required_manual_fields",
+  "title",
+  "validation_errors",
+  "visible",
+]);
+
 export function hasAutofillData(note: Record<string, unknown> | undefined) {
   return autofillEntries(note).length > 0;
 }

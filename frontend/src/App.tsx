@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { EngineApi } from "./api/client";
-import type { BillingPlanCode, BillingStatusResponse, ClassificationOverridePayload, EngagementState, EngagementStateUpdatePayload, EntityResponse, ExportResponse, PriorEngagementCandidate, SourceAnalysisCommitPayload, SourceAnalysisFormat, SourceAnalysisPurpose, SourceAnalysisResponse, UserResponse, WorkbenchConfig, WorkflowEventResponse } from "./api/types";
+import type { BillingPlanCode, BillingStatusResponse, ClassificationOverridePayload, EngagementState, EngagementStateUpdatePayload, EntityResponse, ExportResponse, PriorEngagementCandidate, RemediationTarget, SourceAnalysisCommitPayload, SourceAnalysisFormat, SourceAnalysisPurpose, SourceAnalysisResponse, UserResponse, WorkbenchConfig, WorkflowEventResponse } from "./api/types";
 import { WorkbenchShell } from "./components/workbench/WorkbenchShell";
 import { ApprovalFinalPage } from "./pages/ApprovalFinalPage";
 import { AuthPage, type AuthForm } from "./pages/AuthPage";
@@ -20,7 +20,7 @@ import {
   type ClientEngagement,
   type Stage,
 } from "./workflow/model";
-import { emptyStructuredSchedule, getNotePayload, manualFieldIssues, manualFields, noteUpdatePayload, structuredScheduleFromPayload, type StructuredSchedule, visibleNotes } from "./workflow/notes";
+import { editableTopLevelNoteFields, emptyStructuredSchedule, getNotePayload, manualFieldIssues, manualFields, noteUpdatePayload, structuredScheduleFromPayload, type StructuredSchedule, visibleNotes } from "./workflow/notes";
 import { loadFirm, persistFirm } from "./workflow/storage";
 import { openRazorpayCheckout } from "./workflow/razorpay";
 
@@ -62,6 +62,10 @@ export function App() {
   const [noteReviewComment, setNoteReviewComment] = useState("");
   const [compliance, setCompliance] = useState(defaultCompliance);
   const [zohoForm, setZohoForm] = useState<ZohoForm>({ authorizationCode: "", authorizationState: "", authorizationUrl: "", organizationId: "" });
+  const clientLoadInFlight = useRef(false);
+  const noteSwitchInFlight = useRef(false);
+  const complianceBaseline = useRef(defaultCompliance);
+  const complianceEngagementId = useRef("");
 
   const activeClient = clients.find((client) => client.engagementId === selectedEngagementId) ?? clients[0] ?? null;
   const onTokensRefreshed = (tokens: { access_token: string; csrf_token: string }) => {
@@ -108,11 +112,42 @@ export function App() {
   const classificationReviewCount = state?.classification.mappings.filter((mapping) => mapping.requires_review || !mapping.confirmed).length ?? 0;
   const validationIssueCount = (state?.validations.hard_blockers.length ?? 0) + (state?.validations.warnings.length ?? 0) + (state?.validations.review_findings?.length ?? 0);
 
+  function adoptLoadedEngagementState(nextState: EngagementState) {
+    const nextCompliance = complianceFromState(nextState);
+    setState(nextState);
+    setCompliance(nextCompliance);
+    complianceEngagementId.current = nextState.meta.engagement_id;
+    complianceBaseline.current = nextCompliance;
+  }
+
   useEffect(() => {
     const onPopState = () => setRoute(routeFromPath(window.location.pathname));
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
+
+  useEffect(() => {
+    const draft = noteDraftFromState(state, selectedNoteKey);
+    setSelectedNoteKey(draft.noteKey);
+    setManualInputs(draft.manualInputs);
+    setStructuredSchedule(draft.structuredSchedule);
+    setPendingReimport(null);
+    setReviewerComments("");
+    setNoteReviewComment("");
+    setZohoForm(emptyZohoForm());
+  }, [state?.meta.engagement_id]);
+
+  useEffect(() => {
+    const nextCompliance = complianceFromState(state);
+    const engagementId = state?.meta.engagement_id ?? "";
+    setCompliance((current) => (
+      engagementId !== complianceEngagementId.current || sameDraft(current, complianceBaseline.current)
+        ? nextCompliance
+        : current
+    ));
+    complianceEngagementId.current = engagementId;
+    complianceBaseline.current = nextCompliance;
+  }, [state?.entity.ca_details, state?.entity.signatories, state?.meta.engagement_id]);
 
   useEffect(() => {
     if (!sessionChecked) return;
@@ -136,15 +171,6 @@ export function App() {
       setRoute({ publicPage: null, section: "engagements", stage: "Data Ingestion" });
     }
   }, [accessToken, route.publicPage, sessionChecked]);
-
-  useEffect(() => {
-    if (!firm.tenantId || !firm.userId || !accessToken) return;
-    const firmApi = new EngineApi(clientConfig(null, firm, accessToken, csrfToken, onTokensRefreshed, clearSession));
-    void Promise.all([
-      refreshEngagements(firmApi, firm.tenantId, firm.userId),
-      refreshFirmResources(firmApi, firm.role),
-    ]).catch(() => undefined);
-  }, [accessToken, csrfToken, firm.role, firm.tenantId, firm.userId]);
 
   useEffect(() => {
     if (!csrfToken) {
@@ -209,7 +235,7 @@ export function App() {
         engagementApi.getPriorEngagementCandidates(),
         engagementApi.getWorkflowEvents(),
       ]);
-      setState(nextState);
+      adoptLoadedEngagementState(nextState);
       setPriorCandidates(candidates);
       setWorkflowEvents(events);
     }
@@ -339,7 +365,7 @@ export function App() {
         refreshEngagements(engagementApi, tenantId, adminId),
         refreshFirmResources(engagementApi),
       ]);
-      setState(await engagementApi.getState());
+      adoptLoadedEngagementState(await engagementApi.getState());
       setPriorCandidates([]);
       setRollForwardPreview(null);
       setRoute({ publicPage: null, section: "engagements", stage: "Data Ingestion" });
@@ -425,32 +451,34 @@ export function App() {
   }
 
   async function loadSelectedClient(engagementId = activeClient?.engagementId) {
+    if (clientLoadInFlight.current) return;
     const client = clients.find((item) => item.engagementId === engagementId) ?? activeClient;
     if (!client) return;
-    await run("client", "Load selected client", async () => {
-      const clientApi = new EngineApi(clientConfig(client, firm, accessToken, csrfToken, onTokensRefreshed, clearSession));
-      setSelectedEngagementId(client.engagementId);
-      localStorage.setItem("nce.selectedEngagementId", client.engagementId);
-      const [nextState, candidates, events] = await Promise.all([
-        clientApi.getState(),
-        clientApi.getPriorEngagementCandidates(),
-        clientApi.getWorkflowEvents(),
-      ]);
-      setState(nextState);
-      setPriorCandidates(candidates);
-      setWorkflowEvents(events);
-      setRollForwardPreview(null);
-    });
+    clientLoadInFlight.current = true;
+    try {
+      await run("client", "Load selected client", async () => {
+        const clientApi = new EngineApi(clientConfig(client, firm, accessToken, csrfToken, onTokensRefreshed, clearSession));
+        const [nextState, candidates, events] = await Promise.all([
+          clientApi.getState(),
+          clientApi.getPriorEngagementCandidates(),
+          clientApi.getWorkflowEvents(),
+        ]);
+        setSelectedEngagementId(client.engagementId);
+        localStorage.setItem("nce.selectedEngagementId", client.engagementId);
+        adoptLoadedEngagementState(nextState);
+        setPriorCandidates(candidates);
+        setWorkflowEvents(events);
+        setRollForwardPreview(null);
+        setLastExport(null);
+      });
+    } finally {
+      clientLoadInFlight.current = false;
+    }
   }
 
   function selectClient(engagementId: string) {
-    setSelectedEngagementId(engagementId);
-    localStorage.setItem("nce.selectedEngagementId", engagementId);
-    setState(null);
-    setPriorCandidates([]);
-    setRollForwardPreview(null);
-    setLastExport(null);
-    setWorkflowEvents([]);
+    if (engagementId === activeClient?.engagementId) return;
+    void loadSelectedClient(engagementId);
   }
 
   async function updateClientEntity(entityId: string, payload: Parameters<EngineApi["updateEntity"]>[1]) {
@@ -475,12 +503,15 @@ export function App() {
           nextApi.getPriorEngagementCandidates(),
           nextApi.getWorkflowEvents(),
         ]);
-        setState(nextState);
+        adoptLoadedEngagementState(nextState);
         setPriorCandidates(candidates);
         setWorkflowEvents(events);
       } else {
         localStorage.removeItem("nce.selectedEngagementId");
         setState(null);
+        setCompliance(defaultCompliance);
+        complianceEngagementId.current = "";
+        complianceBaseline.current = defaultCompliance;
       }
     });
   }
@@ -557,7 +588,7 @@ export function App() {
       setStatus("Source analysis completed. Review the proposed figures before confirming.");
       return analysis;
     } catch (caught) {
-      setFeedback({ message: `Analyse source failed. ${errorMessage(caught)} Re-upload is required; the original file was not retained.`, scope: "Data Ingestion" });
+      setFeedback({ message: `Analyse source failed. ${errorMessage(caught)} The server retained no file; your browser selection is still available for retry.`, scope: "Data Ingestion" });
       setStatus("Analyse source failed.");
       throw caught;
     } finally {
@@ -753,23 +784,34 @@ export function App() {
     });
   }
 
-  function chooseNote(key: string) {
-    setSelectedNoteKey(key);
-    const noteNum = state?.note_review?.[key]?.note_number;
-    const payload = getNotePayload(state, key);
-    let initialInputs: Record<string, unknown> = {};
-    if (noteNum === 1 || noteNum === 2) {
-      initialInputs = { ...payload };
-    } else {
-      initialInputs = { ...manualFields(payload) };
+  async function chooseNote(key: string) {
+    if (key === selectedNote?.[0]) return true;
+    if (noteSwitchInFlight.current) return false;
+    let nextState = state;
+    const canonicalDraft = noteDraftFromState(state, selectedNoteKey);
+    const dirty = !sameDraft(manualInputs, canonicalDraft.manualInputs)
+      || !sameDraft(structuredSchedule, canonicalDraft.structuredSchedule);
+    if (dirty && selectedNote) {
+      noteSwitchInFlight.current = true;
+      let savedState: EngagementState | null = null;
+      const saved = await run(activeStage, "Save note before switching", async () => {
+        savedState = await api.updateState(noteUpdatePayload(selectedNote[0], selectedNote[1].note_number, manualInputs, structuredSchedule));
+        setState(savedState);
+      });
+      noteSwitchInFlight.current = false;
+      if (!saved) return false;
+      nextState = savedState;
     }
-    setManualInputs(stringMap(initialInputs));
-    setStructuredSchedule(structuredScheduleFromPayload(key, payload) ?? emptyStructuredSchedule(key));
+    const draft = noteDraftFromState(nextState, key);
+    setSelectedNoteKey(draft.noteKey);
+    setManualInputs(draft.manualInputs);
+    setStructuredSchedule(draft.structuredSchedule);
     setNoteReviewComment("");
+    return true;
   }
 
-  function openManualIssue(noteKey?: string, field?: string, focus = "manual_field") {
-    if (noteKey) chooseNote(noteKey);
+  async function openManualIssue(noteKey?: string, field?: string, focus = "manual_field") {
+    if (noteKey && !(await chooseNote(noteKey))) return;
     navigateStage("User Data");
     let attempts = 0;
     const focusInput = () => {
@@ -793,6 +835,14 @@ export function App() {
       if (attempts < 30) window.requestAnimationFrame(focusInput);
     };
     window.requestAnimationFrame(focusInput);
+  }
+
+  function openRemediation(target?: RemediationTarget) {
+    if (!target) return navigateSection("validation");
+    if (target.surface === "MAPPING") return navigateSection("mapping");
+    if (target.surface === "SOURCES") return navigateStage("Data Ingestion");
+    if (target.surface === "FINALISE") return navigateStage("Approval & Final");
+    void openManualIssue(target.note_key, target.field_key, target.focus);
   }
 
   if (!sessionChecked) return null;
@@ -861,7 +911,6 @@ export function App() {
         onCreateClient={createClientEngagement}
         onCreateTeamUser={createTeamUser}
         onApproveClassification={approveClassification}
-        onLoadClient={loadSelectedClient}
         onOpenManualIssue={openManualIssue}
         onNavigateSection={navigateSection}
         onNavigateStage={navigateStage}
@@ -898,6 +947,7 @@ export function App() {
             onApplyPrior={applyPriorEngagement}
             onCommitSourceAnalysis={commitSourceAnalysis}
             onImportZoho={() => void importZoho()}
+            onOpenPreparation={() => navigateStage("User Data")}
             onPreviewPrior={previewPriorEngagement}
             onReviewComparativeSourceVersion={reviewComparativeSourceVersion}
             onSubmitComparativeSourceVersion={submitComparativeSourceVersion}
@@ -948,6 +998,8 @@ export function App() {
             onConfirmNceFormat={confirmNceFormatApplies}
             onCreateExport={createExport}
             onOpenPreparation={() => navigateStage("User Data")}
+            onOpenRemediation={openRemediation}
+            onOpenSources={() => navigateStage("Data Ingestion")}
             onSubmit={() =>
               run("Draft Preview", "Submit draft for approval", async () => {
                 await api.submitEngagementForReview();
@@ -979,6 +1031,7 @@ export function App() {
               if (lastExport) downloadBlobFile(lastExport.file_name, await api.downloadExport(lastExport.export_id));
             })}
             onGenerateMrl={generateMrl}
+            onOpenRemediation={openRemediation}
             onReopen={reopenExportedEngagement}
             onReturn={() =>
               run("Approval & Final", "Return to processor", async () => {
@@ -990,7 +1043,11 @@ export function App() {
             onSaveCompliance={() =>
               run("Approval & Final", "Save final signing details", async () => {
                 await api.upsertComplianceProfile(cleanRecord(compliance));
-                setState(await api.getState());
+                const nextState = await api.getState();
+                const nextCompliance = complianceFromState(nextState);
+                setState(nextState);
+                setCompliance(nextCompliance);
+                complianceBaseline.current = nextCompliance;
               })
             }
             reviewerComments={reviewerComments}
@@ -1013,6 +1070,48 @@ function csrfTokenFromCookie(): string {
     .map((item) => item.trim())
     .find((item) => item.startsWith("nce.csrf_token="))
     ?.split("=", 2)[1] ?? "";
+}
+
+function complianceFromState(state: EngagementState | null) {
+  const signatory = state?.entity.signatories?.[0];
+  const ca = state?.entity.ca_details;
+  return {
+    ...defaultCompliance,
+    ca_membership_number: ca?.membership_number ?? "",
+    ca_name: ca?.ca_name ?? "",
+    ca_signing_date: ca?.date ?? "",
+    ca_signing_place: ca?.place ?? "",
+    entity_signatory_designation: signatory?.designation ?? "",
+    entity_signatory_name: signatory?.name ?? "",
+    entity_signing_date: signatory?.date ?? "",
+    entity_signing_place: signatory?.place ?? "",
+    firm_registration_number: ca?.firm_registration_number ?? "",
+    udin: ca?.udin ?? "",
+  };
+}
+
+function noteDraftFromState(state: EngagementState | null, preferredKey: string) {
+  const notes = visibleNotes(state);
+  const selected = notes.find(([key]) => key === preferredKey) ?? notes[0];
+  if (!selected) return { manualInputs: {}, noteKey: "note_1", structuredSchedule: undefined };
+  const [noteKey, note] = selected;
+  const payload = getNotePayload(state, noteKey) ?? {};
+  const initialInputs = note.note_number === 1 || note.note_number === 2
+    ? editableTopLevelNoteFields(state, noteKey, note.note_number, payload)
+    : manualFields(payload);
+  return {
+    manualInputs: stringMap(initialInputs),
+    noteKey,
+    structuredSchedule: structuredScheduleFromPayload(noteKey, payload) ?? emptyStructuredSchedule(noteKey),
+  };
+}
+
+function emptyZohoForm(): ZohoForm {
+  return { authorizationCode: "", authorizationState: "", authorizationUrl: "", organizationId: "" };
+}
+
+function sameDraft(left: unknown, right: unknown) {
+  return JSON.stringify(left) === JSON.stringify(right);
 }
 
 function downloadTextFile(fileName: string, content: string) {

@@ -184,6 +184,118 @@ describe("CA financial statement preparation workflow", () => {
     expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/users?include_inactive=true"))).toBe(false);
   });
 
+  it("loads each firm resource once while restoring an authenticated session", async () => {
+    mockStateFetch(sampleState());
+
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { name: "Sources" })).toBeInTheDocument();
+    const requested = vi.mocked(fetch).mock.calls.map(([url]) => String(url));
+    expect(requested.filter((url) => url.endsWith("/engine/engagements?include_archived=true"))).toHaveLength(1);
+    expect(requested.filter((url) => url.endsWith("/engine/entities?include_archived=true"))).toHaveLength(1);
+    expect(requested.filter((url) => url.includes("/users?include_inactive=true"))).toHaveLength(1);
+  });
+
+  it("hydrates saved signing details from the selected engagement", async () => {
+    const user = userEvent.setup();
+    const state = sampleState();
+    Object.assign(state.entity, {
+      ca_details: {
+        ca_name: "CA Anjali Menon",
+        date: "2025-07-15",
+        firm_registration_number: "FRN00991",
+        membership_number: "123456",
+        place: "Kochi",
+        udin: "1234567890ABCDEFGH",
+      },
+      signatories: [{ date: "2025-07-15", designation: "Proprietor", name: "Ravi Kumar", place: "Kochi" }],
+    });
+    mockStateFetch(state);
+
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "Finalise" }));
+
+    await waitFor(() => expect(screen.getByLabelText("Entity signatory")).toHaveValue("Ravi Kumar"), { timeout: 3000 });
+    expect(screen.getByLabelText("Designation")).toHaveValue("Proprietor");
+    expect(screen.getByLabelText("CA name")).toHaveValue("CA Anjali Menon");
+    expect(screen.getByLabelText("Membership number")).toHaveValue("123456");
+    expect(screen.getByLabelText("UDIN")).toHaveValue("1234567890ABCDEFGH");
+  });
+
+  it("loads a selected engagement in one action without carrying another client's note draft", async () => {
+    const user = userEvent.setup();
+    const first = sampleState();
+    first.notes.note_1 = { address: "1 First Client Road", missing_manual_fields: [] };
+    const second = sampleState();
+    second.meta.engagement_id = "engagement-2";
+    second.meta.entity_id = "entity-2";
+    second.entity.name = "Second Client";
+    second.notes.note_1 = { address: "2 Second Client Road", missing_manual_fields: [] };
+    mockStateFetch(first, { additionalState: second });
+
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: /^Prepare/ }));
+    const firstAddress = screen.getByLabelText("Address");
+    await user.clear(firstAddress);
+    await user.type(firstAddress, "Private unsaved value for the first client");
+
+    await user.click(screen.getByRole("button", { name: "Setup" }));
+    await user.selectOptions(screen.getByLabelText("Existing engagement"), "engagement-2");
+    await waitFor(() => expect(screen.getByLabelText("Existing engagement")).toHaveValue("engagement-2"));
+    await user.click(screen.getByRole("button", { name: "Close engagement setup" }));
+
+    expect(screen.getByLabelText("Address")).toHaveValue("2 Second Client Road");
+    expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/engine/engagements/engagement-2/state"))).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Save note and working" }));
+    await waitFor(() => {
+      const update = vi.mocked(fetch).mock.calls.find(([url, init]) => String(url).endsWith("/engine/engagements/engagement-2/state") && init?.method === "PUT");
+      expect(update).toBeDefined();
+      expect(String(update?.[1]?.body)).not.toContain("Private unsaved value for the first client");
+    });
+  });
+
+  it("switches clean notes immediately and autosaves a changed note before leaving it", async () => {
+    const user = userEvent.setup();
+    const state = sampleState();
+    state.notes.note_1 = { address: "1 Saved Road", missing_manual_fields: [] };
+    state.notes.note_2 = { missing_manual_fields: ["revenue_recognition_policy"], revenue_recognition_policy: "" };
+    mockStateFetch(state);
+    const update = vi.spyOn(EngineApi.prototype, "updateState").mockResolvedValue(state);
+
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: /^Prepare/ }));
+    await user.click(screen.getByRole("button", { name: /^Note 2 Accounting policies/ }));
+    expect(await screen.findByLabelText("Revenue Recognition Policy")).toBeInTheDocument();
+    expect(update).not.toHaveBeenCalled();
+
+    await user.type(screen.getByLabelText("Revenue Recognition Policy"), "Recognise revenue on delivery");
+    await user.click(screen.getByRole("button", { name: /^Note 1 Entity information/ }));
+
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({
+      note_2: expect.objectContaining({ revenue_recognition_policy: "Recognise revenue on delivery" }),
+    }));
+    expect(await screen.findByLabelText("Address")).toHaveValue("1 Saved Road");
+  });
+
+  it("keeps the current note and its draft when autosave fails", async () => {
+    const user = userEvent.setup();
+    const state = sampleState();
+    state.notes.note_1 = { address: "1 Saved Road", missing_manual_fields: [] };
+    mockStateFetch(state);
+    vi.spyOn(EngineApi.prototype, "updateState").mockRejectedValue(new Error("The note could not be saved."));
+
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: /^Prepare/ }));
+    await user.clear(screen.getByLabelText("Address"));
+    await user.type(screen.getByLabelText("Address"), "Unsaved corrected address");
+    await user.click(screen.getByRole("button", { name: /^Note 2 Accounting policies/ }));
+
+    expect((await screen.findAllByRole("alert"))[0]).toHaveTextContent("The note could not be saved.");
+    expect(screen.getByRole("heading", { name: "Note 1: Entity information" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Address")).toHaveValue("Unsaved corrected address");
+  });
+
   it("redirects protected workflow routes to login when there is no session", async () => {
     window.history.pushState(null, "", "/upload");
 
@@ -242,6 +354,24 @@ describe("CA financial statement preparation workflow", () => {
     expect(screen.queryByRole("button", { name: "Confirm and import source" })).toBeDisabled();
   });
 
+  it("keeps the browser file available for retry after source analysis fails", async () => {
+    const user = userEvent.setup();
+    mockStateFetch(stateWithoutSourceData());
+    vi.spyOn(EngineApi.prototype, "analyzeSource").mockRejectedValue(new Error("Temporary analysis outage."));
+    render(<App />);
+
+    await screen.findByRole("heading", { name: "Sources" });
+    const fileInput = screen.getByLabelText(/Select trial balance XML/i) as HTMLInputElement;
+    await user.upload(fileInput, new File(["<ENVELOPE />"], "retry.xml", { type: "text/xml" }));
+    expect(screen.getByText(/retry\.xml/)).toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: /intended accounting export/i }));
+    await user.click(screen.getByRole("button", { name: "Analyse without retaining file" }));
+
+    expect(await screen.findByText(/browser selection is still available for retry/i)).toBeInTheDocument();
+    expect(screen.getByText(/retry\.xml/)).toBeInTheDocument();
+    expect(fileInput.files?.[0]?.name).toBe("retry.xml");
+  });
+
   it("puts user-provided note data on a separate page from source ingestion", async () => {
     const user = userEvent.setup();
     mockStateFetch(sampleState());
@@ -260,6 +390,40 @@ describe("CA financial statement preparation workflow", () => {
     expect(screen.getByRole("button", { name: "Save note and working" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save and open next outstanding item" })).toBeInTheDocument();
     expect(screen.queryByText("Upload XML package")).not.toBeInTheDocument();
+  });
+
+  it("shows only applicable policy inputs instead of every empty Note 2 field", async () => {
+    const user = userEvent.setup();
+    const state = sampleState();
+    state.notes.note_2 = {
+      basis_of_preparation: "Prepared on the historical-cost basis.",
+      ppe_policy: null,
+      revenue_recognition: "",
+    };
+    state.validations.hard_blockers = [{
+      code: "NOTE_2_REVENUE_RECOGNITION_POLICY_REQUIRED",
+      message: "Revenue recognition policy is required.",
+      remediation: {
+        field_key: "revenue_recognition",
+        focus: "manual_field",
+        label: "Open Note 2 revenue recognition",
+        note_key: "note_2",
+        surface: "PREPARATION",
+      },
+      severity: "ERROR",
+    }];
+    mockStateFetch(state);
+    render(<App />);
+
+    await screen.findByRole("heading", { name: "Sources" });
+    await user.click(screen.getByRole("button", { name: /^Prepare/ }));
+    expect(screen.getByLabelText("Address")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Brief About Entity")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^Note 2 Accounting policies/ }));
+
+    expect(screen.getByLabelText("Basis Of Preparation")).toHaveValue("Prepared on the historical-cost basis.");
+    expect(screen.getByLabelText("Revenue Recognition")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Ppe Policy")).not.toBeInTheDocument();
   });
 
   it("shows an exact note save error beside the note actions", async () => {
@@ -337,7 +501,7 @@ describe("CA financial statement preparation workflow", () => {
     await screen.findByRole("heading", { name: "Sources" });
     await user.click(screen.getByRole("button", { name: "Prepare" }));
     await user.click(screen.getByRole("button", { name: /Note 11/i }));
-    await user.click(screen.getByRole("tab", { name: "Asset workings" }));
+    await user.click(screen.getByRole("button", { name: "Asset workings" }));
 
     expect(screen.getByDisplayValue("Production equipment")).toBeInTheDocument();
     expect(screen.getByDisplayValue("01/10/2024")).toBeInTheDocument();
@@ -396,7 +560,7 @@ describe("CA financial statement preparation workflow", () => {
     expect(screen.getByLabelText("Inventories note preview")).toHaveTextContent("31/03/2025");
     expect(screen.getByRole("table", { name: "ICAI Note 15 inventory schedule" })).toBeInTheDocument();
     expect(screen.getByText(/goods in transit in the relevant inventory class/i)).toBeInTheDocument();
-    await user.click(screen.getByRole("tab", { name: "Stock item evidence" }));
+    await user.click(screen.getByRole("button", { name: "Stock item evidence" }));
     expect(screen.getByRole("table", { name: "Imported inventory evidence" })).toHaveTextContent("Finished unit A");
   });
 
@@ -954,8 +1118,9 @@ describe("CA financial statement preparation workflow", () => {
   });
 });
 
-function mockStateFetch(state: EngagementState, options: { me?: Record<string, unknown> } = {}) {
+function mockStateFetch(state: EngagementState, options: { additionalState?: EngagementState; me?: Record<string, unknown> } = {}) {
   const currentUser = options.me ?? { email: "admin@example.test", firm_name: "Demo Firm", name: "Admin", role: "firm_admin", tenant_id: "tenant-1", user_id: "user-1" };
+  const states = [state, ...(options.additionalState ? [options.additionalState] : [])];
   vi.stubGlobal(
     "fetch",
     vi.fn().mockImplementation((input: RequestInfo | URL) => {
@@ -975,43 +1140,39 @@ function mockStateFetch(state: EngagementState, options: { me?: Record<string, u
               subscription_status: "TRIAL",
             }
         : url.endsWith("/engine/entities?include_archived=true")
-          ? [
-              {
-                address: "1 Market Road",
-                constitution: state.entity.constitution,
-                entity_id: state.meta.entity_id,
-                is_active: true,
-                name: state.entity.name,
-                nature_of_business: "Professional services",
-                pan: "ABCDE1234F",
-                tenant_id: state.meta.tenant_id,
-              },
-            ]
+          ? states.map((item, index) => ({
+              address: `${index + 1} Market Road`,
+              constitution: item.entity.constitution,
+              entity_id: item.meta.entity_id,
+              is_active: true,
+              name: item.entity.name,
+              nature_of_business: "Professional services",
+              pan: "ABCDE1234F",
+              tenant_id: item.meta.tenant_id,
+            }))
         : url.includes("/users?include_inactive=true")
           ? [{ ...currentUser, is_active: true }]
         : url.endsWith("/workflow")
           ? []
         : url.endsWith("/engine/engagements?include_archived=true")
-          ? [
-              {
-                assigned_processor_id: state.meta.assigned_processor_id,
-                assigned_processor_name: "Patel Processor",
-                assigned_reviewer_id: state.meta.assigned_reviewer_id,
-                assigned_reviewer_name: "Rao Reviewer",
-                constitution: state.entity.constitution,
-                created_by: "user-1",
-                engagement_id: state.meta.engagement_id,
-                entity_id: state.meta.entity_id,
-                entity_name: state.entity.name,
-                is_active: true,
-                period_end: "2025-03-31",
-                period_start: "2024-04-01",
-                statement_basis: state.meta.statement_basis,
-                status: state.meta.status,
-                tenant_id: state.meta.tenant_id,
-              },
-            ]
-          : state;
+          ? states.map((item) => ({
+              assigned_processor_id: item.meta.assigned_processor_id,
+              assigned_processor_name: "Patel Processor",
+              assigned_reviewer_id: item.meta.assigned_reviewer_id,
+              assigned_reviewer_name: "Rao Reviewer",
+              constitution: item.entity.constitution,
+              created_by: "user-1",
+              engagement_id: item.meta.engagement_id,
+              entity_id: item.meta.entity_id,
+              entity_name: item.entity.name,
+              is_active: true,
+              period_end: "2025-03-31",
+              period_start: "2024-04-01",
+              statement_basis: item.meta.statement_basis,
+              status: item.meta.status,
+              tenant_id: item.meta.tenant_id,
+            }))
+          : states.find((item) => url.includes(`/engine/engagements/${item.meta.engagement_id}/`)) ?? state;
       return new Response(JSON.stringify(body), {
         headers: { "Content-Type": "application/json" },
         status: 200,

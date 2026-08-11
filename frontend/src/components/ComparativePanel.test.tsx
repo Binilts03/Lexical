@@ -67,6 +67,35 @@ describe("ComparativePanel", () => {
     expect(screen.queryByRole("heading", { name: "Review proposed import" })).not.toBeInTheDocument();
   });
 
+  it("keeps the selected previous-statements file available for retry after analysis fails", async () => {
+    const user = userEvent.setup();
+    const onAnalyzeSource = vi.fn().mockRejectedValue(new Error("Service unavailable"));
+    renderPanel(stateWithPeriod({ end: "2025-03-31", start: "2024-04-01" }), { onAnalyzeSource });
+
+    await user.click(screen.getByRole("radio", { name: /Upload previous financial statements/i }));
+    const file = new File(["sheet"], "prior.xlsx", { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+    await user.upload(screen.getByLabelText("Select previous statements Excel workbook"), file);
+    await user.click(screen.getByRole("checkbox", { name: /reads clear values and period headings only/i }));
+    await user.click(screen.getByRole("button", { name: "Analyse previous statements" }));
+
+    expect(onAnalyzeSource).toHaveBeenCalledWith(file, "PRIOR_FINANCIAL_STATEMENTS", "XLSX", undefined, true);
+    expect(screen.getByText(/prior\.xlsx/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Analyse previous statements" })).toBeEnabled();
+  });
+
+  it("clears the selected previous-statements file after analysis succeeds", async () => {
+    const user = userEvent.setup();
+    renderPanel(stateWithPeriod({ end: "2025-03-31", start: "2024-04-01" }), { onAnalyzeSource: vi.fn().mockResolvedValue(comparativeAnalysis()) });
+
+    await user.click(screen.getByRole("radio", { name: /Upload previous financial statements/i }));
+    await user.upload(screen.getByLabelText("Select previous statements Excel workbook"), new File(["sheet"], "prior.xlsx", { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+    await user.click(screen.getByRole("checkbox", { name: /reads clear values and period headings only/i }));
+    await user.click(screen.getByRole("button", { name: "Analyse previous statements" }));
+
+    expect(await screen.findByRole("heading", { name: "Review proposed import" })).toBeInTheDocument();
+    expect(screen.queryByText(/prior\.xlsx/)).not.toBeInTheDocument();
+  });
+
   it("blocks reviewer approval for incomplete or period-mismatched evidence", () => {
     const state = stateWithPeriod({ end: "2025-03-31", start: "2024-04-01" });
     state.source_data.comparative_source_version = {

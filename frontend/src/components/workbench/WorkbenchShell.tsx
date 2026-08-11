@@ -29,7 +29,6 @@ interface WorkbenchShellProps {
   onApproveClassification: (ledgerId: string, reason: string) => Promise<void>;
   onCreateClient: () => void;
   onCreateTeamUser: Parameters<typeof SectionPage>[0]["onCreateTeamUser"];
-  onLoadClient: (engagementId?: string) => Promise<void>;
   onOpenManualIssue: (noteKey?: string, field?: string, focus?: string) => void;
   onNavigateSection: (section: AppSection) => void;
   onNavigateStage: (stage: Stage) => void;
@@ -77,7 +76,6 @@ export function WorkbenchShell({
   onApproveClassification,
   onCreateClient,
   onCreateTeamUser,
-  onLoadClient,
   onOpenManualIssue,
   onNavigateSection,
   onNavigateStage,
@@ -106,6 +104,8 @@ export function WorkbenchShell({
   const [previousClientCount, setPreviousClientCount] = useState(clients.length);
   const [navCollapsed, setNavCollapsed] = useState(false);
   const [showMobileNav, setShowMobileNav] = useState(() => globalThis.matchMedia?.("(max-width: 780px)").matches ?? false);
+  const [setupReturnTarget, setSetupReturnTarget] = useState<HTMLElement | null>(null);
+  const [setupWasOpen, setSetupWasOpen] = useState(setupOpen);
   const userName = firm.adminName || firm.adminEmail || "Signed-in user";
   const userDetail = firm.adminEmail && firm.adminEmail !== userName ? firm.adminEmail : firm.firmName;
   const avatarLabel = initials(userName);
@@ -116,8 +116,12 @@ export function WorkbenchShell({
     { icon: <Settings size={17} />, label: "Settings", section: "settings" },
   ];
   const inEngagementWorkspace = activeSection === "engagements" || activeSection === "mapping" || activeSection === "validation";
+  const openSetup = () => {
+    setSetupReturnTarget(document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    setSetupOpen(true);
+  };
   const engagementSteps = [
-    { active: false, badge: 0, description: "Entity and team", label: "Setup", onClick: () => setSetupOpen(true) },
+    { active: false, badge: 0, description: "Entity and team", label: "Setup", onClick: openSetup },
     { active: activeSection === "engagements" && activeStage === "Data Ingestion", badge: 0, description: "Imports and evidence", label: "Sources", onClick: () => onNavigateStage("Data Ingestion") },
     { active: activeSection === "mapping", badge: classificationReviewCount, description: "Ledger classification", label: "Mapping", onClick: () => onNavigateSection("mapping") },
     { active: activeSection === "engagements" && activeStage === "User Data", badge: manualIssues.length, description: "Notes and schedules", label: "Prepare", onClick: () => onNavigateStage("User Data") },
@@ -141,8 +145,16 @@ export function WorkbenchShell({
     setPreviousClientCount(clients.length);
   }, [clients.length]);
 
+  useEffect(() => {
+    if (setupWasOpen && !setupOpen) {
+      window.requestAnimationFrame(() => setupReturnTarget?.focus());
+    }
+    setSetupWasOpen(setupOpen);
+  }, [setupOpen]);
+
   return (
     <div className={`${setupOpen ? "app-shell" : "app-shell setup-closed"}${navCollapsed ? " nav-collapsed" : ""}`}>
+      <a className="skip-link" href="#main-content">Skip to main content</a>
       <aside className="app-nav">
         <div className="nav-brand">
           <div>
@@ -156,10 +168,12 @@ export function WorkbenchShell({
         <nav className="side-menu" aria-label="Application">
           {menuItems.map((item) => (
             <button
+              aria-label={item.label}
               aria-current={activeSection === item.section ? "page" : undefined}
               className={activeSection === item.section ? "side-link selected" : "side-link"}
               key={item.section}
               onClick={() => onNavigateSection(item.section)}
+              title={item.label}
               type="button"
             >
               {item.icon}
@@ -184,7 +198,7 @@ export function WorkbenchShell({
               </span>
             </span>
             <button aria-label="Sign out" className="icon-button" disabled={busy} onClick={onSignOut} type="button"><LogOut size={16} /></button>
-            <button className="setup-menu" onClick={() => setSetupOpen(true)} type="button"><Settings size={16} />Engagement Setup</button>
+            <button className="setup-menu" onClick={openSetup} type="button"><Settings aria-hidden="true" size={16} />Engagement Setup</button>
           </div>
           <dl className="context-facts">
             <div>
@@ -237,13 +251,14 @@ export function WorkbenchShell({
         </header>
 
         <div className="workbench-layout">
-          <main className="main-pane">
+          <main className="main-pane" id="main-content" tabIndex={-1}>
             {inEngagementWorkspace ? (
               <>
                 <nav aria-label="Engagement workflow" className="stage-tabs engagement-spine">
                   {engagementSteps.map((step, index) => (
                     <button
                       aria-current={step.active ? "step" : undefined}
+                      aria-description={step.badge ? `${step.badge} open item${step.badge === 1 ? "" : "s"}` : undefined}
                       aria-expanded={step.label === "Setup" ? setupOpen : undefined}
                       aria-label={step.label}
                       title={step.description}
@@ -253,7 +268,7 @@ export function WorkbenchShell({
                     >
                       <span>{index + 1}</span>
                       <strong>{step.label}</strong>
-                      {step.badge ? <em aria-label={`${step.badge} open item${step.badge === 1 ? "" : "s"}`}>{step.badge}</em> : null}
+                      {step.badge ? <em aria-hidden="true">{step.badge}</em> : null}
                     </button>
                   ))}
                 </nav>
@@ -275,10 +290,9 @@ export function WorkbenchShell({
                       onArchiveEngagement={onArchiveEngagement}
                       onRestoreEngagement={onRestoreEngagement}
                       onCreateTeamUser={onCreateTeamUser}
-                      onLoadClient={onLoadClient}
                       onOpenManualIssue={onOpenManualIssue}
                       onOpenSection={onNavigateSection}
-                      onOpenSetup={() => setSetupOpen(true)}
+                      onOpenSetup={openSetup}
                       onOpenWorkflow={onNavigateStage}
                       onOverrideClassification={onOverrideClassification}
                       onOverrideValidation={onOverrideValidation}
@@ -312,10 +326,9 @@ export function WorkbenchShell({
                 onArchiveEngagement={onArchiveEngagement}
                 onRestoreEngagement={onRestoreEngagement}
                 onCreateTeamUser={onCreateTeamUser}
-                onLoadClient={onLoadClient}
                 onOpenManualIssue={onOpenManualIssue}
                 onOpenSection={onNavigateSection}
-                onOpenSetup={() => setSetupOpen(true)}
+                onOpenSetup={openSetup}
                 onOpenWorkflow={onNavigateStage}
                 onOverrideClassification={onOverrideClassification}
                 onOverrideValidation={onOverrideValidation}
@@ -342,7 +355,6 @@ export function WorkbenchShell({
             firm={firm}
             onClose={() => setSetupOpen(false)}
             onCreateClient={onCreateClient}
-            onLoadClient={onLoadClient}
             onSelectClient={onSelectClient}
             setClientForm={setClientForm}
             setFirm={setFirm}

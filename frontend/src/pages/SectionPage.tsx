@@ -25,7 +25,6 @@ interface SectionPageProps {
   onArchiveEngagement: (engagementId: string) => Promise<void>;
   onRestoreEngagement: (engagementId: string) => Promise<void>;
   onCreateTeamUser: (payload: { email: string; name: string; password?: string; role: "processor" | "reviewer" }) => Promise<void>;
-  onLoadClient: (engagementId?: string) => Promise<void>;
   onOpenManualIssue: (noteKey?: string, field?: string, focus?: string) => void;
   onOpenSection: (section: AppSection) => void;
   onOpenWorkflow: (stage: Stage) => void;
@@ -59,7 +58,6 @@ export function SectionPage({
   onArchiveEngagement,
   onRestoreEngagement,
   onCreateTeamUser,
-  onLoadClient,
   onOpenManualIssue,
   onOpenSection,
   onOpenWorkflow,
@@ -126,7 +124,6 @@ export function SectionPage({
           entities={entities}
           onArchiveEngagement={onArchiveEngagement}
           onRestoreEngagement={onRestoreEngagement}
-          onLoadClient={onLoadClient}
           onOpenSetup={onOpenSetup}
           onSelectClient={onSelectClient}
           onUpdateAssignment={onUpdateAssignment}
@@ -554,13 +551,12 @@ function ClientManagement({
   entities,
   onArchiveEngagement,
   onRestoreEngagement,
-  onLoadClient,
   onOpenSetup,
   onSelectClient,
   onUpdateAssignment,
   onUpdateEntity,
   users,
-}: Pick<SectionPageProps, "archivedClients" | "busy" | "clients" | "entities" | "onArchiveEngagement" | "onLoadClient" | "onOpenSetup" | "onRestoreEngagement" | "onSelectClient" | "onUpdateAssignment" | "onUpdateEntity" | "users">) {
+}: Pick<SectionPageProps, "archivedClients" | "busy" | "clients" | "entities" | "onArchiveEngagement" | "onOpenSetup" | "onRestoreEngagement" | "onSelectClient" | "onUpdateAssignment" | "onUpdateEntity" | "users">) {
   const [editingId, setEditingId] = useState("");
   const [draft, setDraft] = useState({ address: "", constitution: "PROPRIETORSHIP", name: "", nature_of_business: "", pan: "" });
   const activeUsers = users.filter((user) => user.is_active !== false);
@@ -604,7 +600,7 @@ function ClientManagement({
                 <td><select aria-label={`Processor for ${client.clientName}`} disabled={client.isActive === false} value={client.processorId ?? ""} onChange={(event: { target: { value: string } }) => void onUpdateAssignment(client.engagementId, event.target.value || null, client.reviewerId ?? null)}><option value="">Unassigned</option>{processors.map((user) => <option key={user.user_id} value={user.user_id}>{user.name}</option>)}</select></td>
                 <td><select aria-label={`Reviewer for ${client.clientName}`} disabled={client.isActive === false} value={client.reviewerId ?? ""} onChange={(event: { target: { value: string } }) => void onUpdateAssignment(client.engagementId, client.processorId ?? null, event.target.value || null)}><option value="">Not assigned</option>{reviewers.map((user) => <option key={user.user_id} value={user.user_id}>{user.name}</option>)}</select></td>
                 <td>{client.isActive === false ? "Archived" : statusLabel(client.status, "Draft")}</td>
-                <td><div className="table-actions">{client.isActive === false ? <button disabled={busy} onClick={() => void onRestoreEngagement(client.engagementId)} type="button">Restore</button> : <><button onClick={() => { onSelectClient(client.engagementId); void onLoadClient(client.engagementId); }} type="button">Open</button><button disabled={busy || client.status !== "DRAFT"} onClick={() => void onArchiveEngagement(client.engagementId)} type="button">Archive</button></>}</div></td>
+                <td><div className="table-actions">{client.isActive === false ? <button disabled={busy} onClick={() => void onRestoreEngagement(client.engagementId)} type="button">Restore</button> : <><button disabled={busy} onClick={() => onSelectClient(client.engagementId)} type="button">Open</button><button disabled={busy || client.status !== "DRAFT"} onClick={() => void onArchiveEngagement(client.engagementId)} type="button">Archive</button></>}</div></td>
               </tr>
             ))}
             {!clients.length ? <tr><td colSpan={6}>No active engagements. Create one from a client entity.</td></tr> : null}

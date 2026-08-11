@@ -14,7 +14,6 @@ import { Alert, Field, FileField, IssueList, Page } from "../components/Primitiv
 import { SourceAnalysisReview } from "../components/SourceAnalysisReview";
 import { money } from "../workflow/format";
 import { sourceProcessed, statementBasisImportNotice } from "../workflow/model";
-import { stagePaths } from "../routes";
 
 type CurrentSourceChoice = SourceAnalysisFormat | "ZOHO";
 
@@ -29,6 +28,7 @@ export function DataIngestionPage({
   onApplyPrior,
   onCommitSourceAnalysis,
   onImportZoho,
+  onOpenPreparation,
   onPreviewPrior,
   onReviewComparativeSourceVersion,
   onSubmitComparativeSourceVersion,
@@ -49,6 +49,7 @@ export function DataIngestionPage({
   onApplyPrior: (priorEngagementId: string) => Promise<void>;
   onCommitSourceAnalysis: (payload: SourceAnalysisCommitPayload) => Promise<void>;
   onImportZoho: () => void;
+  onOpenPreparation: () => void;
   onPreviewPrior: (priorEngagementId: string) => Promise<void>;
   onReviewComparativeSourceVersion: (approve: boolean, comment: string) => Promise<void>;
   onSubmitComparativeSourceVersion: (comment: string) => Promise<void>;
@@ -87,14 +88,16 @@ export function DataIngestionPage({
     if (!sourceFile || sourceChoice === "ZOHO") return;
     const file = sourceFile;
     const requestId = ++analysisRequestId.current;
-    setSourceFile(null);
-    setSourceFileInputKey((current) => current + 1);
     setSourceAnalysis(null);
     try {
       const response = await onAnalyzeSource(file, sourcePurpose, sourceChoice, positiveValuesRepresent || undefined, limitationsAcknowledged);
-      if (requestId === analysisRequestId.current) setSourceAnalysis(response);
+      if (requestId === analysisRequestId.current) {
+        setSourceFile(null);
+        setSourceFileInputKey((current) => current + 1);
+        setSourceAnalysis(response);
+      }
     } catch {
-      // The parent displays the API error; the raw file has already been cleared.
+      // The parent displays the API error; keep the local file available for retry.
     }
   }
 
@@ -192,7 +195,7 @@ export function DataIngestionPage({
             <span className="status-pill warning">Upload support planned</span>
           </div>
           {supportingNeeds.length ? <div className="supporting-file-prompt" role="status"><TriangleAlert aria-hidden="true" size={18} /><div><strong>Details needed for this engagement</strong><ul>{supportingNeeds.map((need) => <li key={need.reason}>{need.reason}</li>)}</ul><p>Enter these details in User Data for now. Direct schedule-file analysis remains unavailable.</p></div></div> : <Alert tone="success">No additional supporting schedule has been identified from the current trial balance.</Alert>}
-          <a className="button-link" href={stagePaths["User Data"]}>Enter supporting details in User Data</a>
+          <button className="button-link" onClick={onOpenPreparation} type="button">Enter supporting details in User Data</button>
         </section>
       ) : null}
 
@@ -250,7 +253,9 @@ function BasisWorkflow({ busy, canPrepare, onUpdateState, state }: { busy: boole
     setSaveMessage("");
   };
   const saveDetails = async () => {
-    await onUpdateState({ basis_details: basisPayload(basis, details) });
+    setSaveMessage("");
+    const saved = await onUpdateState({ basis_details: basisPayload(basis, details) });
+    if (saved === false) return;
     setSaveMessage(basis === "ACTUAL" ? "Source status saved." : basis === "PROVISIONAL" ? "Provisional details saved." : "Projection details saved.");
   };
   const content = basis === "PROJECTED"

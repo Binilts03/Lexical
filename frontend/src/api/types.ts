@@ -397,6 +397,20 @@ export interface EngagementState {
   entity: {
     name: string;
     constitution: string;
+    signatories?: Array<{
+      name?: string | null;
+      designation?: string | null;
+      place?: string | null;
+      date?: string | null;
+    }>;
+    ca_details?: {
+      ca_name?: string | null;
+      membership_number?: string | null;
+      firm_registration_number?: string | null;
+      place?: string | null;
+      date?: string | null;
+      udin?: string | null;
+    };
     nature_of_business?: string;
     nce_format_confirmed?: boolean;
     rounding_basis?: string;

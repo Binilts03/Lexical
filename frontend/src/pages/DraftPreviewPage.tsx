@@ -1,6 +1,6 @@
 import { CheckCircle2, Circle, FileSpreadsheet, FileText, Send } from "lucide-react";
-import type { EngagementState } from "../api/types";
-import { Alert, Page } from "../components/Primitives";
+import type { EngagementState, RemediationTarget } from "../api/types";
+import { Alert, Page, RemediationList } from "../components/Primitives";
 import { money } from "../workflow/format";
 import { isPdfSupported, ownersFundsLabel, reportingFrameworkLabel, statementBasisLabel } from "../workflow/model";
 import { hasAutofillData, type VisibleNote } from "../workflow/notes";
@@ -14,6 +14,8 @@ export function DraftPreviewPage({
   onConfirmNceFormat,
   onCreateExport,
   onOpenPreparation,
+  onOpenRemediation,
+  onOpenSources,
   onSubmit,
   state,
 }: {
@@ -25,6 +27,8 @@ export function DraftPreviewPage({
   onConfirmNceFormat: () => void;
   onCreateExport: (format: "XLSX" | "PDF", mode: "DRAFT" | "FINAL") => void;
   onOpenPreparation: () => void;
+  onOpenRemediation: (target?: RemediationTarget) => void;
+  onOpenSources: () => void;
   onSubmit: () => void;
   state: EngagementState | null;
 }) {
@@ -32,6 +36,7 @@ export function DraftPreviewPage({
   const pdfSupported = isPdfSupported(state);
   const basis = statementBasisLabel(state?.meta.statement_basis);
   const readyForDraft = Boolean(state?.export.ready_for_draft);
+  const draftBlockers = state?.validations.hard_blockers ?? [];
 
   // Build statement readiness items with blocking reason
   const dataIngested = Boolean(state?.source_data.trial_balance_summary.ledger_count);
@@ -83,7 +88,7 @@ export function DraftPreviewPage({
                   {!ready && (
                     <span className="dp-check-reason">
                       {!dataIngested
-                        ? <>Awaiting source data. <a href="/upload">Open Sources</a></>
+                        ? <>Awaiting source data. <button onClick={onOpenSources} type="button">Open Sources</button></>
                         : "Not yet prepared"}
                     </span>
                   )}
@@ -101,6 +106,13 @@ export function DraftPreviewPage({
           })}
         </ul>
       </section>
+
+      {!readyForDraft && draftBlockers.length ? (
+        <section className="panel">
+          <h3>Resolve before generating the draft</h3>
+          <RemediationList blockers={draftBlockers} onOpen={onOpenRemediation} />
+        </section>
+      ) : null}
 
       <section className="panel">
         <div className="panel-heading">
@@ -134,7 +146,7 @@ export function DraftPreviewPage({
       <div className="dp-action-section">
         {!readyForDraft && (
           <p className="dp-gate-hint">
-            Complete all 3 statements to enable draft generation and submission.
+            {draftBlockers.length ? `${draftBlockers.length} blocking item${draftBlockers.length === 1 ? "" : "s"} must be resolved before draft generation and submission.` : "Draft output is not ready. Review validation checks before continuing."}
           </p>
         )}
         <div className="action-row">

@@ -1,16 +1,20 @@
 import { render, screen } from "@testing-library/react";
-import type { EngagementState } from "../api/types";
+import userEvent from "@testing-library/user-event";
+import type { EngagementState, SourceAnalysisResponse } from "../api/types";
 import "../test/setup";
 import { DataIngestionPage } from "./DataIngestionPage";
 
 describe("DataIngestionPage", () => {
-  it("offers supporting-schedule guidance only after a trial balance is confirmed", () => {
+  it("offers supporting-schedule guidance only after a trial balance is confirmed", async () => {
+    const user = userEvent.setup();
     const { rerender } = render(<DataIngestionPage {...props(state(false))} />);
     expect(screen.queryByRole("heading", { name: "Recommended supporting schedules" })).not.toBeInTheDocument();
 
-    rerender(<DataIngestionPage {...props(state(true))} />);
+    const importedProps = props(state(true));
+    rerender(<DataIngestionPage {...importedProps} />);
     expect(screen.getByRole("heading", { name: "Recommended supporting schedules" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Enter supporting details in User Data" })).toHaveAttribute("href", "/workflow/user-data");
+    await user.click(screen.getByRole("button", { name: "Enter supporting details in User Data" }));
+    expect(importedProps.onOpenPreparation).toHaveBeenCalledOnce();
     expect(screen.queryByRole("option", { name: /Supporting schedule/i })).not.toBeInTheDocument();
   });
 
@@ -24,6 +28,59 @@ describe("DataIngestionPage", () => {
     render(<DataIngestionPage {...props(engagementState)} />);
 
     expect(screen.getByRole("table", { name: "Imported trial balance" })).toHaveTextContent("9,00,71,99,25,47,40,993.25");
+  });
+
+  it("does not report a source confirmation as saved when the update fails", async () => {
+    const user = userEvent.setup();
+    const onUpdateState = vi.fn().mockResolvedValue(false);
+    render(<DataIngestionPage {...props(state(false))} onUpdateState={onUpdateState} />);
+
+    await user.click(screen.getByRole("checkbox", { name: /all year-end entries are posted/i }));
+    await user.click(screen.getByRole("button", { name: "Save source confirmation" }));
+
+    expect(onUpdateState).toHaveBeenCalledOnce();
+    expect(screen.queryByText("Source status saved.")).not.toBeInTheDocument();
+  });
+
+  it("clears an earlier success indicator when a retry fails", async () => {
+    const user = userEvent.setup();
+    const onUpdateState = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    render(<DataIngestionPage {...props(state(false))} onUpdateState={onUpdateState} />);
+
+    await user.click(screen.getByRole("checkbox", { name: /all year-end entries are posted/i }));
+    await user.click(screen.getByRole("button", { name: "Save source confirmation" }));
+    expect(await screen.findByText("Source status saved.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Save source confirmation" }));
+    expect(screen.queryByText("Source status saved.")).not.toBeInTheDocument();
+  });
+
+  it("keeps the selected trial-balance file available for retry after analysis fails", async () => {
+    const user = userEvent.setup();
+    const onAnalyzeSource = vi.fn().mockRejectedValue(new Error("Service unavailable"));
+    render(<DataIngestionPage {...props(state(false))} onAnalyzeSource={onAnalyzeSource} />);
+
+    const file = new File(["<ENVELOPE />"], "trial-balance.xml", { type: "application/xml" });
+    await user.upload(screen.getByLabelText("Select trial balance XML"), file);
+    await user.click(screen.getByRole("checkbox", { name: /intended accounting export/i }));
+    await user.click(screen.getByRole("button", { name: "Analyse without retaining file" }));
+
+    expect(onAnalyzeSource).toHaveBeenCalledWith(file, "CURRENT_TRIAL_BALANCE", "TALLY_XML", undefined, true);
+    expect(screen.getByText(/trial-balance\.xml/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Analyse without retaining file" })).toBeEnabled();
+  });
+
+  it("clears the selected trial-balance file after analysis succeeds", async () => {
+    const user = userEvent.setup();
+    const onAnalyzeSource = vi.fn().mockResolvedValue(sourceAnalysis());
+    render(<DataIngestionPage {...props(state(false))} onAnalyzeSource={onAnalyzeSource} />);
+
+    await user.upload(screen.getByLabelText("Select trial balance XML"), new File(["<ENVELOPE />"], "trial-balance.xml", { type: "application/xml" }));
+    await user.click(screen.getByRole("checkbox", { name: /intended accounting export/i }));
+    await user.click(screen.getByRole("button", { name: "Analyse without retaining file" }));
+
+    expect(await screen.findByRole("heading", { name: "Review proposed import" })).toBeInTheDocument();
+    expect(screen.queryByText(/trial-balance\.xml/)).not.toBeInTheDocument();
   });
 });
 
@@ -39,6 +96,7 @@ function props(engagementState: EngagementState) {
     onApplyPrior: vi.fn(),
     onCommitSourceAnalysis: vi.fn(),
     onImportZoho: vi.fn(),
+    onOpenPreparation: vi.fn(),
     onPreviewPrior: vi.fn(),
     onReviewComparativeSourceVersion: vi.fn(),
     onSubmitComparativeSourceVersion: vi.fn(),
@@ -48,6 +106,15 @@ function props(engagementState: EngagementState) {
     setZohoForm: vi.fn(),
     state: engagementState,
     zohoForm: { authorizationCode: "", authorizationState: "", authorizationUrl: "", organizationId: "" },
+  };
+}
+
+function sourceAnalysis(): SourceAnalysisResponse {
+  return {
+    analysis_token: "analysis",
+    analysis: {
+      available_targets: [], currency: "INR", expected_period: { end: "2026-03-31", label: "FY 2025-26", start: "2025-04-01" }, expires_at: new Date(Date.now() + 60_000).toISOString(), facts: [], ignored_period_labels: [], issues: [], ledgers: [], purpose: "CURRENT_TRIAL_BALANCE", raw_file_retained: false, selected_period: { end: "2026-03-31", label: "FY 2025-26", start: "2025-04-01" }, sheets: [], source_format: "TALLY_XML", unmapped_lines: [],
+    },
   };
 }
 

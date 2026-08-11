@@ -1,4 +1,6 @@
 import { useMemo, type ReactNode } from "react";
+import type { Blocker, RemediationTarget } from "../api/types";
+import { humanize } from "../workflow/format";
 
 let nextFileHelpId = 0;
 
@@ -74,6 +76,19 @@ export function IssueList({ empty, issues }: { empty: string; issues: Array<{ co
           <strong>{issue.code}</strong>
           <span>{issue.severity}</span>
           <p>{issue.message}</p>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function RemediationList({ blockers, onOpen }: { blockers: Blocker[]; onOpen: (target?: RemediationTarget) => void }) {
+  return (
+    <ul className="validation-action-list">
+      {blockers.map((blocker) => (
+        <li key={blocker.code}>
+          <div><strong>{humanize(blocker.code)}</strong><p>{blocker.message}</p></div>
+          <button onClick={() => onOpen(blocker.remediation)} type="button">{blocker.remediation?.label ?? "Review validation checks"}</button>
         </li>
       ))}
     </ul>

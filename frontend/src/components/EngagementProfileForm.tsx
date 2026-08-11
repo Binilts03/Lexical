@@ -89,7 +89,7 @@ export function EngagementProfileForm({ state, onUpdateState, busy, canPrepare }
         </div>
       </div>
       <fieldset className="role-fieldset" disabled={!canPrepare}>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 24, marginBottom: 16 }}>
+      <div className="entity-facts-grid">
         <div>
           <h4 style={{ marginBottom: 8, fontSize: "0.9rem" }}>Entity Classification</h4>
           <label className="check-row">

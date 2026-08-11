@@ -78,8 +78,8 @@ export function AuthPage({
                 </div>
                 {error ? <Alert tone="error">{error}</Alert> : null}
                 <div className="auth-premium-fields">
-                  <Field label="Email" value={authForm.email} onChange={(value) => setAuthForm((current) => ({ ...current, email: value }))} />
-                  <Field label="Password" type="password" value={authForm.password} onChange={(value) => setAuthForm((current) => ({ ...current, password: value }))} />
+                  <AccountField autoComplete="username" label="Email" type="email" value={authForm.email} onChange={(value) => setAuthForm((current) => ({ ...current, email: value }))} />
+                  <AccountField autoComplete="current-password" label="Password" type="password" value={authForm.password} onChange={(value) => setAuthForm((current) => ({ ...current, password: value }))} />
                 </div>
                 <button className="primary" disabled={busy || !authForm.email || !authForm.password} type="submit">
                   {busy ? <Loader2 className="spin-anim" size={16} /> : null}
@@ -98,7 +98,8 @@ export function AuthPage({
 
                 {signupStep === 1 && (
                   <div className="auth-premium-step">
-                    <div className="premium-step-indicator">
+                    <SignupProgress step={1} />
+                    <div aria-hidden="true" className="premium-step-indicator">
                       <div className="premium-step-dot active" />
                       <div className="premium-step-dot" />
                       <div className="premium-step-dot" />
@@ -107,8 +108,8 @@ export function AuthPage({
                     <div className="auth-premium-fields">
                       <Field label="Firm Name" value={firm.firmName} onChange={(value) => setFirm((current) => ({ ...current, firmName: value }))} />
                       <Field label="Firm Admin" value={firm.adminName} onChange={(value) => setFirm((current) => ({ ...current, adminName: value }))} />
-                      <Field label="Admin Email" value={firm.adminEmail} onChange={(value) => setFirm((current) => ({ ...current, adminEmail: value }))} />
-                      <Field label="Admin Password" type="password" value={firm.adminPassword} onChange={(value) => setFirm((current) => ({ ...current, adminPassword: value }))} />
+                      <AccountField autoComplete="email" label="Admin Email" type="email" value={firm.adminEmail} onChange={(value) => setFirm((current) => ({ ...current, adminEmail: value }))} />
+                      <AccountField autoComplete="new-password" label="Admin Password" type="password" value={firm.adminPassword} onChange={(value) => setFirm((current) => ({ ...current, adminPassword: value }))} />
                     </div>
                     <button type="button" className="primary" disabled={!firm.firmName || !firm.adminName || !firm.adminEmail || !firm.adminPassword} onClick={() => setSignupStep(2)}>
                       Continue
@@ -118,7 +119,8 @@ export function AuthPage({
 
                 {signupStep === 2 && (
                   <div className="auth-premium-step">
-                    <div className="premium-step-indicator">
+                    <SignupProgress step={2} />
+                    <div aria-hidden="true" className="premium-step-indicator">
                       <div className="premium-step-dot active" />
                       <div className="premium-step-dot active" />
                       <div className="premium-step-dot" />
@@ -164,7 +166,8 @@ export function AuthPage({
 
                 {signupStep === 3 && (
                   <div className="auth-premium-step">
-                    <div className="premium-step-indicator">
+                    <SignupProgress step={3} />
+                    <div aria-hidden="true" className="premium-step-indicator">
                       <div className="premium-step-dot active" />
                       <div className="premium-step-dot active" />
                       <div className="premium-step-dot active" />
@@ -182,8 +185,8 @@ export function AuthPage({
                       {teamForm.reviewerRequired && (
                         <>
                           <Field label="Reviewer Name" value={teamForm.reviewerName} onChange={(value) => setTeamForm((current) => ({ ...current, reviewerName: value }))} />
-                          <Field label="Reviewer Email" value={teamForm.reviewerEmail} onChange={(value) => setTeamForm((current) => ({ ...current, reviewerEmail: value }))} />
-                          <Field label="Reviewer Password" type="password" value={teamForm.reviewerPassword} onChange={(value) => setTeamForm((current) => ({ ...current, reviewerPassword: value }))} />
+                          <AccountField autoComplete="email" label="Reviewer Email" type="email" value={teamForm.reviewerEmail} onChange={(value) => setTeamForm((current) => ({ ...current, reviewerEmail: value }))} />
+                          <AccountField autoComplete="new-password" label="Reviewer Password" type="password" value={teamForm.reviewerPassword} onChange={(value) => setTeamForm((current) => ({ ...current, reviewerPassword: value }))} />
                         </>
                       )}
                     </div>
@@ -206,4 +209,13 @@ export function AuthPage({
       </div>
     </main>
   );
+}
+
+function AccountField({ autoComplete, label, onChange, type, value }: { autoComplete: string; label: string; onChange: (value: string) => void; type: "email" | "password"; value: string }) {
+  return <label className="field"><span>{label}</span><input autoComplete={autoComplete} onChange={(event: { target: { value: string } }) => onChange(event.target.value)} type={type} value={value} /></label>;
+}
+
+function SignupProgress({ step }: { step: 1 | 2 | 3 }) {
+  const labels = ["Firm account", "First engagement", "Review assignment"];
+  return <p className="signup-progress" role="status">Step {step} of 3 · {labels[step - 1]}</p>;
 }

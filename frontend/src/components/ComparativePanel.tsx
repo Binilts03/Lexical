@@ -121,14 +121,16 @@ export function ComparativePanel({
     if (!uploadFile || !periodGate.valid) return;
     const file = uploadFile;
     const requestId = ++analysisRequestId.current;
-    setUploadFile(null);
-    setUploadFileInputKey((current) => current + 1);
     setAnalysis(null);
     try {
       const response = await onAnalyzeSource(file, "PRIOR_FINANCIAL_STATEMENTS", uploadFormat, undefined, limitationsAcknowledged);
-      if (requestId === analysisRequestId.current) setAnalysis(response);
+      if (requestId === analysisRequestId.current) {
+        setUploadFile(null);
+        setUploadFileInputKey((current) => current + 1);
+        setAnalysis(response);
+      }
     } catch {
-      // The parent displays the API error; the raw file has already been cleared.
+      // The parent displays the API error; keep the local file available for retry.
     }
   }
 

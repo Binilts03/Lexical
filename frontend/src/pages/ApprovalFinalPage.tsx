@@ -1,7 +1,7 @@
 import { CheckCircle2, Download, FileSpreadsheet, FileText, RotateCcw, Save } from "lucide-react";
 import type { Dispatch, SetStateAction } from "react";
-import type { EngagementState, ExportResponse, WorkflowEventResponse } from "../api/types";
-import { Alert, Field, IssueList, Page } from "../components/Primitives";
+import type { EngagementState, ExportResponse, RemediationTarget, WorkflowEventResponse } from "../api/types";
+import { Alert, Field, Page, RemediationList } from "../components/Primitives";
 import { humanize } from "../workflow/format";
 import { displayDate, isPdfSupported, normaliseIndianDateInput, reportingFrameworkLabel, statementBasisLabel, type ComplianceFields } from "../workflow/model";
 
@@ -18,6 +18,7 @@ export function ApprovalFinalPage({
   onCreateExport,
   onDownload,
   onGenerateMrl,
+  onOpenRemediation,
   onReopen,
   onReturn,
   onSaveCompliance,
@@ -39,6 +40,7 @@ export function ApprovalFinalPage({
   onCreateExport: (format: "XLSX" | "PDF", mode: "DRAFT" | "FINAL") => void;
   onDownload: () => void;
   onGenerateMrl: () => void;
+  onOpenRemediation: (target?: RemediationTarget) => void;
   onReopen: () => void;
   onReturn: () => void;
   onSaveCompliance: () => void;
@@ -148,7 +150,7 @@ export function ApprovalFinalPage({
         {finalBlockers.length > 0 ? (
           <>
             <p className="af-gate-hint">Complete the following to unlock final output generation:</p>
-            <IssueList empty="No final blockers loaded." issues={finalBlockers} />
+            <RemediationList blockers={finalBlockers} onOpen={onOpenRemediation} />
           </>
         ) : !readyForFinal ? (
           <p className="af-gate-hint">

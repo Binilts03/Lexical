@@ -116,16 +116,16 @@ function Note3Editor({ schedule, onChange }: { schedule: Record<string, unknown>
 
   return (
     <div className="schedule-editor">
-      <div className="action-row" style={{ marginBottom: 12 }}>
-        <button className={active === "3a" ? "primary" : undefined} onClick={() => setActive("3a")} type="button">Partners / proprietors (3a)</button>
-        <button className={active === "3b" ? "primary" : undefined} onClick={() => setActive("3b")} type="button">Partnership firms (3b)</button>
+      <div aria-label="Capital account view" className="action-row" role="group" style={{ marginBottom: 12 }}>
+        <button aria-pressed={active === "3a"} className={active === "3a" ? "primary" : undefined} onClick={() => setActive("3a")} type="button">Partners / proprietors (3a)</button>
+        <button aria-pressed={active === "3b"} className={active === "3b" ? "primary" : undefined} onClick={() => setActive("3b")} type="button">Partnership firms (3b)</button>
       </div>
       <p className="muted">{active === "3a" ? "Capital movement for each partner / proprietor." : "Details of partners that are firms."}</p>
       {(account?.partners ?? []).map((partner, index) => (
         <div key={index} className="panel" style={{ marginBottom: 12 }}>
           <div className="action-row" style={{ justifyContent: "space-between" }}>
             <strong>Partner {index + 1}</strong>
-            <button className="icon-button" onClick={() => removePartner(index)} type="button" title="Remove partner">×</button>
+            <button aria-label={`Remove partner ${index + 1}`} className="icon-button" onClick={() => removePartner(index)} type="button" title="Remove partner">×</button>
           </div>
           <div className="field-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))", gap: 12 }}>
             {partnerFields.map(({ key, label }) => (
@@ -190,7 +190,7 @@ function Note5Editor({ schedule, onChange }: { schedule: Record<string, unknown>
         <div key={index} className="panel" style={{ marginBottom: 12 }}>
           <div className="action-row" style={{ justifyContent: "space-between" }}>
             <strong>Borrowing {index + 1}</strong>
-            <button className="icon-button" onClick={() => remove(index)} type="button" title="Remove borrowing">×</button>
+            <button aria-label={`Remove borrowing ${index + 1}`} className="icon-button" onClick={() => remove(index)} type="button" title="Remove borrowing">×</button>
           </div>
           <div className="field-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))", gap: 12 }}>
             <Field label="Lender name" placeholder="Example: State Bank of India" value={row.lender_name} onChange={(value) => update(index, { lender_name: value })} />
@@ -216,7 +216,7 @@ function Note5Editor({ schedule, onChange }: { schedule: Record<string, unknown>
             <div className="workpaper-card-head">
               <strong>{row.lease_name || `Lease ${index + 1}`}</strong>
               <span className="calculated-value">Closing {formatWorkpaperAmount(closing)}</span>
-              <button className="icon-button" onClick={() => removeLease(index)} type="button">Remove</button>
+              <button aria-label={`Remove finance lease ${index + 1}`} className="icon-button" onClick={() => removeLease(index)} type="button">Remove</button>
             </div>
             <div className="workpaper-field-grid">
               <Field label="Lease / asset" placeholder="Example: CNC machine finance lease" value={row.lease_name} onChange={(value) => updateLease(index, { lease_name: value })} />
@@ -252,17 +252,17 @@ function Note6Editor({ schedule, onChange }: { schedule: Record<string, unknown>
     <div className="schedule-editor">
       <div className="panel" style={{ marginBottom: 12 }}>
         <strong>Deferred tax assets</strong>
-        <DeferredTaxSectionEditor section={deferred_tax_schedule.assets ?? {}} categories={assetCategories} onChange={(section) => updateSection("assets", section)} />
+        <DeferredTaxSectionEditor label="Deferred tax assets" section={deferred_tax_schedule.assets ?? {}} categories={assetCategories} onChange={(section) => updateSection("assets", section)} />
       </div>
       <div className="panel" style={{ marginBottom: 12 }}>
         <strong>Deferred tax liabilities</strong>
-        <DeferredTaxSectionEditor section={deferred_tax_schedule.liabilities ?? {}} categories={liabilityCategories} onChange={(section) => updateSection("liabilities", section)} />
+        <DeferredTaxSectionEditor label="Deferred tax liabilities" section={deferred_tax_schedule.liabilities ?? {}} categories={liabilityCategories} onChange={(section) => updateSection("liabilities", section)} />
       </div>
     </div>
   );
 }
 
-function DeferredTaxSectionEditor({ section, categories, onChange }: { section: DeferredTaxSection; categories: string[]; onChange: (section: DeferredTaxSection) => void }) {
+function DeferredTaxSectionEditor({ section, categories, label, onChange }: { section: DeferredTaxSection; categories: string[]; label: string; onChange: (section: DeferredTaxSection) => void }) {
   function update(category: string, row: DeferredTaxRow) {
     onChange({ ...section, [category]: row });
   }
@@ -283,10 +283,10 @@ function DeferredTaxSectionEditor({ section, categories, onChange }: { section: 
             const row = section[category] ?? {};
             return (
               <tr key={category}>
-                <td>{humanize(category)}</td>
-                <td><input type="number" value={text(row.opening_cy)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(category, { ...row, opening_cy: e.target.value })} /></td>
-                <td><input type="number" value={text(row.charge_benefit_cy)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(category, { ...row, charge_benefit_cy: e.target.value })} /></td>
-                <td><input type="number" value={text(row.closing_cy)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(category, { ...row, closing_cy: e.target.value })} /></td>
+                <th scope="row">{humanize(category)}</th>
+                <td><input aria-label={`${label}, ${sentenceLabel(category)}, Opening current year`} type="number" value={text(row.opening_cy)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(category, { ...row, opening_cy: e.target.value })} /></td>
+                <td><input aria-label={`${label}, ${sentenceLabel(category)}, Charge or benefit current year`} type="number" value={text(row.charge_benefit_cy)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(category, { ...row, charge_benefit_cy: e.target.value })} /></td>
+                <td><input aria-label={`${label}, ${sentenceLabel(category)}, Closing current year`} type="number" value={text(row.closing_cy)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(category, { ...row, closing_cy: e.target.value })} /></td>
               </tr>
             );
           })}
@@ -339,7 +339,7 @@ function Note9Editor({ schedule, onChange }: { schedule: Record<string, unknown>
               <td><input aria-label={`Payable amount ${index + 1}`} type="number" value={text(row.outstanding_amount)} onChange={(event: React.ChangeEvent<HTMLInputElement>) => updatePayable(index, { outstanding_amount: event.target.value })} /></td>
               <td><input aria-label={`MSME supplier ${index + 1}`} type="checkbox" checked={Boolean(row.is_msme)} onChange={(event: React.ChangeEvent<HTMLInputElement>) => updatePayable(index, { is_msme: event.target.checked })} /></td>
               <td><input aria-label={`Payable evidence ${index + 1}`} value={row.working_reference ?? ""} onChange={(event: React.ChangeEvent<HTMLInputElement>) => updatePayable(index, { working_reference: event.target.value })} /></td>
-              <td><button className="icon-button" onClick={() => removePayable(index)} type="button">Remove</button></td>
+              <td><button aria-label={`Remove payable ${index + 1}`} className="icon-button" onClick={() => removePayable(index)} type="button">Remove</button></td>
             </tr>)}</tbody>
           </table>
         </div>
@@ -420,7 +420,7 @@ function AssetWorkingsEditor({ onChange, periodEnd, periodStart, rows }: { onCha
       const closingGross = amount(row.gross_block_opening_cy) + amount(row.gross_block_additions_cy) - amount(row.gross_block_deductions_cy);
       const closingDepn = amount(row.depn_opening_cy) + charge - amount(row.depn_deductions_cy);
       return <article className="workpaper-card asset-working" key={index}>
-        <div className="workpaper-card-head"><div><strong>{row.asset_name || `Asset ${index + 1}`}</strong><small>{humanize(row.asset_class)} · {assetSourceLabel(row.source)}</small></div><span className="calculated-value">Net block {formatWorkpaperAmount(closingGross - closingDepn)}</span><button className="icon-button" onClick={() => remove(index)} type="button">Remove</button></div>
+        <div className="workpaper-card-head"><div><strong>{row.asset_name || `Asset ${index + 1}`}</strong><small>{humanize(row.asset_class)} · {assetSourceLabel(row.source)}</small></div><span className="calculated-value">Net block {formatWorkpaperAmount(closingGross - closingDepn)}</span><button aria-label={`Remove asset ${index + 1}`} className="icon-button" onClick={() => remove(index)} type="button">Remove</button></div>
         <div className="workpaper-field-grid">
           <Field label="Asset / group description" placeholder="Example: Production machinery acquired at the same rate and date" value={row.asset_name} onChange={(value) => update(index, { asset_name: value })} />
           <SelectField label="Asset type" value={row.asset_kind} options={[["tangible", "Tangible"], ["intangible", "Intangible"]]} onChange={(value) => update(index, { asset_kind: value as AssetWorking["asset_kind"] })} />
@@ -579,7 +579,7 @@ function Note16Editor({ schedule, onChange }: { schedule: Record<string, unknown
             <td><input aria-label={`Unbilled receivable ${index + 1}`} type="checkbox" checked={Boolean(row.is_unbilled)} onChange={(event: React.ChangeEvent<HTMLInputElement>) => updateReceivable(index, { is_unbilled: event.target.checked })} /></td>
             <td><input aria-label={`Receivable allowance ${index + 1}`} type="number" value={text(row.allowance_amount)} onChange={(event: React.ChangeEvent<HTMLInputElement>) => updateReceivable(index, { allowance_amount: event.target.value })} /></td>
             <td><input aria-label={`Receivable evidence ${index + 1}`} value={row.working_reference ?? ""} onChange={(event: React.ChangeEvent<HTMLInputElement>) => updateReceivable(index, { working_reference: event.target.value })} /></td>
-            <td><button className="icon-button" onClick={() => removeReceivable(index)} type="button">Remove</button></td>
+            <td><button aria-label={`Remove receivable ${index + 1}`} className="icon-button" onClick={() => removeReceivable(index)} type="button">Remove</button></td>
           </tr>)}
         </tbody></table></div>
         <button onClick={addReceivable} type="button">Add receivable</button>
@@ -600,6 +600,7 @@ function Note16Editor({ schedule, onChange }: { schedule: Record<string, unknown
                 {columns.map((column) => (
                   <td key={column.key}>
                     <input
+                      aria-label={`${section.label}, ${column.label}`}
                       type="number"
                       value={text(ageing[section.key]?.[column.key])}
                       onChange={(e: React.ChangeEvent<HTMLInputElement>) => updateSection(section.key, column.key, e.target.value)}
@@ -765,16 +766,16 @@ function AmountRowTable({ label, rows, onChange }: { label: string; rows: Amount
               <th>Description</th>
               <th>Current year</th>
               <th>Previous year</th>
-              <th style={{ width: 40 }}></th>
+              <th style={{ width: 40 }}><span className="sr-only">Actions</span></th>
             </tr>
           </thead>
           <tbody>
             {rows.map((row, index) => (
               <tr key={index}>
-                <td><input value={row.description} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { description: e.target.value })} /></td>
-                <td><input type="number" value={text(row.amount_cy)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { amount_cy: e.target.value })} /></td>
-                <td><input type="number" value={text(row.amount_py)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { amount_py: e.target.value })} /></td>
-                <td><button className="icon-button" onClick={() => remove(index)} type="button">×</button></td>
+                <td><input aria-label={`${label} row ${index + 1}, Description`} value={row.description} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { description: e.target.value })} /></td>
+                <td><input aria-label={`${label} row ${index + 1}, Current year`} type="number" value={text(row.amount_cy)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { amount_cy: e.target.value })} /></td>
+                <td><input aria-label={`${label} row ${index + 1}, Previous year`} type="number" value={text(row.amount_py)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { amount_py: e.target.value })} /></td>
+                <td><button aria-label={`Remove ${label} row ${index + 1}`} className="icon-button" onClick={() => remove(index)} type="button">×</button></td>
               </tr>
             ))}
           </tbody>
@@ -811,15 +812,15 @@ function RelatedPartyTable({ rows, onChange }: { rows: RelatedParty[]; onChange:
             <tr>
               <th>Name</th>
               <th>Relationship</th>
-              <th style={{ width: 40 }}></th>
+              <th style={{ width: 40 }}><span className="sr-only">Actions</span></th>
             </tr>
           </thead>
           <tbody>
             {rows.map((row, index) => (
               <tr key={index}>
-                <td><input value={row.name} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { name: e.target.value })} /></td>
-                <td><input value={row.relationship} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { relationship: e.target.value })} /></td>
-                <td><button className="icon-button" onClick={() => remove(index)} type="button">×</button></td>
+                <td><input aria-label={`Related party ${index + 1}, Name`} value={row.name} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { name: e.target.value })} /></td>
+                <td><input aria-label={`Related party ${index + 1}, Relationship`} value={row.relationship} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { relationship: e.target.value })} /></td>
+                <td><button aria-label={`Remove related party ${index + 1}`} className="icon-button" onClick={() => remove(index)} type="button">×</button></td>
               </tr>
             ))}
           </tbody>
@@ -858,17 +859,17 @@ function RelatedPartyTransactionTable({ rows, onChange }: { rows: RelatedPartyTr
               <th>Nature</th>
               <th>Current year</th>
               <th>Previous year</th>
-              <th style={{ width: 40 }}></th>
+              <th style={{ width: 40 }}><span className="sr-only">Actions</span></th>
             </tr>
           </thead>
           <tbody>
             {rows.map((row, index) => (
               <tr key={index}>
-                <td><input value={row.party_name} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { party_name: e.target.value })} /></td>
-                <td><input value={row.nature} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { nature: e.target.value })} /></td>
-                <td><input type="number" value={text(row.amount_cy)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { amount_cy: e.target.value })} /></td>
-                <td><input type="number" value={text(row.amount_py)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { amount_py: e.target.value })} /></td>
-                <td><button className="icon-button" onClick={() => remove(index)} type="button">×</button></td>
+                <td><input aria-label={`Related-party transaction ${index + 1}, Party`} value={row.party_name} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { party_name: e.target.value })} /></td>
+                <td><input aria-label={`Related-party transaction ${index + 1}, Nature`} value={row.nature} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { nature: e.target.value })} /></td>
+                <td><input aria-label={`Related-party transaction ${index + 1}, Current year`} type="number" value={text(row.amount_cy)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { amount_cy: e.target.value })} /></td>
+                <td><input aria-label={`Related-party transaction ${index + 1}, Previous year`} type="number" value={text(row.amount_py)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { amount_py: e.target.value })} /></td>
+                <td><button aria-label={`Remove related-party transaction ${index + 1}`} className="icon-button" onClick={() => remove(index)} type="button">×</button></td>
               </tr>
             ))}
           </tbody>
@@ -906,16 +907,16 @@ function EventRowTable({ label, rows, onChange }: { label: string; rows: EventRo
               <th>Description</th>
               <th>Financial effect</th>
               <th>Amount (CY)</th>
-              <th style={{ width: 40 }}></th>
+              <th style={{ width: 40 }}><span className="sr-only">Actions</span></th>
             </tr>
           </thead>
           <tbody>
             {rows.map((row, index) => (
               <tr key={index}>
-                <td><input value={row.description} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { description: e.target.value })} /></td>
-                <td><input value={row.financial_effect} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { financial_effect: e.target.value })} /></td>
-                <td><input type="number" value={text(row.amount_cy)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { amount_cy: e.target.value })} /></td>
-                <td><button className="icon-button" onClick={() => remove(index)} type="button">×</button></td>
+                <td><input aria-label={`${label} row ${index + 1}, Description`} value={row.description} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { description: e.target.value })} /></td>
+                <td><input aria-label={`${label} row ${index + 1}, Financial effect`} value={row.financial_effect} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { financial_effect: e.target.value })} /></td>
+                <td><input aria-label={`${label} row ${index + 1}, Amount current year`} type="number" value={text(row.amount_cy)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { amount_cy: e.target.value })} /></td>
+                <td><button aria-label={`Remove ${label} row ${index + 1}`} className="icon-button" onClick={() => remove(index)} type="button">×</button></td>
               </tr>
             ))}
           </tbody>
@@ -955,18 +956,18 @@ function SegmentRowTable({ rows, onChange }: { rows: SegmentRow[]; onChange: (ro
               <th>Result CY</th>
               <th>Assets CY</th>
               <th>Liabilities CY</th>
-              <th style={{ width: 40 }}></th>
+              <th style={{ width: 40 }}><span className="sr-only">Actions</span></th>
             </tr>
           </thead>
           <tbody>
             {rows.map((row, index) => (
               <tr key={index}>
-                <td><input value={row.name} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { name: e.target.value })} /></td>
-                <td><input type="number" value={text(row.revenue_cy)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { revenue_cy: e.target.value })} /></td>
-                <td><input type="number" value={text(row.result_cy)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { result_cy: e.target.value })} /></td>
-                <td><input type="number" value={text(row.assets_cy)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { assets_cy: e.target.value })} /></td>
-                <td><input type="number" value={text(row.liabilities_cy)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { liabilities_cy: e.target.value })} /></td>
-                <td><button className="icon-button" onClick={() => remove(index)} type="button">×</button></td>
+                <td><input aria-label={`Segment ${index + 1}, Name`} value={row.name} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { name: e.target.value })} /></td>
+                <td><input aria-label={`Segment ${index + 1}, Revenue current year`} type="number" value={text(row.revenue_cy)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { revenue_cy: e.target.value })} /></td>
+                <td><input aria-label={`Segment ${index + 1}, Result current year`} type="number" value={text(row.result_cy)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { result_cy: e.target.value })} /></td>
+                <td><input aria-label={`Segment ${index + 1}, Assets current year`} type="number" value={text(row.assets_cy)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { assets_cy: e.target.value })} /></td>
+                <td><input aria-label={`Segment ${index + 1}, Liabilities current year`} type="number" value={text(row.liabilities_cy)} onChange={(e: React.ChangeEvent<HTMLInputElement>) => update(index, { liabilities_cy: e.target.value })} /></td>
+                <td><button aria-label={`Remove segment ${index + 1}`} className="icon-button" onClick={() => remove(index)} type="button">×</button></td>
               </tr>
             ))}
           </tbody>
@@ -999,13 +1000,18 @@ function SelectField({ label, value, options, onChange }: { label: string; value
 }
 
 function WorkpaperTabs({ active, onChange, tabs }: { active: string; onChange: (value: string) => void; tabs: [string, string][] }) {
-  return <div className="workpaper-tabs" role="tablist">{tabs.map(([value, label]) => <button aria-selected={active === value} key={value} onClick={() => onChange(value)} role="tab" type="button">{label}</button>)}</div>;
+  return <div aria-label="Working view" className="workpaper-tabs" role="group">{tabs.map(([value, label]) => <button aria-pressed={active === value} key={value} onClick={() => onChange(value)} type="button">{label}</button>)}</div>;
 }
 
 function assetSourceLabel(source?: string) {
   if (source === "IMPORTED_ASSET_REGISTER") return "Imported asset register";
   if (source === "CLASSIFIED_TRIAL_BALANCE") return "Classified trial-balance ledger";
   return "Manual";
+}
+
+function sentenceLabel(value: string) {
+  const label = humanize(value).toLowerCase();
+  return `${label.charAt(0).toUpperCase()}${label.slice(1)}`;
 }
 
 function amount(value: unknown) {

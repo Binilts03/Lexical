@@ -5,6 +5,8 @@ declare module "react" {
   export const StrictMode: (props: { children?: ReactNode }) => import("react/jsx-runtime").JSX.Element;
   export function useEffect(effect: () => void | (() => void), dependencies?: unknown[]): void;
   export function useMemo<T>(factory: () => T, dependencies: unknown[]): T;
+  export function useRef<T>(initialValue: T): { current: T };
+  export function useRef<T>(initialValue: T | null): { current: T | null };
   export function useState<S>(initialState: S | (() => S)): [S, Dispatch<SetStateAction<S>>];
 }
 

@@ -1,5 +1,5 @@
 import { CalendarDays, ChevronDown, X } from "lucide-react";
-import type { Dispatch, SetStateAction } from "react";
+import { useEffect, useRef, type Dispatch, type SetStateAction } from "react";
 import type { EntityResponse, UserResponse } from "../api/types";
 import type { ClientEngagement, FirmProfile } from "../workflow/model";
 import {
@@ -23,7 +23,6 @@ interface ClientRailProps {
   firm: FirmProfile;
   onClose: () => void;
   onCreateClient: () => void;
-  onLoadClient: () => void;
   onSelectClient: (engagementId: string) => void;
   setClientForm: Dispatch<SetStateAction<typeof defaultClientForm>>;
   setFirm: Dispatch<SetStateAction<FirmProfile>>;
@@ -35,7 +34,7 @@ interface ClientRailProps {
 export function ClientRail(props: ClientRailProps) {
   const {
     activeClient, busy, clientForm, clients, entities, error, firm, onClose,
-    onCreateClient, onLoadClient, onSelectClient, setClientForm, setFirm,
+    onCreateClient, onSelectClient, setClientForm, setFirm,
     setTeamForm, teamForm, users,
   } = props;
   const activeUsers = users.filter((user) => user.is_active !== false);
@@ -45,18 +44,29 @@ export function ClientRail(props: ClientRailProps) {
     ? [{ email: firm.adminEmail, is_active: true, name: firm.adminName || firm.adminEmail, role: "firm_admin", tenant_id: firm.tenantId, user_id: firm.userId }, ...processors]
     : processors;
   const reviewers = activeUsers.filter((user) => user.role === "reviewer");
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else dialog.setAttribute("open", "");
+    return () => {
+      if (dialog.open && typeof dialog.close === "function") dialog.close();
+    };
+  }, []);
 
   return (
-    <aside className="client-panel">
+    <dialog aria-labelledby="engagement-setup-title" aria-modal="true" className="client-panel" onCancel={(event: { preventDefault: () => void }) => { event.preventDefault(); onClose(); }} ref={dialogRef}>
       <section className="rail-section setup-section">
         <div className="drawer-title">
-          <h2>Engagement Setup</h2>
-          <button aria-label="Close engagement setup" onClick={onClose} type="button"><X size={18} /></button>
+          <h2 id="engagement-setup-title">Engagement Setup</h2>
+          <button aria-label="Close engagement setup" autoFocus onClick={onClose} type="button"><X aria-hidden="true" size={18} /></button>
         </div>
         {clients.length ? (
           <label className="field">
             <span>Existing engagement</span>
-            <select value={activeClient?.engagementId ?? ""} onChange={(event: { target: { value: string } }) => onSelectClient(event.target.value)}>
+            <select disabled={busy} value={activeClient?.engagementId ?? ""} onChange={(event: { target: { value: string } }) => onSelectClient(event.target.value)}>
               {clients.map((client) => (
                 <option key={client.engagementId} value={client.engagementId}>
                   {client.clientName} ({financialYearLabel(client.periodStart, client.periodEnd)} · {statementBasisLabel(client.statementBasis)})
@@ -65,7 +75,6 @@ export function ClientRail(props: ClientRailProps) {
             </select>
           </label>
         ) : null}
-        {clients.length ? <button className="load-link" disabled={busy || !activeClient} onClick={onLoadClient} type="button">Load selected engagement</button> : null}
         {error ? <Alert tone="error">{error}</Alert> : null}
         <div className="stack">
           {!firm.tenantId ? (
@@ -153,7 +162,7 @@ export function ClientRail(props: ClientRailProps) {
           <button className="primary" disabled={busy || !canCreateClient(firm, clientForm, teamForm)} onClick={onCreateClient} type="button">Save engagement</button>
         </div>
       </section>
-    </aside>
+    </dialog>
   );
 }
 

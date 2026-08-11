@@ -5,6 +5,13 @@ import "../test/setup";
 import { EngagementProfileForm } from "./EngagementProfileForm";
 
 describe("EngagementProfileForm", () => {
+  it("uses a responsive entity-facts grid instead of an inline fixed column layout", () => {
+    const { container } = render(<EngagementProfileForm busy={false} canPrepare onUpdateState={vi.fn()} state={state()} />);
+
+    expect(container.querySelector(".entity-facts-grid")).toBeInTheDocument();
+    expect(container.querySelector(".entity-facts-grid")).not.toHaveAttribute("style");
+  });
+
   it("shows local progress and keeps the saved confirmation after canonical state refresh", async () => {
     const user = userEvent.setup();
     let finishSave: ((value: boolean) => void) | undefined;
