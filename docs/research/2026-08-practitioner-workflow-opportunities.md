@@ -1,7 +1,9 @@
 # Practitioner workflow opportunities for Lexical
 
-**Research date:** 13 August 2026  
-**Audience:** Product and engineering  
+**Research date:** 13 August 2026
+
+**Audience:** Product and engineering
+
 **Scope:** Indian CA firms preparing annual financial statements for non-corporate entities (NCEs) and LLPs. This report stays inside Lexical's financial-statement-preparation boundary; it does not propose ERP, bookkeeping, tax, GST, payroll, statutory-filing, or audit-report generation features.
 
 ## Executive recommendation

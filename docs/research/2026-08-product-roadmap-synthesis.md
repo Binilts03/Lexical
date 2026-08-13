@@ -1,6 +1,7 @@
 # Lexical product roadmap synthesis
 
-**Date:** 13 August 2026  
+**Date:** 13 August 2026
+
 **Inputs:** [practitioner workflow research](./2026-08-practitioner-workflow-opportunities.md), [ERP ingestion research](./2026-08-erp-ingestion-opportunities.md), and [product UX and automation research](./2026-08-product-ux-automation-opportunities.md)
 
 ## Decision

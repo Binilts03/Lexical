@@ -1,7 +1,9 @@
 # ERP-neutral ingestion opportunities
 
-**Research date:** 13 August 2026  
-**Decision horizon:** next two to four product increments  
+**Research date:** 13 August 2026
+
+**Decision horizon:** next two to four product increments
+
 **Scope:** source ingestion for Indian chartered accountants preparing actual financial statements; not bookkeeping, posting, or ERP replacement
 
 ## Executive decision

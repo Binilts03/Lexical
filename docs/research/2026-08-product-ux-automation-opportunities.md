@@ -1,7 +1,9 @@
 # Product, UX, and automation opportunities for Lexical
 
-Date: 2026-08-13  
-Status: research recommendation, not an implementation plan  
+Date: 2026-08-13
+
+Status: research recommendation, not an implementation plan
+
 Scope: a multi-client financial-statement preparation workbench for chartered accountants
 
 ## Executive recommendation
