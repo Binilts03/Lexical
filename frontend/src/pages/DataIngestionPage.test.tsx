@@ -30,6 +30,28 @@ describe("DataIngestionPage", () => {
     expect(screen.getByRole("table", { name: "Imported trial balance" })).toHaveTextContent("9,00,71,99,25,47,40,993.25");
   });
 
+  it("presents Tally, Zoho Books, and Excel equally before revealing provider-specific inputs", async () => {
+    const user = userEvent.setup();
+    const pageProps = props(state(false));
+    render(<DataIngestionPage {...pageProps} />);
+
+    const choices = [
+      screen.getByRole("radio", { name: /^Tally/ }),
+      screen.getByRole("radio", { name: /^Zoho Books/ }),
+      screen.getByRole("radio", { name: /^Excel/ }),
+    ];
+    expect(choices.every((choice) => !choice.hasAttribute("checked"))).toBe(true);
+    expect(screen.queryByRole("button", { name: /Authorize Zoho/i })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("radio", { name: /Zoho Books/i }));
+    await user.click(screen.getByRole("button", { name: /Authorize Zoho/i }));
+    expect(pageProps.onAuthorizeZoho).toHaveBeenCalledOnce();
+    expect(screen.queryByLabelText(/Tally export format/i)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("radio", { name: /Tally/i }));
+    expect(screen.getByLabelText(/Tally export format/i)).toBeInTheDocument();
+  });
+
   it("does not report a source confirmation as saved when the update fails", async () => {
     const user = userEvent.setup();
     const onUpdateState = vi.fn().mockResolvedValue(false);
@@ -61,6 +83,7 @@ describe("DataIngestionPage", () => {
     render(<DataIngestionPage {...props(state(false))} onAnalyzeSource={onAnalyzeSource} />);
 
     const file = new File(["<ENVELOPE />"], "trial-balance.xml", { type: "application/xml" });
+    await user.click(screen.getByRole("radio", { name: /Tally/i }));
     await user.upload(screen.getByLabelText("Select trial balance XML"), file);
     await user.click(screen.getByRole("checkbox", { name: /intended accounting export/i }));
     await user.click(screen.getByRole("button", { name: "Analyse without retaining file" }));
@@ -75,6 +98,7 @@ describe("DataIngestionPage", () => {
     const onAnalyzeSource = vi.fn().mockResolvedValue(sourceAnalysis());
     render(<DataIngestionPage {...props(state(false))} onAnalyzeSource={onAnalyzeSource} />);
 
+    await user.click(screen.getByRole("radio", { name: /Tally/i }));
     await user.upload(screen.getByLabelText("Select trial balance XML"), new File(["<ENVELOPE />"], "trial-balance.xml", { type: "application/xml" }));
     await user.click(screen.getByRole("checkbox", { name: /intended accounting export/i }));
     await user.click(screen.getByRole("button", { name: "Analyse without retaining file" }));
@@ -120,10 +144,10 @@ function sourceAnalysis(): SourceAnalysisResponse {
 
 function state(imported: boolean): EngagementState {
   return {
-    basis_details: { actual: { balances_finalised: false } },
+    source_confirmation: { balances_finalised: false },
     classification: { mappings: [], unclassified_balance: 0 },
     entity: { comparative_period: { end: "2025-03-31", source: "NONE", start: "2024-04-01" }, constitution: "PARTNERSHIP", name: "Demo Entity" },
-    meta: { engagement_id: "engagement", entity_id: "entity", statement_basis: "ACTUAL", status: "DRAFT", tenant_id: "tenant" },
+    meta: { engagement_id: "engagement", entity_id: "entity", status: "DRAFT", tenant_id: "tenant" },
     period: { end: "2026-03-31", start: "2025-04-01" },
     source_data: {
       comparative_source_version: null,

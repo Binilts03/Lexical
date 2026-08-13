@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { BillingPlanCode, BillingStatusResponse, Blocker, ClassificationMapping, ClassificationOverridePayload, EngagementState, EntityResponse, ImportIssue, ReviewFinding, UserResponse } from "../api/types";
 import type { ClientEngagement, Stage } from "../workflow/model";
-import { constitutionOptions, periodLabel, statementBasisLabel } from "../workflow/model";
+import { constitutionOptions, periodLabel } from "../workflow/model";
 import type { manualFieldIssues } from "../workflow/notes";
 import type { AppSection } from "../routes";
 import { humanize } from "../workflow/format";
@@ -11,9 +11,9 @@ type TextAreaValueEvent = { currentTarget: { value: string } };
 
 interface SectionPageProps {
   activeClient: ClientEngagement | null;
+  canManageClients: boolean;
   activeSection: AppSection;
   archivedClients: ClientEngagement[];
-  backendStatus: BackendStatus;
   billing: BillingStatusResponse | null;
   busy: boolean;
   clients: ClientEngagement[];
@@ -25,10 +25,11 @@ interface SectionPageProps {
   onArchiveEngagement: (engagementId: string) => Promise<void>;
   onRestoreEngagement: (engagementId: string) => Promise<void>;
   onCreateTeamUser: (payload: { email: string; name: string; password?: string; role: "processor" | "reviewer" }) => Promise<void>;
+  onCreateEntity: (payload: { address?: string; constitution: string; name: string; nature_of_business?: string; pan?: string }) => Promise<boolean>;
   onOpenManualIssue: (noteKey?: string, field?: string, focus?: string) => void;
   onOpenSection: (section: AppSection) => void;
   onOpenWorkflow: (stage: Stage) => void;
-  onOpenSetup: () => void;
+  onOpenEntityEngagement: (entity: EntityResponse) => void;
   onOverrideClassification: (ledgerId: string, payload: ClassificationOverridePayload) => Promise<void>;
   onOverrideValidation: (code: string, reason: string) => Promise<void>;
   onSaveFirmTemplates: (templates: Record<string, string>) => Promise<void>;
@@ -44,9 +45,9 @@ interface SectionPageProps {
 
 export function SectionPage({
   activeClient,
+  canManageClients,
   activeSection,
   archivedClients,
-  backendStatus,
   billing,
   busy,
   clients,
@@ -58,10 +59,11 @@ export function SectionPage({
   onArchiveEngagement,
   onRestoreEngagement,
   onCreateTeamUser,
+  onCreateEntity,
   onOpenManualIssue,
   onOpenSection,
   onOpenWorkflow,
-  onOpenSetup,
+  onOpenEntityEngagement,
   onOverrideClassification,
   onOverrideValidation,
   onSaveFirmTemplates,
@@ -94,21 +96,29 @@ export function SectionPage({
       <section className="section-page" aria-label="Dashboard">
         <PageTitle title="Dashboard" description="Current firm workload from the engine state." />
         <div className="section-grid">
-          <FactCard label="Backend" value={backendStatusLabel[backendStatus]} tone={backendStatus === "online" ? "ok" : backendStatus === "offline" ? "danger" : "neutral"} />
-          <FactCard label="Clients" value={String(clients.length)} />
-          <FactCard label="Active engagement" value={activeClient?.clientName ?? "None selected"} />
-          <FactCard label="Workflow status" value={statusLabel(state?.workflow?.status ?? state?.meta.status)} />
+          <FactCard label="Clients" value={String(entities.filter((entity) => entity.is_active !== false).length)} />
+          <FactCard label="Engagements" value={String(clients.length)} />
+          {activeClient ? <FactCard label="Active engagement" value={activeClient.clientName} /> : null}
+          {activeClient ? <FactCard label="Workflow status" value={statusLabel(state?.workflow?.status ?? state?.meta.status)} /> : null}
         </div>
-        <div className="panel">
-          <h3>Action queue</h3>
-          <p className="muted">Each item opens the page and input needed to resolve it.</p>
-          <div className="dashboard-action-list">
-            {manualIssues.slice(0, 8).map((issue) => <button key={issue.code} onClick={() => onOpenManualIssue(issue.noteKey, issue.field)} type="button"><span>{issue.message}</span><strong>Enter information</strong></button>)}
-            {reviewPointCount ? <button onClick={() => onOpenSection("validation")} type="button"><span>{reviewPointCount} validation check{reviewPointCount === 1 ? "" : "s"} need attention.</span><strong>Review checks</strong></button> : null}
-            {!state?.source_data.trial_balance_summary.ledger_count ? <button onClick={() => onOpenWorkflow("Data Ingestion")} type="button"><span>No source balances have been imported.</span><strong>Import balances</strong></button> : null}
-            {!manualIssues.length && !reviewPointCount && state?.source_data.trial_balance_summary.ledger_count ? <p className="empty-state">No immediate actions. Continue to Review when preparation is complete.</p> : null}
+        {!activeClient ? (
+          <div className="panel empty-workspace">
+            <h3>{canManageClients ? "Start with your first client" : "No engagement assigned"}</h3>
+            <p className="muted">{canManageClients ? "Add the legal entity first. Reporting periods and source data are created only when you start an engagement for that client." : "Ask your firm administrator to assign an engagement when it is ready for you."}</p>
+            {canManageClients ? <button className="primary" onClick={() => onOpenSection("clients")} type="button">Add first client</button> : null}
           </div>
-        </div>
+        ) : (
+          <div className="panel">
+            <h3>Action queue</h3>
+            <p className="muted">Each item opens the page and input needed to resolve it.</p>
+            <div className="dashboard-action-list">
+              {manualIssues.slice(0, 8).map((issue) => <button key={issue.code} onClick={() => onOpenManualIssue(issue.noteKey, issue.field)} type="button"><span>{issue.message}</span><strong>Enter information</strong></button>)}
+              {reviewPointCount ? <button onClick={() => onOpenSection("validation")} type="button"><span>{reviewPointCount} validation check{reviewPointCount === 1 ? "" : "s"} need attention.</span><strong>Review checks</strong></button> : null}
+              {!state?.source_data.trial_balance_summary.ledger_count ? <button onClick={() => onOpenWorkflow("Data Ingestion")} type="button"><span>No source balances have been imported.</span><strong>Import balances</strong></button> : null}
+              {!manualIssues.length && !reviewPointCount && state?.source_data.trial_balance_summary.ledger_count ? <p className="empty-state">No immediate actions. Continue to Review when preparation is complete.</p> : null}
+            </div>
+          </div>
+        )}
       </section>
     );
   }
@@ -119,12 +129,14 @@ export function SectionPage({
         <PageTitle title="Clients" description="Maintain legal entity details, reporting periods, and accountable team assignments." />
         <ClientManagement
           busy={busy}
+          canManageClients={canManageClients}
           archivedClients={archivedClients}
           clients={clients}
           entities={entities}
+          onCreateEntity={onCreateEntity}
           onArchiveEngagement={onArchiveEngagement}
           onRestoreEngagement={onRestoreEngagement}
-          onOpenSetup={onOpenSetup}
+          onOpenEntityEngagement={onOpenEntityEngagement}
           onSelectClient={onSelectClient}
           onUpdateAssignment={onUpdateAssignment}
           onUpdateEntity={onUpdateEntity}
@@ -204,10 +216,9 @@ export function SectionPage({
 
   return (
     <section className="section-page" aria-label="Settings">
-      <PageTitle title="Settings" description="Runtime status for this local workstation." />
+      <PageTitle title="Settings" description="Manage your firm, team, subscription, and output preferences." />
       <div className="panel">
         <dl className="detail-list">
-          <div><dt>Backend</dt><dd>{backendStatusLabel[backendStatus]}</dd></div>
           <div><dt>Selected client</dt><dd>{activeClient?.clientName ?? "None selected"}</dd></div>
         </dl>
       </div>
@@ -547,18 +558,22 @@ function IssueList({ empty, items }: { empty: string; items: string[] }) {
 function ClientManagement({
   archivedClients,
   busy,
+  canManageClients,
   clients,
   entities,
+  onCreateEntity,
   onArchiveEngagement,
   onRestoreEngagement,
-  onOpenSetup,
+  onOpenEntityEngagement,
   onSelectClient,
   onUpdateAssignment,
   onUpdateEntity,
   users,
-}: Pick<SectionPageProps, "archivedClients" | "busy" | "clients" | "entities" | "onArchiveEngagement" | "onOpenSetup" | "onRestoreEngagement" | "onSelectClient" | "onUpdateAssignment" | "onUpdateEntity" | "users">) {
+}: Pick<SectionPageProps, "archivedClients" | "busy" | "canManageClients" | "clients" | "entities" | "onArchiveEngagement" | "onCreateEntity" | "onOpenEntityEngagement" | "onRestoreEngagement" | "onSelectClient" | "onUpdateAssignment" | "onUpdateEntity" | "users">) {
   const [editingId, setEditingId] = useState("");
   const [draft, setDraft] = useState({ address: "", constitution: "PROPRIETORSHIP", name: "", nature_of_business: "", pan: "" });
+  const [showClientForm, setShowClientForm] = useState(entities.length === 0);
+  const [newClient, setNewClient] = useState({ constitution: "PROPRIETORSHIP", name: "" });
   const activeUsers = users.filter((user) => user.is_active !== false);
   const processors = activeUsers.filter((user) => user.role === "firm_admin" || user.role === "processor");
   const reviewers = activeUsers.filter((user) => user.role === "reviewer");
@@ -569,7 +584,22 @@ function ClientManagement({
   return (
     <>
       <div className="panel">
-        <div className="panel-heading"><div><h3>Legal entities</h3><p>One client record can own multiple annual or basis-specific engagements.</p></div><button className="primary" onClick={onOpenSetup} type="button">New engagement</button></div>
+        <div className="panel-heading"><div><h3>Legal entities</h3><p>Each client is a separate legal entity and can own multiple annual engagements.</p></div>{canManageClients ? <button className="primary" onClick={() => setShowClientForm(true)} type="button">Add client</button> : null}</div>
+        {canManageClients && showClientForm ? <form className="client-create-form" onSubmit={(event: { preventDefault: () => void }) => {
+          event.preventDefault();
+          if (!newClient.name.trim()) return;
+          void onCreateEntity({ constitution: newClient.constitution, name: newClient.name.trim() }).then((created) => {
+            if (created) {
+              setNewClient({ constitution: "PROPRIETORSHIP", name: "" });
+              setShowClientForm(false);
+            }
+          });
+        }}>
+          <label className="field"><span>Legal name</span><input autoFocus value={newClient.name} onChange={(event: { target: { value: string } }) => setNewClient((current) => ({ ...current, name: event.target.value }))} /></label>
+          <label className="field"><span>Constitution</span><select value={newClient.constitution} onChange={(event: { target: { value: string } }) => setNewClient((current) => ({ ...current, constitution: event.target.value }))}>{constitutionOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+          <div className="action-row"><button className="primary" disabled={busy || !newClient.name.trim()} type="submit">Save client</button>{entities.length ? <button onClick={() => setShowClientForm(false)} type="button">Cancel</button> : null}</div>
+          <p className="muted">PAN, address, and business details can be added later from Edit.</p>
+        </form> : null}
         <table className="compact-table" aria-label="Client entities">
           <thead><tr><th>Legal name</th><th>Constitution</th><th>PAN</th><th>Business</th><th>Action</th></tr></thead>
           <tbody>
@@ -582,7 +612,7 @@ function ClientManagement({
                 <td><div className="table-actions"><button disabled={busy || !draft.name.trim()} onClick={() => void onUpdateEntity(entity.entity_id, draft).then(() => setEditingId(""))} type="button">Save</button><button onClick={() => setEditingId("")} type="button">Cancel</button></div></td>
               </tr>
             ) : (
-              <tr key={entity.entity_id}><td><strong>{entity.name}</strong><small className="table-subline">{entity.is_active ? entity.address || "Address not recorded" : "Archived client"}</small></td><td>{humanize(entity.constitution)}</td><td>{entity.pan || "Not recorded"}</td><td>{entity.nature_of_business || "Not recorded"}</td><td><div className="table-actions">{entity.is_active ? <><button onClick={() => edit(entity)} type="button">Edit</button><button disabled={busy} onClick={() => void onUpdateEntity(entity.entity_id, { is_active: false })} type="button">Archive</button></> : <button disabled={busy} onClick={() => void onUpdateEntity(entity.entity_id, { is_active: true })} type="button">Restore</button>}</div></td></tr>
+              <tr key={entity.entity_id}><td><strong>{entity.name}</strong><small className="table-subline">{entity.is_active ? entity.address || "Address not recorded" : "Archived client"}</small></td><td>{humanize(entity.constitution)}</td><td>{entity.pan || "Not recorded"}</td><td>{entity.nature_of_business || "Not recorded"}</td><td><div className="table-actions">{canManageClients ? (entity.is_active ? <><button onClick={() => onOpenEntityEngagement(entity)} type="button">Create engagement</button><button onClick={() => edit(entity)} type="button">Edit</button><button disabled={busy} onClick={() => void onUpdateEntity(entity.entity_id, { is_active: false })} type="button">Archive</button></> : <button disabled={busy} onClick={() => void onUpdateEntity(entity.entity_id, { is_active: true })} type="button">Restore</button>) : <span>View only</span>}</div></td></tr>
             ))}
             {!entities.length ? <tr><td colSpan={5}>No client entities found.</td></tr> : null}
           </tbody>
@@ -591,28 +621,21 @@ function ClientManagement({
       <div className="panel">
         <h3>Engagements</h3>
         <table className="compact-table" aria-label="Client engagements">
-          <thead><tr><th>Client and period</th><th>Basis</th><th>Processor</th><th>Reviewer</th><th>Status</th><th>Action</th></tr></thead>
+          <thead><tr><th>Client and period</th><th>Processor</th><th>Reviewer</th><th>Status</th><th>Action</th></tr></thead>
           <tbody>
             {[...clients, ...archivedClients].map((client) => (
               <tr key={client.engagementId}>
                 <td><strong>{client.clientName}</strong><small className="table-subline">{periodLabel(client)}</small></td>
-                <td>{statementBasisLabel(client.statementBasis)}</td>
-                <td><select aria-label={`Processor for ${client.clientName}`} disabled={client.isActive === false} value={client.processorId ?? ""} onChange={(event: { target: { value: string } }) => void onUpdateAssignment(client.engagementId, event.target.value || null, client.reviewerId ?? null)}><option value="">Unassigned</option>{processors.map((user) => <option key={user.user_id} value={user.user_id}>{user.name}</option>)}</select></td>
-                <td><select aria-label={`Reviewer for ${client.clientName}`} disabled={client.isActive === false} value={client.reviewerId ?? ""} onChange={(event: { target: { value: string } }) => void onUpdateAssignment(client.engagementId, client.processorId ?? null, event.target.value || null)}><option value="">Not assigned</option>{reviewers.map((user) => <option key={user.user_id} value={user.user_id}>{user.name}</option>)}</select></td>
+                <td>{canManageClients ? <select aria-label={`Processor for ${client.clientName}`} disabled={client.isActive === false} value={client.processorId ?? ""} onChange={(event: { target: { value: string } }) => void onUpdateAssignment(client.engagementId, event.target.value || null, client.reviewerId ?? null)}><option value="">Unassigned</option>{processors.map((user) => <option key={user.user_id} value={user.user_id}>{user.name}</option>)}</select> : client.processorName || "Unassigned"}</td>
+                <td>{canManageClients ? <select aria-label={`Reviewer for ${client.clientName}`} disabled={client.isActive === false} value={client.reviewerId ?? ""} onChange={(event: { target: { value: string } }) => void onUpdateAssignment(client.engagementId, client.processorId ?? null, event.target.value || null)}><option value="">Not assigned</option>{reviewers.map((user) => <option key={user.user_id} value={user.user_id}>{user.name}</option>)}</select> : client.reviewerName || "Not assigned"}</td>
                 <td>{client.isActive === false ? "Archived" : statusLabel(client.status, "Draft")}</td>
-                <td><div className="table-actions">{client.isActive === false ? <button disabled={busy} onClick={() => void onRestoreEngagement(client.engagementId)} type="button">Restore</button> : <><button disabled={busy} onClick={() => onSelectClient(client.engagementId)} type="button">Open</button><button disabled={busy || client.status !== "DRAFT"} onClick={() => void onArchiveEngagement(client.engagementId)} type="button">Archive</button></>}</div></td>
+                <td><div className="table-actions">{client.isActive === false ? (canManageClients ? <button disabled={busy} onClick={() => void onRestoreEngagement(client.engagementId)} type="button">Restore</button> : <span>Archived</span>) : <><button disabled={busy} onClick={() => onSelectClient(client.engagementId)} type="button">Open</button>{canManageClients ? <button disabled={busy || client.status !== "DRAFT"} onClick={() => void onArchiveEngagement(client.engagementId)} type="button">Archive</button> : null}</>}</div></td>
               </tr>
             ))}
-            {!clients.length ? <tr><td colSpan={6}>No active engagements. Create one from a client entity.</td></tr> : null}
+            {!clients.length ? <tr><td colSpan={5}>No active engagements. Create one from a client entity.</td></tr> : null}
           </tbody>
         </table>
       </div>
     </>
   );
 }
-
-const backendStatusLabel: Record<BackendStatus, string> = {
-  checking: "Checking",
-  offline: "Offline",
-  online: "Online",
-};

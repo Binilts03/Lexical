@@ -2,7 +2,7 @@
 
 ## What this repository is
 
-Lexical is a multi-tenant workbench for chartered accountants preparing financial statements for non-corporate entities. It imports accounting data, persists the preparation and review workflow, and produces validation-gated XLSX and PDF outputs for actual, provisional, and projected engagements.
+Lexical is a multi-tenant workbench for chartered accountants preparing financial statements for non-corporate entities. It imports finalized accounting data, persists the preparation and review workflow, and produces validation-gated XLSX and PDF outputs.
 
 The backend is authoritative. The browser may retain authentication and navigation state, but tenancy, engagement state, classifications, note readiness, review decisions, billing entitlement, and exports are server-owned.
 
@@ -138,7 +138,7 @@ The E2E command requires the API and frontend to be running. Financial-output ch
 - Treat upload bytes, OAuth responses, and payment callbacks as hostile input.
 - Add one focused regression check for non-trivial behavior, then run the full gates before merge.
 - Add Alembic migrations for schema changes; do not mutate production schemas at application startup.
-- Preserve actual/provisional/projected basis independently of draft/final workflow status.
+- Accept only finalized, verified, and reconciled reporting-period balances for financial-statement preparation.
 
 ## Where to make common changes
 

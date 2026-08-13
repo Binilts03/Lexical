@@ -31,7 +31,7 @@ describe("ComparativePanel", () => {
     let resolveAnalysis!: (value: SourceAnalysisResponse) => void;
     const pending = new Promise<SourceAnalysisResponse>((resolve) => { resolveAnalysis = resolve; });
     const onAnalyzeSource = vi.fn().mockReturnValue(pending);
-    renderPanel(stateWithPeriod({ end: "2025-03-31", start: "2024-04-01" }), { onAnalyzeSource, priorCandidates: [{ engagement_id: "prior", is_recommended: true, period_end: "2025-03-31", period_start: "2024-04-01", statement_basis: "ACTUAL", status: "DRAFT" }] });
+    renderPanel(stateWithPeriod({ end: "2025-03-31", start: "2024-04-01" }), { onAnalyzeSource, priorCandidates: [{ engagement_id: "prior", is_recommended: true, period_end: "2025-03-31", period_start: "2024-04-01", status: "DRAFT" }] });
 
     await user.click(screen.getByRole("radio", { name: /Upload previous financial statements/i }));
     await user.upload(screen.getByLabelText("Select previous statements Excel workbook"), new File(["sheet"], "prior.xlsx", { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
@@ -175,7 +175,7 @@ function stateWithPeriod(comparative: { start: string; end: string } | null): En
   return {
     classification: { mappings: [] },
     entity: { comparative_period: { ...comparative, source: "NONE" }, constitution: "PARTNERSHIP", name: "Demo Entity" },
-    meta: { engagement_id: "engagement", entity_id: "entity", statement_basis: "ACTUAL", status: "DRAFT", tenant_id: "tenant" },
+    meta: { engagement_id: "engagement", entity_id: "entity", status: "DRAFT", tenant_id: "tenant" },
     period: { end: "2026-03-31", start: "2025-04-01" },
     source_data: { import_log: [], trial_balance: [] },
   } as unknown as EngagementState;

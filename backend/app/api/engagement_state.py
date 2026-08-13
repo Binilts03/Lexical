@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -65,13 +65,29 @@ class ComparativeBalancesRequest(BaseModel):
     by_ledger_name: dict[str, Decimal | None] = Field(default_factory=dict)
 
 
+class MsmeCriteriaRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    securities_not_listed: bool
+    not_bank_fi_insurance: bool
+    turnover_crore: float = Field(ge=0)
+    borrowings_crore: float = Field(ge=0)
+    not_holding_subsidiary_of_non_msme: bool
+
+
+class SourceConfirmationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    balances_finalised: bool
+    reconciliation_reference: str = Field(default="", max_length=255)
+
+
 class EngagementStateUpdateRequest(BaseModel):
     comparative_source: str | None = None
     comparative_balances: ComparativeBalancesRequest | None = None
     rounding_basis: str | None = None
     is_first_year: bool | None = None
-    is_msme: bool | None = None
-    as18_as28_exempt: bool | None = None
+    msme_criteria: MsmeCriteriaRequest | None = None
     as22_deferred_tax_exemption_availed: bool | None = None
     cash_flow_included: bool | None = None
     cash_flow_decline_reason: str | None = None
@@ -80,10 +96,17 @@ class EngagementStateUpdateRequest(BaseModel):
     msme_exemptions_availed: list[str] | None = None
     preparation_profile: PreparationProfileRequest | None = None
     firm_templates: dict | None = None
-    basis_details: dict | None = None
+    source_confirmation: SourceConfirmationRequest | None = None
     note_1: dict = Field(default_factory=dict)
     note_2: dict = Field(default_factory=dict)
     schedules: dict = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_removed_basis_details(cls, value):
+        if isinstance(value, dict) and "basis_details" in value:
+            raise ValueError("basis_details has been removed")
+        return value
 
 
 class RollForwardRequest(BaseModel):
@@ -536,8 +559,9 @@ def update_engagement_state(
             ),
             rounding_basis=payload.rounding_basis,
             is_first_year=payload.is_first_year,
-            is_msme=payload.is_msme,
-            as18_as28_exempt=payload.as18_as28_exempt,
+            msme_criteria=(
+                payload.msme_criteria.model_dump() if payload.msme_criteria is not None else None
+            ),
             as22_deferred_tax_exemption_availed=(payload.as22_deferred_tax_exemption_availed),
             cash_flow_included=payload.cash_flow_included,
             cash_flow_decline_reason=payload.cash_flow_decline_reason,
@@ -550,7 +574,11 @@ def update_engagement_state(
                 else None
             ),
             firm_templates=payload.firm_templates,
-            basis_details=payload.basis_details,
+            source_confirmation=(
+                payload.source_confirmation.model_dump()
+                if payload.source_confirmation is not None
+                else None
+            ),
             note_1=payload.note_1,
             note_2=payload.note_2,
             schedules=payload.schedules,

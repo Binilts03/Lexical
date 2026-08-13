@@ -19,7 +19,7 @@ flowchart LR
 - Tenant: CA firm account. Every persisted business row must include `tenant_id`.
 - Client entity: the legal non-corporate entity being reported on.
 - Engagement: one financial year for one client entity.
-- Source data: ordinary Tally XML, optional Tally NCE XML, or `.xlsx` trial balances are analysed without raw persistence. Previous financial statements currently use structured `.xlsx`; all PDF/OCR source analysis is rejected before the body is read until isolated document processing is separately proven.
+- Source data: Tally XML, optional Tally NCE XML, connected Zoho Books data, or `.xlsx` trial balances are normalized through ERP-specific adapters without retaining uploaded raw files. Previous financial statements currently use structured `.xlsx`; all PDF/OCR source analysis is rejected before the body is read until isolated document processing is separately proven.
 - Classification: ledger-to-ICAI-note mappings, including bifurcations and user overrides.
 - Notes and statements: prepared note data plus derived Balance Sheet, P&L, and optional Cash Flow.
 - Export: draft/final Excel and PDF outputs persisted to object storage. Current export generation is synchronous inside the authenticated API request; move this behind the job table/worker boundary before supporting large output packs or batch exports.

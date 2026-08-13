@@ -471,13 +471,18 @@ def _complete_official_tally_fixture_state(
         is_first_year=bool(raw_state["is_first_year"]),
         is_msme=bool(raw_state["is_msme"]),
         as18_as28_exempt=bool(raw_state["as18_as28_exempt"]),
+        msme_criteria={
+            "securities_not_listed": True,
+            "not_bank_fi_insurance": True,
+            "turnover_crore": 40 if bool(raw_state["is_msme"]) else 300,
+            "borrowings_crore": 8,
+            "not_holding_subsidiary_of_non_msme": True,
+        },
         as22_deferred_tax_exemption_availed=bool(raw_state["as22_deferred_tax_exemption_availed"]),
         cash_flow_included=bool(raw_state["cash_flow_included"]),
-        basis_details={
-            "actual": {
-                "balances_finalised": True,
-                "reconciliation_reference": "E2E official Tally fixture reconciliation",
-            }
+        source_confirmation={
+            "balances_finalised": True,
+            "reconciliation_reference": "E2E official Tally fixture reconciliation",
         },
         preparation_profile={
             "ownership": {
@@ -553,13 +558,18 @@ def _complete_minimum_final_export_state(
         is_first_year=True,
         is_msme=True,
         as18_as28_exempt=True,
+        msme_criteria={
+            "securities_not_listed": True,
+            "not_bank_fi_insurance": True,
+            "turnover_crore": 40,
+            "borrowings_crore": 8,
+            "not_holding_subsidiary_of_non_msme": True,
+        },
         as22_deferred_tax_exemption_availed=True,
         cash_flow_included=False,
-        basis_details={
-            "actual": {
-                "balances_finalised": True,
-                "reconciliation_reference": f"{source_label} reconciliation",
-            }
+        source_confirmation={
+            "balances_finalised": True,
+            "reconciliation_reference": f"{source_label} reconciliation",
         },
         preparation_profile={
             "ownership": {

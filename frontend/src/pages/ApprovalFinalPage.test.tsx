@@ -38,7 +38,6 @@ function props(engagementState: EngagementState) {
     onApprove: vi.fn(),
     onCreateExport: vi.fn(),
     onDownload: vi.fn(),
-    onGenerateMrl: vi.fn(),
     onOpenRemediation: vi.fn(),
     onReopen: vi.fn(),
     onReturn: vi.fn(),
@@ -55,7 +54,7 @@ function state(): EngagementState {
   return {
     entity: { constitution: "PARTNERSHIP", name: "Demo Entity" },
     export: { final_blockers: [], ready_for_draft: true, ready_for_final: false },
-    meta: { engagement_id: "engagement", entity_id: "entity", statement_basis: "ACTUAL", status: "DRAFT", tenant_id: "tenant" },
+    meta: { engagement_id: "engagement", entity_id: "entity", status: "DRAFT", tenant_id: "tenant" },
     workflow: { status: "DRAFT" },
   } as unknown as EngagementState;
 }

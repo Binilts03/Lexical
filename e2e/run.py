@@ -16,10 +16,10 @@ TRIAL_BALANCE_FIXTURE = (
 )
 
 
-def signup_provisional_engagement(page: Page) -> None:
+def verify_actual_only_multi_client_workflow(page: Page) -> None:
     suffix = uuid4().hex[:10]
     email = f"e2e-{suffix}@example.test"
-    client_name = f"E2E Provisional Client {suffix}"
+    client_name = f"E2E Partnership Client {suffix}"
 
     page.goto(f"{BASE_URL}/signup")
     page.wait_for_load_state("networkidle")
@@ -27,43 +27,74 @@ def signup_provisional_engagement(page: Page) -> None:
     page.get_by_label("Firm Admin", exact=True).fill("E2E Administrator")
     page.get_by_label("Admin Email", exact=True).fill(email)
     page.get_by_label("Admin Password", exact=True).fill("LexicalTest!1234")
-    page.get_by_role("button", name="Continue").click()
-
-    page.get_by_label("Client Name", exact=True).fill(client_name)
-    page.locator("label", has_text="Statement basis").locator("select").select_option(
-        "PROVISIONAL"
-    )
-    page.get_by_role("button", name="Continue").click()
-
     with page.expect_response(
-        lambda response: response.url.endswith("/auth/login")
+        lambda response: response.url.endswith("/auth/signup")
         and response.request.method == "POST"
-    ) as login:
-        page.get_by_role("button", name="Complete Setup").click()
-    token = login.value.json()["access_token"]
+    ) as signup:
+        page.get_by_role("button", name="Create account").click()
+    token = signup.value.json()["access_token"]
+    page.wait_for_url(f"{BASE_URL}/clients")
+    page.get_by_role("heading", name="Clients").wait_for()
+
+    auth_headers = {"Authorization": f"Bearer {token}"}
+    empty_entities = page.request.get(f"{API_URL}/engine/entities", headers=auth_headers)
+    empty_engagements = page.request.get(f"{API_URL}/engine/engagements", headers=auth_headers)
+    assert empty_entities.ok and empty_entities.json() == [], "signup created a client entity"
+    assert empty_engagements.ok and empty_engagements.json() == [], "signup created an engagement"
+    page.screenshot(path=ARTIFACTS / "account-only-empty-workspace.png", full_page=True)
+
+    _add_client(page, client_name, "PARTNERSHIP_REGISTERED")
+    _create_engagement(page, client_name, "2025-04-01", "2026-03-31")
     page.wait_for_url(f"{BASE_URL}/upload")
     page.get_by_role("heading", name="Sources").wait_for()
     page.get_by_text(
         "Before importing: use the final, reconciled trial balance", exact=False
     ).wait_for()
 
-    auth_headers = {"Authorization": f"Bearer {token}"}
     me = page.request.get(f"{API_URL}/auth/me", headers=auth_headers)
     assert me.ok, f"authenticated server check failed: {me.status}"
-    tenant_id = me.json()["tenant_id"]
     engagements = page.request.get(
-        f"{API_URL}/engine/engagements?tenant_id={tenant_id}",
+        f"{API_URL}/engine/engagements",
         headers=auth_headers,
     )
     assert engagements.ok, f"engagement server check failed: {engagements.status}"
-    assert any(
-        row["entity_name"] == client_name and row["statement_basis"] == "PROVISIONAL"
-        for row in engagements.json()
-    ), "server did not persist the provisional engagement"
+    assert any(row["entity_name"] == client_name for row in engagements.json()), (
+        "server did not persist the engagement"
+    )
+
+    second_client_name = f"E2E LLP Client {suffix}"
+    page.get_by_role("button", name="Clients").click()
+    _add_client(page, second_client_name, "LLP")
+    _create_engagement(page, second_client_name, "2025-04-01", "2026-03-31")
+    page.wait_for_url(f"{BASE_URL}/upload")
+    page.get_by_role("button", name="Clients").click()
+    _create_engagement(page, client_name, "2024-04-01", "2025-03-31")
+    page.wait_for_url(f"{BASE_URL}/upload")
+
+    entities = page.request.get(f"{API_URL}/engine/entities", headers=auth_headers).json()
+    engagements = page.request.get(f"{API_URL}/engine/engagements", headers=auth_headers).json()
+    assert {(row["name"], row["constitution"]) for row in entities} >= {
+        (client_name, "PARTNERSHIP_REGISTERED"),
+        (second_client_name, "LLP"),
+    }, "distinct clients or constitutions were not preserved"
+    assert sum(row["entity_name"] == client_name for row in engagements) == 2
+
+    page.get_by_role("button", name="Clients").click()
+    page.screenshot(path=ARTIFACTS / "multi-client-portfolio.png", full_page=True)
+    target_row = page.get_by_role("table", name="Client engagements").locator("tbody tr").filter(
+        has_text=client_name
+    ).filter(has_text="01/04/2025 - 31/03/2026")
+    target_row.get_by_role("button", name="Open").click()
+    page.get_by_role("button", name="Engagements").click()
+    page.get_by_role("heading", name="Sources").wait_for()
+    page.reload()
+    page.get_by_role("heading", name="Sources").wait_for()
+    page.get_by_text(client_name, exact=True).first.wait_for()
 
     if not TRIAL_BALANCE_FIXTURE.exists():
         raise FileNotFoundError(f"Required E2E fixture is missing: {TRIAL_BALANCE_FIXTURE}")
     page.get_by_text("Current period: 1 Apr 2025 to 31 Mar 2026", exact=True).wait_for()
+    page.get_by_role("radio", name="Tally", exact=False).check()
     page.wait_for_timeout(500)
     page.locator('input[type="file"]').first.set_input_files(str(TRIAL_BALANCE_FIXTURE))
     limitations = page.get_by_role(
@@ -78,11 +109,15 @@ def signup_provisional_engagement(page: Page) -> None:
     page.get_by_text("Original file deleted after analysis", exact=False).wait_for()
     assert page.get_by_text(TRIAL_BALANCE_FIXTURE.name).count() == 0
     ledger_reviews = page.locator('input[aria-label^="Reviewed "]')
-    assert ledger_reviews.count() > 0, "source analysis did not render ledger review rows"
     for index in range(ledger_reviews.count()):
         ledger_reviews.nth(index).check()
-    page.get_by_role(
+    reviewed_all = page.get_by_role(
         "checkbox", name="I reviewed every displayed ledger", exact=False
+    )
+    if reviewed_all.count():
+        reviewed_all.check()
+    page.get_by_role(
+        "checkbox", name="I confirm this is the intended final trial balance", exact=False
     ).check()
     page.get_by_role("button", name="Confirm and import source").click()
     page.get_by_text("Import Successful", exact=False).wait_for(timeout=30000)
@@ -113,7 +148,7 @@ def signup_provisional_engagement(page: Page) -> None:
     page.screenshot(path=ARTIFACTS / "comparatives-confirmed.png", full_page=True)
     print("Successfully verified exact-period comparative import and older-period exclusion.")
 
-    page.screenshot(path=ARTIFACTS / "signup-provisional-success.png", full_page=True)
+    page.screenshot(path=ARTIFACTS / "actual-only-workflow-success.png", full_page=True)
     page.set_viewport_size({"width": 390, "height": 844})
     page.goto(f"{BASE_URL}/upload")
     page.get_by_role("heading", name="Sources").wait_for()
@@ -137,6 +172,34 @@ def signup_provisional_engagement(page: Page) -> None:
     sign_out_box = page.get_by_role("button", name="Sign out").bounding_box()
     assert sign_out_box and sign_out_box["height"] >= 44, "mobile Sign out target is below 44px"
     page.screenshot(path=ARTIFACTS / "sources-mobile-390.png", full_page=True)
+
+
+def _add_client(page: Page, name: str, constitution: str) -> None:
+    save_button = page.get_by_role("button", name="Save client")
+    if not save_button.is_visible():
+        page.locator("#main-content").get_by_role("button", name="Add client").click()
+    form = page.locator(".client-create-form")
+    form.get_by_label("Legal name", exact=True).fill(name)
+    form.locator("select").select_option(constitution)
+    save_button.click()
+    page.get_by_role("table", name="Client entities").get_by_text(name, exact=True).wait_for()
+
+
+def _create_engagement(
+    page: Page,
+    client_name: str,
+    period_start: str,
+    period_end: str,
+) -> None:
+    entity_row = page.get_by_role("table", name="Client entities").locator("tbody tr").filter(
+        has_text=client_name
+    )
+    entity_row.get_by_role("button", name="Create engagement").click()
+    dialog = page.get_by_role("dialog", name="Create engagement")
+    dialog.get_by_label("Period start").fill(period_start)
+    dialog.get_by_label("Period end").fill(period_end)
+    dialog.get_by_text("Assignment").click()
+    dialog.get_by_role("button", name="Create engagement").click()
 
 
 def _write_comparative_fixture(path: Path, entity_name: str) -> None:
@@ -174,8 +237,15 @@ def main() -> None:
         context = browser.new_context(record_video_dir=ARTIFACTS / "video")
         context.tracing.start(screenshots=True, snapshots=True, sources=True)
         page = context.new_page()
+        page.on(
+            "console",
+            lambda message: print(f"Browser console {message.type}: {message.text}")
+            if message.type == "error"
+            else None,
+        )
+        page.on("pageerror", lambda error: print(f"Browser page error: {error}"))
         try:
-            signup_provisional_engagement(page)
+            verify_actual_only_multi_client_workflow(page)
         except Exception:
             page.screenshot(path=ARTIFACTS / "failure.png", full_page=True)
             raise

@@ -8,9 +8,9 @@
 
 ## Executive summary
 
-Lexical is a working multi-tenant CA workbench for preparing ICAI Guidance Note-aligned financial statements for non-corporate entities. The backend owns workflow state; the React frontend consumes it. The current product supports actual, provisional, and projected engagements, source-data ingestion, classification and note workflows, validation-gated XLSX/PDF exports, and Razorpay order-based subscription activation.
+Lexical is a working multi-tenant CA workbench for preparing ICAI Guidance Note-aligned financial statements for non-corporate entities. The backend owns workflow state; the React frontend consumes it. The current product supports finalized-balance engagements, ERP-neutral source-data ingestion, classification and note workflows, validation-gated XLSX/PDF exports, and Razorpay order-based subscription activation.
 
-The product was independently exercised through browser signup, provisional-engagement creation, two Razorpay checkout-load retries, payment-verification replay, expired-entitlement reporting, and statement-basis-aware roll-forward selection. GitHub CI passed backend tests, frontend tests/build, production Compose validation, and E2E after the billing and roll-forward corrections in [pull request #6](https://github.com/Binilts03/nce-fs-engine/pull/6) and the resulting [`main` workflow](https://github.com/Binilts03/nce-fs-engine/actions/runs/29249722753).
+The product has been independently exercised through account-only browser signup, distinct client and engagement creation, source analysis, engagement switching, and roll-forward selection. Earlier billing corrections remain documented in [pull request #6](https://github.com/Binilts03/nce-fs-engine/pull/6) and the resulting [`main` workflow](https://github.com/Binilts03/nce-fs-engine/actions/runs/29249722753).
 
 This is a credible engineering baseline, not a declaration that the product is ready for unsupervised public launch. Production secrets, infrastructure operations, live payment certification, financial-output acceptance, and support procedures still require human ownership.
 
@@ -20,7 +20,7 @@ Some infrastructure identifiers still contain the historical `nce_fs_engine` or 
 
 ### Identity and tenancy
 
-- Public firm/first-engagement signup and authenticated login.
+- Public firm-account signup, authenticated login, and separate client/engagement creation.
 - Short-lived access tokens, refresh-token sessions, logout revocation, and `/auth/me`.
 - Tenant-scoped users, clients, engagements, source data, workflow records, billing orders, and exports.
 - PostgreSQL row-level-security migrations for public-table lockdown.
@@ -28,7 +28,7 @@ Some infrastructure identifiers still contain the historical `nce_fs_engine` or 
 ### Engagement workflow
 
 - One client and financial year per engagement.
-- Statement basis stored separately as `ACTUAL`, `PROVISIONAL`, or `PROJECTED`.
+- Financial statements are prepared only from finalized, verified, and reconciled reporting-period balances.
 - Import, classification, user-data, draft-review, approval/return, validation override, roll-forward, and export flows.
 - Backend state remains authoritative; browser storage is session/selection convenience only.
 
@@ -44,17 +44,10 @@ Some infrastructure identifiers still contain the historical `nce_fs_engine` or 
 
 - ICAI workbook-based and generated XLSX/PDF output paths.
 - Balance Sheet, Statement of Profit and Loss, Cash Flow where applicable, and notes.
-- Draft/final output mode remains distinct from the actual/provisional/projected statement basis.
-- Basis labels and notices are included in generated filenames and statements.
+- Draft/final output mode controls review and release; there is no separate statement-basis product dimension.
 - Final generation is blocked when required validations are unresolved.
 
-Statement-basis semantics:
-
-- **Actual:** finalized balances for the completed reporting period.
-- **Provisional:** balances subject to finalization or year-end adjustment.
-- **Projected:** forecast balances based on supplied assumptions, not achieved results.
-
-Draft/final is an independent release dimension. Draft means reviewable and changeable; final means the required validations and approvals have completed. A final provisional or projected output does not become actual.
+Draft means reviewable and changeable; final means the required validations and approvals have completed.
 
 ### Billing
 
@@ -88,11 +81,10 @@ Read [ARCHITECTURE.md](ARCHITECTURE.md) before changing module boundaries. Read 
 
 1. Every business record is tenant-scoped and cross-tenant access is rejected server-side.
 2. Tenant IDs, engagement IDs, and other technical identifiers are not accountant-entered workflow fields.
-3. The backend owns engagement status, statement basis, import state, note readiness, blockers, review decisions, approval, entitlement, and export records.
-4. Actual/provisional/projected basis is not inferred from draft/final status.
-5. External uploads, Razorpay callbacks, and Zoho responses are trust boundaries and must be validated before state changes.
-6. Final outputs cannot bypass validation gates.
-7. Razorpay secrets remain server-side and all payment verification uses server-observed order data.
+3. The backend owns engagement status, source finalisation, import state, note readiness, blockers, review decisions, approval, entitlement, and export records.
+4. External uploads, Razorpay callbacks, and Zoho responses are trust boundaries and must be validated before state changes.
+5. Final outputs cannot bypass validation gates.
+6. Razorpay secrets remain server-side and all payment verification uses server-observed order data.
 
 ## Local development
 
@@ -128,9 +120,9 @@ docker compose -f docker-compose.prod.yml --env-file .env.production.example con
 
 Provision the browser once with `.venv/bin/python -m playwright install chromium` on Bash or `.\.venv\Scripts\python -m playwright install chromium` on PowerShell. A successful local startup returns `status: ok` from `http://127.0.0.1:8000/health` and loads the workbench at `http://127.0.0.1:5173`. The README contains log and teardown commands.
 
-For generated financial outputs, use [the output checklist](../.agents/skills/nce-fs-output-generation/references/output-checklist.md), inspect the workbook/PDF visually, and validate formulas, references, error cells, page breaks, labels, and statement-basis notices. A chartered-accountant reviewer owns financial-content sign-off; attach the reviewed files and validation evidence to the delivery PR or release record. Use the repository-scoped `nce-fs-output-generation`, `xlsx`, and `pdf` skills for that work.
+For generated financial outputs, use [the output checklist](../.agents/skills/nce-fs-output-generation/references/output-checklist.md), inspect the workbook/PDF visually, and validate formulas, references, error cells, page breaks, and labels. A chartered-accountant reviewer owns financial-content sign-off; attach the reviewed files and validation evidence to the delivery PR or release record. Use the repository-scoped `nce-fs-output-generation`, `xlsx`, and `pdf` skills for that work.
 
-The E2E journey requires a running app and creates a real provisional engagement. It verifies the authenticated server state rather than relying only on rendered text.
+The E2E journey requires a running app and creates actual-only engagements for multiple clients. It verifies authenticated server state rather than relying only on rendered text.
 
 ## Deployment and secrets
 
@@ -151,7 +143,7 @@ Required production ownership includes:
 
 ### Release blockers before public launch
 
-1. Complete financial-output acceptance with chartered-accountant reviewers against representative actual, provisional, and projected engagements.
+1. Complete financial-output acceptance with chartered-accountant reviewers against representative constitutions and reporting periods.
 2. Run Razorpay test-mode checkout and webhook scenarios using dashboard-generated events; confirm duplicate-event idempotency and entitlement state.
 3. Decide whether order-based fixed-duration access is sufficient. If true recurring billing is required, design the Razorpay Subscriptions API lifecycle before adding UI.
 4. Establish production backups, restore testing, alerting, and incident ownership.
@@ -199,7 +191,7 @@ Required production ownership includes:
 1. Read this document, the root README, `docs/ONBOARDING.md`, `CONTRIBUTING.md`, `AGENTS.md`, and `docs/ARCHITECTURE.md`.
 2. Copy `.env.example`, install dependencies, migrate a fresh PostgreSQL database, and start the stack.
 3. Run the complete verification contract unchanged.
-4. Create an actual, provisional, and projected engagement and inspect one output from each.
+4. Create engagements for multiple constitutions and reporting periods and inspect the generated outputs.
 5. Review the release blockers above with the product owner and assign named owners before changing scope.
 
 When implementation and documentation disagree, treat tested backend behavior and current migrations as the operational truth, then correct the documentation in the same change.

@@ -10,7 +10,7 @@
 
 - Keep backend state authoritative and tenant-scoped.
 - Validate uploads, OAuth responses, payment callbacks, and all cross-tenant access at the boundary.
-- Keep actual, provisional, and projected statement basis independent from draft/final status.
+- Prepare financial statements only from finalized reporting-period balances; draft/final controls review and release status.
 - Do not bypass export blockers or weaken a test merely to make CI pass.
 - Do not commit credentials, customer data, generated exports, browser traces, caches, or local environment files.
 - Add the smallest regression test that fails before the fix and passes after it.

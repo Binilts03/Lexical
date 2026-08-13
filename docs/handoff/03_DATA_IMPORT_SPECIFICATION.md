@@ -6,17 +6,17 @@
 
 ## 1. Overview
 
-The system accepts source accounting data through four import adapters. The PRIMARY format is ordinary Tally XML exported from standard TallyPrime reports or collections. Optional enriched input is Tally NCE XML when the client has that add-on available. Secondary formats are Excel and CSV trial balance.
+The system accepts source accounting data through ERP-neutral entry points for Tally, Zoho Books, and Excel. Tally accepts ordinary XML exported from standard TallyPrime reports or collections and optional enriched NCE XML. Zoho Books uses the connected OAuth import. Excel accepts a structured trial balance; CSV remains an API-supported tabular adapter.
 
 **Critical preprocessing notice** (display before every import):
 > All year-end adjustments must be posted and all ledger balances verified in your ERP before exporting. The engine does not correct or adjust accounting entries — it prepares financial statements from the data as provided.
 
 ---
 
-## 2. PRIMARY FORMAT: Tally XML Export
+## 2. Tally XML Export
 
 ### 2.1 Background
-Most Tally users can export XML from ordinary TallyPrime reports or XML collection/object requests. This path must be treated as primary because the NCE add-on export is not available in many client installations.
+Most Tally users can export XML from ordinary TallyPrime reports or XML collection/object requests. This is one supported accounting-source path; the NCE add-on export is not available in many client installations.
 
 The system must parse ordinary Tally XML natively before considering add-on formats.
 
@@ -146,15 +146,21 @@ FOR each LEDGER in TB_CY:
 If Trade Payables and Trade Receivables are exported bill-wise:
 - The system extracts outstanding balances per party
 - For Trade Receivables (Note 16): Bills are categorised as < 6 months or > 6 months overdue
-- For Trade Payables (Note 9): The MSME supplier flag is NOT available in Tally export — this MUST be manually entered by the user (see Section 7 below)
+- For Trade Payables (Note 9): The MSME supplier flag is NOT available in Tally export — this MUST be manually entered by the user (see Section 8 below)
 
 ---
 
-## 3. SECONDARY FORMAT: Excel Trial Balance
+## 3. Zoho Books Connected Import
 
-This format is for non-Tally users or when a usable Tally XML export is not available.
+Zoho Books is a first-class current-period source alongside Tally and Excel. The user authorizes the selected Zoho Books organisation and supplies the callback authorization code; Lexical exchanges the code, pulls the available chart of accounts, invoices, bills, contacts, opening-balance metadata, and fixed-asset references, then persists normalized source lineage through the same engagement-state pipeline used by file imports.
 
-### 3.1 Required Column Structure (Exact Headers — Case Insensitive)
+The supported path is a one-shot connected import. Long-lived token storage and recurring synchronization are not implemented, so the UI must not imply that the engagement remains continuously connected. Provider-specific fields are shown only after the user selects Zoho Books. The import must enforce the selected engagement's reporting period and tenant boundary, and it must surface incomplete or ambiguous provider data for review rather than inventing balances.
+
+## 4. Excel Trial Balance
+
+This format is for users whose finalized trial balance is available as a structured workbook, regardless of the accounting system used.
+
+### 4.1 Required Column Structure (Exact Headers — Case Insensitive)
 
 The system must accept Excel files where the trial balance sheet contains these columns:
 
@@ -171,7 +177,7 @@ The system must accept Excel files where the trial balance sheet contains these 
 
 *At least one of Debit+Credit OR Closing Balance is required.
 
-### 3.2 Excel File Validation Rules
+### 4.2 Excel File Validation Rules
 
 Before parsing:
 1. Confirm total debit = total credit (if Debit/Credit columns used). If unequal, block import and show the difference.
@@ -180,7 +186,7 @@ Before parsing:
 4. Handle merged cells: unmerge and propagate values downward
 5. Strip leading/trailing spaces from ledger names
 
-### 3.3 Handling Debit/Credit Ambiguity
+### 4.3 Handling Debit/Credit Ambiguity
 
 When only a single "Amount" or "Balance" column exists with Dr/Cr indicator:
 - Dr amounts → treated as debit (assets, expenses)
@@ -189,11 +195,11 @@ When only a single "Amount" or "Balance" column exists with Dr/Cr indicator:
 When signed single column:
 - Assume user convention must be stated. Show a configuration prompt: "In your trial balance, positive values represent: [Debit balances] [Credit balances]"
 
-### 3.4 Supported Excel Formats
+### 4.4 Supported Excel Formats
 - `.xlsx` only in the first safe release
 - `.xlsm`, `.xls`, `.csv`, and `.ods` are rejected rather than converted server-side
 
-### 3.5 Multi-Sheet Excel Files
+### 4.5 Multi-Sheet Excel Files
 
 If the uploaded file has multiple sheets:
 1. Show the user a sheet selector
@@ -202,22 +208,22 @@ If the uploaded file has multiple sheets:
 
 ---
 
-## 4. DEFERRED FORMAT: CSV Trial Balance
+## 5. Deferred Format: CSV Trial Balance
 
 CSV trial-balance import is not exposed by Source Analysis in this release. Add it only after the same ephemeral-stream, sign-convention, bounds, review, and no-retention controls are implemented and tested.
 
 ---
 
-## 5. Prior Year Data Import
+## 6. Prior Year Data Import
 
-### 5.1 Source Options (user chooses)
+### 6.1 Source Options (user chooses)
 1. **Previous financial statements `.xlsx`:** select only the exact immediately preceding period after entity, unit, mapping, and arithmetic checks
 2. **PDF (roadmap):** all previous-statement PDFs currently fail closed before the request body is read. Born-digital parsing and scanned-PDF OCR remain disabled until an isolated, no-retention benchmark proves exact-period, table, sign, unit, completeness, and accounting-reconciliation safety.
 3. **Prior engagement in system:** pull from the same entity's exact approved predecessor engagement
 4. **Manual entry:** user enters comparative figures with an audit trail
 5. **First financial statements:** nil comparatives after an explicit first-year declaration
 
-### 5.2 Validation of Prior Year Data
+### 6.2 Validation of Prior Year Data
 - Derive the expected comparative period from the authoritative engagement dates. For FY 2025-26, accept only 1 April 2024 to 31 March 2025 and discard all FY 2023-24 amounts before candidate extraction.
 - Missing, conflicting, duplicate, or ambiguous expected-period evidence is a hard block; filename, column order, and “latest” labels are never period evidence.
 - The preparer must confirm the exact dates and may edit each proposed amount only with a reason. A different assigned reviewer must approve the immutable version before final export.
@@ -229,15 +235,15 @@ All source analysis uses an authenticated raw request stream. Original bytes, fi
 
 ---
 
-## 6. Ledger Classification Engine
+## 7. Ledger Classification Engine
 
-### 6.1 Classification Inputs (in priority order)
+### 7.1 Classification Inputs (in priority order)
 1. Prior-year confirmed mapping for the same ledger name (highest priority)
-2. Tally parent group → standard ICAI head mapping table (below)
+2. Provider evidence: Tally parent group or Zoho Books account type
 3. Ledger name keyword analysis (fallback)
 4. User manual classification (always overrides above)
 
-### 6.2 Standard Tally Group → ICAI Note Mapping Table
+### 7.2 Standard Tally Group → ICAI Note Mapping Table
 
 | Tally Parent Group | ICAI Note | Sub-classification |
 |-------------------|-----------|-------------------|
@@ -277,7 +283,7 @@ All source analysis uses an authenticated raw request stream. Original bytes, fi
 | Miscellaneous Expenses (Asset) | Note 18 | Other current assets |
 | Profit & Loss A/c | Note 4 (Undistributed Surplus) | — |
 
-### 6.3 Ambiguous Ledger Handling
+### 7.3 Ambiguous Ledger Handling
 
 Ledgers that cannot be confidently classified are flagged with:
 - Confidence level: LOW
@@ -287,7 +293,7 @@ Ledgers that cannot be confidently classified are flagged with:
 
 The system MUST NOT discard or ignore any ledger. Every rupee from the trial balance must appear somewhere in the financial statements.
 
-### 6.4 Classification Review Screen
+### 7.4 Classification Review Screen
 
 Shows all ledgers with:
 - Source ledger name
@@ -303,7 +309,7 @@ Filters available:
 - Show by note
 - Show by group
 
-### 6.5 Bifurcation Requirements
+### 7.5 Bifurcation Requirements
 
 Some ledgers require splitting into Current and Non-Current portions:
 - Long-term borrowings: Term loans may have current maturity portions that go to "Current maturities of long-term debt" (Note 10)
@@ -312,11 +318,11 @@ Some ledgers require splitting into Current and Non-Current portions:
 
 ---
 
-## 7. MSME Trade Payables Data (Mandatory Manual Input)
+## 8. MSME Trade Payables Data (Mandatory Manual Input)
 
-The MSMED Act disclosure (Note 9) requires information about amounts due to MSME suppliers. This data is NOT available in any ERP export. The user must provide it.
+The MSMED Act disclosure (Note 9) requires information about amounts due to MSME suppliers. A source system may provide supplier markers, but they are supporting evidence only; the user must confirm the disclosure amounts.
 
-### 7.1 MSME Supplier Input Method
+### 8.1 MSME Supplier Input Method
 
 Present a structured checklist with these fields:
 1. Total principal outstanding to MSME suppliers (₹)
@@ -330,11 +336,11 @@ If the user has no MSME trade payables: checkbox "No amounts due to MSME supplie
 
 ---
 
-## 8. Depreciation Schedule Data Collection
+## 9. Depreciation Schedule Data Collection
 
 The system does NOT calculate depreciation. It collects the data needed to present the depreciation schedule (Note 11) and reconcile to the trial balance.
 
-### 8.1 Fixed Asset Register Data
+### 9.1 Fixed Asset Register Data
 
 For each asset class (Land, Buildings, Plant & Equipment, Office Equipment, Furniture & Fixtures, Vehicles, Others):
 
@@ -354,24 +360,24 @@ For each asset class (Land, Buildings, Plant & Equipment, Office Equipment, Furn
 - Current year closing net block (auto-calculated: Gross Block Closing - Accumulated Depn Closing)
 - Prior year closing net block (from roll-forward or user entry)
 
-### 8.2 Source of Opening Figures
+### 9.2 Source of Opening Figures
 - **Year 2+:** Opening figures roll-forward from prior year engagement's Note 11
 - **Year 1:** User enters opening figures manually
 - **Validation:** Sum of all asset classes' net block closing = Balance Sheet PPE line item. If mismatch → validation error.
 
-### 8.3 CWIP and Intangibles Under Development
+### 9.3 CWIP and Intangibles Under Development
 Separate schedules with:
 - Opening balance
 - Additions during year
 - Capitalized during year
 - Closing balance
 
-### 8.4 Intangible Assets
+### 9.4 Intangible Assets
 Same structure as tangible assets, but using amortization instead of depreciation. Asset classes: Goodwill, Brands/Trademarks, Computer Software, Mining Rights, Masthead/Publishing Title, Copyrights/Patents, Recipes/Formulae/Models/Designs, Licenses/Franchise, Others.
 
 ---
 
-## 9. Import Error Handling
+## 10. Import Error Handling
 
 | Error Type | Severity | Behavior |
 |------------|----------|----------|

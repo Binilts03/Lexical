@@ -162,15 +162,17 @@ export function App() {
       return;
     }
     if (accessToken && route.publicPage) {
-      replaceRoute(stagePaths["Data Ingestion"]);
-      setRoute({ publicPage: null, section: "engagements", stage: "Data Ingestion" });
+      const nextPath = activeClient ? stagePaths["Data Ingestion"] : sectionPaths.dashboard;
+      replaceRoute(nextPath);
+      setRoute({ publicPage: null, section: activeClient ? "engagements" : "dashboard", stage: "Data Ingestion" });
       return;
     }
     if (accessToken && !isKnownPath(window.location.pathname)) {
-      replaceRoute(stagePaths["Data Ingestion"]);
-      setRoute({ publicPage: null, section: "engagements", stage: "Data Ingestion" });
+      const nextPath = activeClient ? stagePaths["Data Ingestion"] : sectionPaths.dashboard;
+      replaceRoute(nextPath);
+      setRoute({ publicPage: null, section: activeClient ? "engagements" : "dashboard", stage: "Data Ingestion" });
     }
-  }, [accessToken, route.publicPage, sessionChecked]);
+  }, [accessToken, activeClient, route.publicPage, sessionChecked]);
 
   useEffect(() => {
     if (!csrfToken) {
@@ -238,7 +240,14 @@ export function App() {
       adoptLoadedEngagementState(nextState);
       setPriorCandidates(candidates);
       setWorkflowEvents(events);
+    } else {
+      localStorage.removeItem("nce.selectedEngagementId");
+      setSelectedEngagementId("");
+      setState(null);
+      setPriorCandidates([]);
+      setWorkflowEvents([]);
     }
+    return nextClients;
   }
 
   async function run(scope: Feedback["scope"], label: string, action: () => Promise<void>) {
@@ -259,84 +268,35 @@ export function App() {
   }
 
   async function createClientEngagement() {
-    await run("client", "Create client engagement", async () => {
-      const tenantId = firm.tenantId || (await new EngineApi(clientConfig(null, firm, accessToken, csrfToken, onTokensRefreshed, clearSession)).createTenant(firm.firmName)).tenant_id;
-      const adminApi = new EngineApi(clientConfig(null, { ...firm, tenantId }, accessToken, csrfToken, onTokensRefreshed, clearSession));
-      const adminId =
-        firm.userId ||
-        (
-          await adminApi.createUser({
-            email: firm.adminEmail,
-            name: firm.adminName,
-            password: firm.adminPassword,
-            role: "firm_admin",
-            tenant_id: tenantId,
-          })
-        ).user_id;
-      const tokenResponse = accessToken ? null : await adminApi.login(firm.adminEmail, firm.adminPassword);
-      const nextAccessToken = tokenResponse?.access_token ?? accessToken;
-      const nextCsrfToken = tokenResponse?.csrf_token ?? csrfToken;
-      if (tokenResponse) {
-        setAccessToken(tokenResponse.access_token);
-        setCsrfToken(tokenResponse.csrf_token);
-      }
-      const scopedApi = new EngineApi({
-        accessToken: nextAccessToken,
-        apiBaseUrl,
-        currentUserId: adminId,
-        engagementId: "",
-        onAuthCleared: clearSession,
-        onTokensRefreshed,
-        csrfToken: nextCsrfToken,
-        tenantId,
-      });
+    return run("client", "Create engagement", async () => {
+      if (!firm.tenantId || !firm.userId || !accessToken) throw new Error("Sign in before creating an engagement.");
+      const scopedApi = new EngineApi(clientConfig(null, firm, accessToken, csrfToken, onTokensRefreshed, clearSession));
       const currentUser = {
         name: firm.adminName || firm.adminEmail || "Signed-in user",
-        user_id: adminId,
+        user_id: firm.userId,
       };
-      const reviewer = teamForm.reviewerRequired
-        ? teamForm.reviewerId
-          ? users.find((user) => user.user_id === teamForm.reviewerId) ?? null
-          : await scopedApi.createUser({
-            email: teamForm.reviewerEmail,
-            name: teamForm.reviewerName,
-            password: teamForm.reviewerPassword,
-            role: "reviewer",
-          })
-        : null;
-      const entity = clientForm.entityId
-        ? entities.find((item) => item.entity_id === clientForm.entityId)
-        : await scopedApi.createEntity({
-            address: clientForm.address || undefined,
-            constitution: clientForm.constitution,
-            name: clientForm.clientName,
-            nature_of_business: clientForm.natureOfBusiness || undefined,
-            pan: clientForm.pan || undefined,
-          });
+      const reviewer = teamForm.reviewerId ? users.find((user) => user.user_id === teamForm.reviewerId) ?? null : null;
+      if (teamForm.reviewerRequired && !reviewer) throw new Error("Select an existing reviewer.");
+      const entity = entities.find((item) => item.entity_id === clientForm.entityId);
       if (!entity) throw new Error("Select a valid client entity.");
+      const processor = users.find((user) => user.user_id === teamForm.processorId) ?? currentUser;
       const engagement = await scopedApi.createEngagement({
         entity_id: entity.entity_id,
         period_end: clientForm.periodEnd,
         period_start: clientForm.periodStart,
-        statement_basis: clientForm.statementBasis,
-      });
-      const engagementApi = new EngineApi({
-        accessToken: nextAccessToken,
-        apiBaseUrl,
-        currentUserId: adminId,
-        engagementId: engagement.engagement_id,
-        onAuthCleared: clearSession,
-        onTokensRefreshed,
-        csrfToken: nextCsrfToken,
-        tenantId,
-      });
-      const processor = users.find((user) => user.user_id === teamForm.processorId) ?? currentUser;
-      await engagementApi.assignEngagement({
-        comment: reviewer ? "Initial processor and reviewer assignment from frontend setup." : "Initial processor assignment from frontend setup.",
         processor_id: processor.user_id,
         ...(reviewer ? { reviewer_id: reviewer.user_id } : {}),
       });
-      const nextFirm = { ...firm, adminPassword: "", role: "firm_admin", tenantId, userId: adminId };
+      const engagementApi = new EngineApi({
+        accessToken,
+        apiBaseUrl,
+        currentUserId: firm.userId,
+        engagementId: engagement.engagement_id,
+        onAuthCleared: clearSession,
+        onTokensRefreshed,
+        csrfToken,
+        tenantId: firm.tenantId,
+      });
       const nextClient: ClientEngagement = {
         clientName: entity.name,
         constitution: entity.constitution,
@@ -346,15 +306,12 @@ export function App() {
         periodStart: engagement.period_start,
         processorId: processor.user_id,
         processorName: processor.name,
-        reviewerId: reviewer?.user_id,
-        reviewerName: reviewer?.name ?? "",
-        statementBasis: engagement.statement_basis,
-        tenantId,
-        userId: adminId,
+        reviewerId: reviewer?.user_id ?? (firm.role === "reviewer" ? firm.userId : undefined),
+        reviewerName: reviewer?.name ?? (firm.role === "reviewer" ? currentUser.name : ""),
+        tenantId: firm.tenantId,
+        userId: firm.userId,
       };
       const nextClients = [nextClient, ...clients.filter((client) => client.engagementId !== nextClient.engagementId)];
-      persistFirm(nextFirm);
-      setFirm(nextFirm);
       setBilling(await engagementApi.getBillingStatus());
       setClients(nextClients);
       setSelectedEngagementId(nextClient.engagementId);
@@ -362,7 +319,7 @@ export function App() {
       setClientForm(defaultClientForm);
       setTeamForm(defaultTeamForm);
       await Promise.all([
-        refreshEngagements(engagementApi, tenantId, adminId),
+        refreshEngagements(engagementApi, firm.tenantId, firm.userId),
         refreshFirmResources(engagementApi),
       ]);
       adoptLoadedEngagementState(await engagementApi.getState());
@@ -373,6 +330,13 @@ export function App() {
     });
   }
 
+  async function createClientEntity(payload: { address?: string; constitution: string; name: string; nature_of_business?: string; pan?: string }) {
+    return run("client", "Add client", async () => {
+      await api.createEntity(payload);
+      await refreshFirmResources();
+    });
+  }
+
   async function signIn() {
     await run("client", "Sign in", async () => {
       if (!authForm.email.trim() || !authForm.password) throw new Error("Email and password are required.");
@@ -380,10 +344,28 @@ export function App() {
       const tokens = await authApi.login(authForm.email.trim(), authForm.password);
       setAccessToken(tokens.access_token);
       setCsrfToken(tokens.csrf_token);
-      await restoreSession(tokens.access_token, tokens.csrf_token);
+      const nextClients = await restoreSession(tokens.access_token, tokens.csrf_token);
       setAuthForm({ email: "", password: "" });
-      setRoute({ publicPage: null, section: "engagements", stage: "Data Ingestion" });
-      pushRoute(stagePaths["Data Ingestion"]);
+      const section = nextClients.length ? "engagements" : "dashboard";
+      setRoute({ publicPage: null, section, stage: "Data Ingestion" });
+      pushRoute(nextClients.length ? stagePaths["Data Ingestion"] : sectionPaths.dashboard);
+    });
+  }
+
+  async function signUp() {
+    await run("client", "Create account", async () => {
+      const authApi = new EngineApi(clientConfig(null, firm, "", "", onTokensRefreshed, clearSession));
+      const tokens = await authApi.signup({
+        admin_name: firm.adminName.trim(),
+        email: firm.adminEmail.trim(),
+        firm_name: firm.firmName.trim(),
+        password: firm.adminPassword,
+      });
+      setAccessToken(tokens.access_token);
+      setCsrfToken(tokens.csrf_token);
+      await restoreSession(tokens.access_token, tokens.csrf_token);
+      setRoute({ publicPage: null, section: "clients", stage: "Data Ingestion" });
+      pushRoute(sectionPaths.clients);
     });
   }
 
@@ -425,7 +407,6 @@ export function App() {
       processorName: engagement.assigned_processor_name ?? "",
       reviewerId: engagement.assigned_reviewer_id ?? undefined,
       reviewerName: engagement.assigned_reviewer_name ?? "",
-      statementBasis: engagement.statement_basis,
       status: engagement.status,
       tenantId,
       userId,
@@ -727,15 +708,6 @@ export function App() {
     });
   }
 
-  async function generateMrl() {
-    await run("Approval & Final", "Generate MRL", async () => {
-      downloadTextFile(
-        "management-representation-letter.txt",
-        await api.generateMrl(),
-      );
-    });
-  }
-
   async function approveClassification(ledgerId: string, reason: string) {
     await run("client", "Approve classification", async () => {
       await api.approveClassification(ledgerId, reason);
@@ -852,11 +824,9 @@ export function App() {
       <AuthPage
         authForm={authForm}
         busy={busy}
-        clientForm={clientForm}
         error={feedback?.scope === "client" ? feedback.message : null}
         firm={firm}
         mode={route.publicPage === "signup" ? "signup" : "login"}
-        onCreateClient={createClientEngagement}
         onOpenLogin={() => {
           setRoute(routeFromPath("/login"));
           pushRoute("/login");
@@ -866,11 +836,9 @@ export function App() {
           pushRoute("/signup");
         }}
         onSignIn={signIn}
+        onSignUp={signUp}
         setAuthForm={setAuthForm}
-        setClientForm={setClientForm}
         setFirm={setFirm}
-        setTeamForm={setTeamForm}
-        teamForm={teamForm}
       />
     );
   }
@@ -897,6 +865,7 @@ export function App() {
         billing={billing}
         busy={busy}
         canPrepare={canPrepare}
+        canManageClients={firm.role === "firm_admin"}
         canReview={canReview}
         classificationReviewCount={classificationReviewCount}
         clientForm={clientForm}
@@ -909,6 +878,7 @@ export function App() {
         onArchiveEngagement={archiveEngagement}
         onRestoreEngagement={restoreEngagement}
         onCreateClient={createClientEngagement}
+        onCreateEntity={createClientEntity}
         onCreateTeamUser={createTeamUser}
         onApproveClassification={approveClassification}
         onOpenManualIssue={openManualIssue}
@@ -927,7 +897,6 @@ export function App() {
         validationIssueCount={validationIssueCount}
         runStatus={status}
         setClientForm={setClientForm}
-        setFirm={setFirm}
         setTeamForm={setTeamForm}
         showRunError={Boolean(feedback)}
         state={state}
@@ -1030,7 +999,6 @@ export function App() {
             onDownload={() => run("Approval & Final", "Download output", async () => {
               if (lastExport) downloadBlobFile(lastExport.file_name, await api.downloadExport(lastExport.export_id));
             })}
-            onGenerateMrl={generateMrl}
             onOpenRemediation={openRemediation}
             onReopen={reopenExportedEngagement}
             onReturn={() =>
@@ -1112,10 +1080,6 @@ function emptyZohoForm(): ZohoForm {
 
 function sameDraft(left: unknown, right: unknown) {
   return JSON.stringify(left) === JSON.stringify(right);
-}
-
-function downloadTextFile(fileName: string, content: string) {
-  downloadBlobFile(fileName, new Blob([content], { type: "text/plain;charset=utf-8" }));
 }
 
 function downloadBlobFile(fileName: string, content: Blob) {

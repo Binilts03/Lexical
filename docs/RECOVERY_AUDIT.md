@@ -681,7 +681,7 @@ TallyPrime now has an NCE financial statement add-on workflow: export Tally XML,
 100. Backend workbench contract is documented for the deferred frontend rebuild:
    - Added `docs/BACKEND_WORKBENCH_CONTRACT.md` covering setup, source package, diagnostics, classification review, note schedules, validation center, output preview, release controls, and roll-forward.
    - The contract documents exact API surfaces, canonical state fields, role permissions, blocker behavior, and disabled export states.
-   - The contract explicitly preserves ordinary Tally XML as the primary source path, Tally NCE XML as enriched optional input, Zoho as a one-shot connected adapter, and AI reviewer work as deferred/non-authoritative.
+   - The current contract presents Tally, Zoho Books, and Excel as equal source entry points; Tally NCE XML remains enriched optional input, Zoho remains a one-shot connected adapter, and AI reviewer work remains deferred/non-authoritative.
 
 ## Next Recovery Loop
 

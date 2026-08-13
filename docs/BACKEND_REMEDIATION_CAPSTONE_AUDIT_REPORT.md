@@ -45,6 +45,11 @@ composite FK rewrites, no real RLS policies.
 
 ## 3. Database Schema Verdict
 
+**Superseded accounting-basis note (2026-08-13):** Lexical now prepares financial statements
+from finalized actual balances only. Migration `20260813_0011` deletes non-actual engagements and
+their dependent data, removes the persistence column and enum, and replaces the actual-only
+finalisation payload with `source_confirmation`.
+
 **Matches requirements after remediation.** Corrective migration `0006` added: `users.role` NOT
 NULL with backfill; hot-path indexes (`entity_id`, `engagement_id`, `tenant_id` composites);
 `ix_refresh_token_sessions_user_active` (partial) in both migration and ORM. Migration `0007`
@@ -130,7 +135,8 @@ balance sheet asks for prior-year figures (per the schema's PY data-entry contra
 35. Hot-path indexes (0006 + ORM).
 36. `ix_refresh_token_sessions_user_active` in ORM.
 37. Session engine hardened for Supabase pooler.
-38. `statement_basis` single source of truth.
+38. Accounting-basis selector removed by `20260813_0011`; finalized-source confirmation is now
+    the only preparation gate.
 39. Partial unique index deduping active ingestion jobs.
 
 **Phase 5 — payload truth & tests**

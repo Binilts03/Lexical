@@ -40,12 +40,6 @@ class EngagementStatus(StrEnum):
     EXPORTED = "EXPORTED"
 
 
-class StatementBasis(StrEnum):
-    ACTUAL = "ACTUAL"
-    PROVISIONAL = "PROVISIONAL"
-    PROJECTED = "PROJECTED"
-
-
 class SourceChannel(StrEnum):
     TALLY_XML = "TALLY_XML"
     TALLY_NCE_XML = "TALLY_NCE_XML"
@@ -131,7 +125,10 @@ class Tenant(Base):
 
 class User(Base):
     __tablename__ = "users"
-    __table_args__ = (UniqueConstraint("tenant_id", "email", name="uq_users_tenant_email"),)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "email", name="uq_users_tenant_email"),
+        Index("uq_users_email", "email", unique=True),
+    )
 
     user_id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.tenant_id"), nullable=False)
@@ -183,8 +180,7 @@ class Engagement(Base):
             "entity_id",
             "period_start",
             "period_end",
-            "statement_basis",
-            name="uq_engagements_tenant_entity_period_basis",
+            name="uq_engagements_tenant_entity_period",
         ),
         Index("ix_engagements_tenant_id", "tenant_id"),
     )
@@ -196,12 +192,6 @@ class Engagement(Base):
     period_end: Mapped[date] = mapped_column(Date, nullable=False)
     comparative_period_start: Mapped[date | None] = mapped_column(Date)
     comparative_period_end: Mapped[date | None] = mapped_column(Date)
-    statement_basis: Mapped[StatementBasis] = mapped_column(
-        Enum(StatementBasis, values_callable=lambda bases: [basis.value for basis in bases]),
-        nullable=False,
-        default=StatementBasis.ACTUAL,
-        server_default="ACTUAL",
-    )
     status: Mapped[EngagementStatus] = mapped_column(
         Enum(EngagementStatus),
         nullable=False,

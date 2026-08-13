@@ -4,7 +4,7 @@ from copy import deepcopy
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import case, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.application.engagement_state import build_engagement_state
@@ -69,7 +69,6 @@ def list_prior_engagement_candidates(
         )
         .order_by(
             Engagement.period_end.desc(),
-            case((Engagement.statement_basis == current.statement_basis, 0), else_=1),
             Engagement.created_at.desc(),
             Engagement.engagement_id,
         )
@@ -79,7 +78,6 @@ def list_prior_engagement_candidates(
             "engagement_id": str(row.engagement_id),
             "period_start": row.period_start.isoformat(),
             "period_end": row.period_end.isoformat(),
-            "statement_basis": row.statement_basis.value,
             "status": row.status.value,
             "is_recommended": index == 0,
         }

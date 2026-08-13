@@ -33,7 +33,6 @@ from app.persistence.models import (
     NormalizedLedger,
     RawIngestion,
     SourceChannel,
-    StatementBasis,
     Tenant,
     User,
 )
@@ -59,10 +58,6 @@ def _stub_pdf_converter(monkeypatch) -> list[bytes]:
 def test_export_api_generates_downloadable_draft_xlsx_with_validation_sheets() -> None:
     session = _session()
     tenant_id, user, engagement_id = _seed_exportable_engagement(session)
-    engagement = session.get(Engagement, engagement_id)
-    assert engagement is not None
-    engagement.statement_basis = StatementBasis.PROJECTED
-    session.commit()
     access_token = create_access_token(user)
     storage = InMemoryObjectStorage()
 
@@ -98,7 +93,7 @@ def test_export_api_generates_downloadable_draft_xlsx_with_validation_sheets() -
     assert response.status_code == 201
     assert payload["status"] == "GENERATED"
     assert payload["export_format"] == "XLSX"
-    assert "_PROJECTED_DRAFT.xlsx" in payload["file_name"]
+    assert "_DRAFT.xlsx" in payload["file_name"]
     assert payload["object_key"] in storage.objects
     assert len(payload["sha256_hex"]) == 64
     assert len(payload["canonical_state_sha256"]) == 64
@@ -143,14 +138,13 @@ def test_export_api_generates_downloadable_draft_xlsx_with_validation_sheets() -
     assert workbook["Validation Gates"].sheet_state == "hidden"
     assert all(sheet.oddHeader.center.text == "DRAFT" for sheet in workbook.worksheets)
     assert all("DRAFT" in str(sheet.oddFooter.center.text) for sheet in workbook.worksheets)
-    assert workbook["Note"]["A1"].value == "Projected Financial Statements for Non-Corporate Entity"
-    assert workbook["Note"]["B9"].value == "Working draft generated in Lexical"
-    assert "Important Notice to Preparers" in str(workbook["Note"]["B11"].value)
-    assert "actual results may differ materially" in str(workbook["Note"]["B12"].value)
-    assert workbook["Balance Sheet"]["A2"].value.startswith("Projected Balance Sheet")
-    assert workbook["Statement of P&L"]["A2"].value.startswith(
-        "Projected Statement of Profit and Loss"
+    assert (
+        workbook["Note"]["A1"].value == "Illustrative Financial Statements for Non-Corporate Entity"
     )
+    assert workbook["Note"]["B8"].value == "Working draft generated in Lexical"
+    assert "Important Notice to Preparers" in str(workbook["Note"]["B11"].value)
+    assert workbook["Balance Sheet"]["A2"].value.startswith("Balance Sheet")
+    assert workbook["Statement of P&L"]["A2"].value.startswith("Statement of Profit and Loss")
     assert workbook["Note 1 to 3"]["A5"].value == "Note - 1 Brief about the entity"
     assert workbook["Note 1 to 3"]["A7"].value == "Note - 2 Significant Accounting Policies"
     note_1_to_3_values = [
@@ -175,57 +169,6 @@ def test_export_api_generates_downloadable_draft_xlsx_with_validation_sheets() -
     assert workbook["Statement of P&L"]["D44"].value == "=D38+D42"
     assert workbook["Classification Review"]["A3"].value == "Capital Account"
     assert workbook["Validation Gates"]["B3"].value == "PASS"
-
-
-def test_export_api_generates_management_representation_letter_from_state() -> None:
-    session = _session()
-    tenant_id, user, engagement_id = _seed_exportable_engagement(session)
-    access_token = create_access_token(user)
-    state = session.get(EngagementStateRecord, engagement_id)
-    assert state is not None
-    notes_json = dict(state.notes_json or {})
-    schedules = dict(notes_json.get("schedules", {}))
-    schedules["note_15"] = {
-        "inventory_breakup": {"categories": {"finished_goods": {"current_year": 25000}}}
-    }
-    schedules["note_28"] = {
-        "related_party_details": {
-            "applicable": True,
-            "parties": [{"name": "Ram Kumar", "relationship": "Proprietor"}],
-            "transactions": [{"party_name": "Ram Kumar", "amount_cy": 5000}],
-        }
-    }
-    notes_json["schedules"] = schedules
-    state.notes_json = notes_json
-    session.commit()
-
-    def override_session() -> Iterator[Session]:
-        yield session
-
-    app.dependency_overrides[get_session] = override_session
-    try:
-        client = TestClient(app)
-        response = client.get(
-            f"/engine/engagements/{engagement_id}/management-representation-letter",
-            headers={"Authorization": f"Bearer {access_token}"},
-            params={"tenant_id": str(tenant_id)},
-        )
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 200
-    body = response.text
-    assert "Management Representation Letter" in body
-    assert "inventory" in body.lower()
-    assert "cash and bank balances" in body.lower()
-    assert "related party" in body.lower()
-    assert "subsequent events" in body.lower()
-    assert "fraud" in body.lower()
-    assert "going concern" in body.lower()
-    assert "litigation and claims" in body.lower()
-    assert "management signatory" in body.lower()
-    assert "\n\n\n" not in body
-    assert "independent auditor" not in body.lower()
 
 
 def test_balance_sheet_uses_split_previous_year_note_totals() -> None:
@@ -1708,19 +1651,14 @@ def _seed_exportable_engagement(
             as22_deferred_tax_exemption_availed=False,
             cash_flow_included=False,
             notes_json={
-                "basis_details": {
-                    "actual": {"balances_finalised": True},
-                    "provisional": {
-                        "adjustment_status": "NONE",
-                        "limitation_statement": "Prepared from provisional balances.",
-                    },
-                    "projected": {
-                        "projection_horizon": "FY 2026-27",
-                        "methodology": "Projected from management budgets.",
-                        "assumptions": ["Volumes remain consistent with the approved budget."],
-                        "limitation_statement": "Actual results may differ from projections.",
-                    },
+                "msme_criteria": {
+                    "securities_not_listed": True,
+                    "not_bank_fi_insurance": True,
+                    "turnover_crore": 300,
+                    "borrowings_crore": 8,
+                    "not_holding_subsidiary_of_non_msme": True,
                 },
+                "source_confirmation": {"balances_finalised": True},
                 "cash_flow_decline_reason": (
                     "Management declined AS 3 cash flow preparation for this engagement."
                 ),

@@ -7,8 +7,9 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Response, status
 from jose import JWTError, jwt
 from passlib.context import CryptContext
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -25,8 +26,17 @@ CSRF_HEADER_NAME = "X-CSRF-Token"
 
 
 class LoginRequest(BaseModel):
-    email: str
-    password: str
+    email: str = Field(min_length=1, max_length=320)
+    password: str = Field(min_length=1, max_length=72)
+
+
+class SignupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    firm_name: str = Field(min_length=1, max_length=255)
+    admin_name: str = Field(min_length=1, max_length=255)
+    email: str = Field(min_length=1, max_length=320)
+    password: str = Field(min_length=12, max_length=72)
 
 
 class RefreshRequest(BaseModel):
@@ -85,12 +95,67 @@ def login(
     response: Response,
     session: Annotated[Session, Depends(get_session)],
 ) -> TokenResponse:
-    user = session.scalar(select(User).where(User.email == payload.email.lower()))
-    if user is None or not user.is_active or user.password_hash is None:
+    users = session.scalars(
+        select(User).where(User.email == payload.email.strip().lower()).limit(2)
+    ).all()
+    if len(users) != 1:
+        raise _invalid_credentials()
+    user = users[0]
+    if not user.is_active or user.password_hash is None:
         raise _invalid_credentials()
     if not verify_password(payload.password, user.password_hash):
         raise _invalid_credentials()
     return _token_response(session, user, response=response)
+
+
+@router.post("/signup", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+def signup(
+    payload: SignupRequest,
+    response: Response,
+    session: Annotated[Session, Depends(get_session)],
+) -> TokenResponse:
+    settings = get_settings()
+    if not settings.public_signup_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Public signup is disabled.",
+        )
+    firm_name = payload.firm_name.strip()
+    admin_name = payload.admin_name.strip()
+    email = payload.email.strip().lower()
+    if not firm_name or not admin_name or not email:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Firm name, administrator name, and email are required.",
+        )
+    if session.scalar(select(User.user_id).where(User.email == email).limit(1)) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email already exists.",
+        )
+    try:
+        tenant = Tenant(
+            firm_name=firm_name,
+            subscription_ends_at=datetime.now(UTC) + timedelta(days=30),
+        )
+        session.add(tenant)
+        session.flush()
+        user = User(
+            tenant_id=tenant.tenant_id,
+            email=email,
+            name=admin_name,
+            role=UserRole.FIRM_ADMIN,
+            password_hash=hash_password(payload.password),
+        )
+        session.add(user)
+        session.flush()
+        return _token_response(session, user, response=response)
+    except IntegrityError as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Unable to create this account because its identity is already in use.",
+        ) from exc
 
 
 @router.post("/refresh", response_model=TokenResponse)

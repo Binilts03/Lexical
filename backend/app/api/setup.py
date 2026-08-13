@@ -4,7 +4,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
@@ -37,7 +37,6 @@ from app.persistence.models import (
     EngagementStatus,
     EngagementWorkflowEvent,
     RawIngestion,
-    StatementBasis,
     Tenant,
     User,
     UserRole,
@@ -80,7 +79,7 @@ class UserCreateRequest(BaseModel):
     email: str
     name: str
     role: UserRole
-    password: str | None = Field(default=None, min_length=12)
+    password: str | None = Field(default=None, min_length=12, max_length=72)
 
 
 class UserResponse(BaseModel):
@@ -133,7 +132,15 @@ class EngagementCreateRequest(BaseModel):
     comparative_period_start: date | None = None
     comparative_period_end: date | None = None
     created_by: UUID
-    statement_basis: StatementBasis = StatementBasis.ACTUAL
+    processor_id: UUID | None = None
+    reviewer_id: UUID | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_removed_statement_basis(cls, value):
+        if isinstance(value, dict) and "statement_basis" in value:
+            raise ValueError("statement_basis has been removed")
+        return value
 
 
 class EngagementUpdateRequest(BaseModel):
@@ -141,8 +148,14 @@ class EngagementUpdateRequest(BaseModel):
     period_end: date | None = None
     comparative_period_start: date | None = None
     comparative_period_end: date | None = None
-    statement_basis: StatementBasis | None = None
     is_active: bool | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_removed_statement_basis(cls, value):
+        if isinstance(value, dict) and "statement_basis" in value:
+            raise ValueError("statement_basis has been removed")
+        return value
 
 
 class EngagementResponse(BaseModel):
@@ -153,7 +166,6 @@ class EngagementResponse(BaseModel):
     period_end: date
     comparative_period_start: date | None = None
     comparative_period_end: date | None = None
-    statement_basis: StatementBasis
     status: EngagementStatus
     created_by: UUID
     assigned_processor_id: UUID | None = None
@@ -196,10 +208,16 @@ def create_tenant(
     payload: TenantCreateRequest,
     session: Annotated[Session, Depends(get_session)],
 ) -> TenantResponse:
-    if not get_settings().public_signup_enabled:
+    settings = get_settings()
+    if not settings.public_signup_enabled:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Public signup is disabled.",
+        )
+    if not settings.local_or_test:
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="Use /auth/signup to create a firm account atomically.",
         )
     tenant = Tenant(
         firm_name=payload.firm_name,
@@ -220,6 +238,11 @@ def create_user(
     if current_user is not None:
         tenant_id = resolve_tenant_id(current_user)
     else:
+        if not get_settings().local_or_test:
+            raise HTTPException(
+                status_code=status.HTTP_410_GONE,
+                detail="Use /auth/signup to create a firm account atomically.",
+            )
         if payload.tenant_id is None:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -260,13 +283,11 @@ def create_user(
                 detail="Password is required for production user bootstrap.",
             )
     email = str(payload.email).lower()
-    duplicate = session.scalar(
-        select(User).where(User.tenant_id == tenant_id, User.email == email).limit(1)
-    )
+    duplicate = session.scalar(select(User).where(User.email == email).limit(1))
     if duplicate is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="A user with this email already exists for the tenant.",
+            detail="An account with this email already exists.",
         )
     user = User(
         tenant_id=tenant_id,
@@ -296,7 +317,7 @@ def create_entity(
 ) -> EntityResponse:
     tenant_id = resolve_tenant_id(current_user)
     _require_tenant(session, tenant_id)
-    require_role(current_user, {UserRole.FIRM_ADMIN, UserRole.REVIEWER})
+    require_role(current_user, {UserRole.FIRM_ADMIN})
     entity = ClientEntity(
         tenant_id=tenant_id,
         name=payload.name,
@@ -439,6 +460,15 @@ def list_entities(
 ) -> list[EntityResponse]:
     tenant_id = resolve_tenant_id(current_user)
     query = select(ClientEntity).where(ClientEntity.tenant_id == tenant_id)
+    if current_user.role != UserRole.FIRM_ADMIN:
+        query = query.where(
+            ClientEntity.entity_id.in_(
+                select(Engagement.entity_id).where(
+                    Engagement.tenant_id == tenant_id,
+                    engagement_participant_filter(current_user),
+                )
+            )
+        )
     if not include_archived:
         query = query.where(ClientEntity.is_active.is_(True))
     entities = session.scalars(query.order_by(ClientEntity.name)).all()
@@ -465,7 +495,7 @@ def update_entity(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> EntityResponse:
     tenant_id = resolve_tenant_id(current_user)
-    require_role(current_user, {UserRole.FIRM_ADMIN, UserRole.REVIEWER})
+    require_role(current_user, {UserRole.FIRM_ADMIN})
     if not payload.model_fields_set:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -569,7 +599,7 @@ def create_engagement(
 ) -> EngagementResponse:
     tenant_id = resolve_tenant_id(current_user)
     _require_tenant(session, tenant_id)
-    require_role(current_user, {UserRole.FIRM_ADMIN, UserRole.REVIEWER})
+    require_role(current_user, {UserRole.FIRM_ADMIN})
     if current_user.user_id != payload.created_by:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -619,19 +649,32 @@ def create_engagement(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="User does not belong to tenant.",
         )
+    processor_id = payload.processor_id or current_user.user_id
+    _require_user_role(
+        session,
+        tenant_id=tenant_id,
+        user_id=processor_id,
+        roles={UserRole.FIRM_ADMIN, UserRole.PROCESSOR},
+    )
+    if payload.reviewer_id is not None:
+        _require_user_role(
+            session,
+            tenant_id=tenant_id,
+            user_id=payload.reviewer_id,
+            role=UserRole.REVIEWER,
+        )
     duplicate = session.scalar(
         select(Engagement).where(
             Engagement.tenant_id == tenant_id,
             Engagement.entity_id == payload.entity_id,
             Engagement.period_start == payload.period_start,
             Engagement.period_end == payload.period_end,
-            Engagement.statement_basis == payload.statement_basis,
         )
     )
     if duplicate is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="An engagement already exists for this client, period, and statement basis.",
+            detail="An engagement already exists for this client and reporting period.",
         )
     engagement = Engagement(
         tenant_id=tenant_id,
@@ -640,10 +683,21 @@ def create_engagement(
         period_end=payload.period_end,
         comparative_period_start=payload.comparative_period_start,
         comparative_period_end=payload.comparative_period_end,
-        statement_basis=payload.statement_basis,
         created_by=payload.created_by,
+        assigned_processor_id=processor_id,
+        assigned_reviewer_id=payload.reviewer_id,
     )
     session.add(engagement)
+    session.flush()
+    _record_workflow_event(
+        session,
+        engagement=engagement,
+        actor_id=current_user.user_id,
+        action="ASSIGNED",
+        processor_id=processor_id,
+        reviewer_id=payload.reviewer_id,
+        comment="Initial engagement assignment.",
+    )
     session.commit()
     session.refresh(engagement)
     return EngagementResponse(
@@ -654,7 +708,6 @@ def create_engagement(
         period_end=engagement.period_end,
         comparative_period_start=engagement.comparative_period_start,
         comparative_period_end=engagement.comparative_period_end,
-        statement_basis=engagement.statement_basis,
         status=engagement.status,
         created_by=engagement.created_by,
         assigned_processor_id=engagement.assigned_processor_id,
@@ -685,12 +738,18 @@ def update_engagement(
         engagement_id=engagement_id,
         include_inactive=True,
     )
+    if current_user.role != UserRole.FIRM_ADMIN:
+        require_engagement_participant(
+            session,
+            tenant_id=tenant_id,
+            engagement_id=engagement_id,
+            current_user=current_user,
+        )
     metadata_fields = {
         "period_start",
         "period_end",
         "comparative_period_start",
         "comparative_period_end",
-        "statement_basis",
     }
     changes_metadata = bool(payload.model_fields_set & metadata_fields)
     archives = payload.is_active is False and engagement.is_active
@@ -721,9 +780,7 @@ def update_engagement(
         if ingestion is not None:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail=(
-                    "Reporting period and basis cannot change after source data has been imported."
-                ),
+                detail=("Reporting period cannot change after source data has been imported."),
             )
         comparative_version = session.scalar(
             select(ComparativeSourceVersion.version_id).where(
@@ -736,7 +793,7 @@ def update_engagement(
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=(
-                    "Reporting period and basis cannot change after comparative figures "
+                    "Reporting period cannot change after comparative figures "
                     "have been confirmed. Change the comparative source first."
                 ),
             )
@@ -775,27 +832,24 @@ def update_engagement(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=str(exc),
             ) from exc
-        statement_basis = payload.statement_basis or engagement.statement_basis
         duplicate = session.scalar(
             select(Engagement).where(
                 Engagement.tenant_id == tenant_id,
                 Engagement.entity_id == engagement.entity_id,
                 Engagement.period_start == period_start,
                 Engagement.period_end == period_end,
-                Engagement.statement_basis == statement_basis,
                 Engagement.engagement_id != engagement_id,
             )
         )
         if duplicate is not None:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="An engagement already exists for this client, period, and statement basis.",
+                detail="An engagement already exists for this client and reporting period.",
             )
         engagement.period_start = period_start
         engagement.period_end = period_end
         engagement.comparative_period_start = comparative_period_start
         engagement.comparative_period_end = comparative_period_end
-        engagement.statement_basis = statement_basis
     if payload.is_active is not None:
         engagement.is_active = payload.is_active
     action = "ARCHIVED" if archives else "RESTORED" if payload.is_active is True else "UPDATED"
@@ -1199,7 +1253,6 @@ def _engagement_response(engagement: Engagement) -> EngagementResponse:
         period_end=engagement.period_end,
         comparative_period_start=engagement.comparative_period_start,
         comparative_period_end=engagement.comparative_period_end,
-        statement_basis=engagement.statement_basis,
         status=engagement.status,
         created_by=engagement.created_by,
         assigned_processor_id=engagement.assigned_processor_id,

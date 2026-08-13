@@ -12,8 +12,8 @@ This contract defines the backend surface a future preparation workbench must us
 
 2. Source Package
    - Upload/import finalized accounting data.
-   - Primary source remains ordinary Tally XML. Tally NCE XML is enriched optional input. Excel/CSV and Zoho are fallback/connected one-shot adapters.
-   - Required APIs: `POST /engine/ingestions`, `POST /engine/ingestions/{ingestion_id}/process`, `POST /engine/imports/tally/validate`, `POST /engine/imports/excel-csv/validate`, `POST /engine/zoho/import`.
+   - Tally, Zoho Books, and Excel are equal source-system entry points where their proven capabilities overlap. Tally NCE XML is an optional enriched Tally format; Zoho remains a one-shot connected import.
+   - Required APIs: `POST /engine/ingestions`, `POST /engine/ingestions/{ingestion_id}/process`, `POST /engine/imports/tally/validate`, `POST /engine/imports/excel-csv/validate`, `POST /engine/zoho/oauth/callback-import`.
    - Canonical state fields: `source_data.ingestions`, `source_data.raw_source_hashes`, `source_data.prior_engagement_source`, `validations.import_issues`.
 
 3. Diagnostics
@@ -66,7 +66,7 @@ This contract defines the backend surface a future preparation workbench must us
 ## Role Permissions
 
 - `FIRM_ADMIN`: can perform setup, assignment, classification override, review actions, validation override, roll-forward, and export.
-- `REVIEWER`: can create entities/engagements where allowed, assign/review, override allowed validations, roll-forward, and create final exports.
+- `REVIEWER`: can review assigned engagements, override allowed validations, roll-forward assigned work, and create final exports.
 - `PROCESSOR`: can update preparation state and submit notes/sections for review.
 
 ## Non-Negotiable UI Rules
@@ -74,4 +74,4 @@ This contract defines the backend surface a future preparation workbench must us
 - No disconnected controls. If a field is visible, it must map to a backend field or endpoint in this document.
 - No hidden compliance assumptions. Missing user-provided schedules and policies must show as blockers.
 - No AI-authored final compliance data. AI reviewer suggestions are deferred and must remain auditable and non-authoritative if added later.
-- No product drift. The product is an ERP-agnostic ICAI NCE financial statement preparation engine; Zoho is only an optional import adapter.
+- No product drift. The product is an ERP-agnostic ICAI NCE financial statement preparation engine. Tally, Zoho Books, and Excel are supported source entry points; their provider-specific limitations must remain explicit.

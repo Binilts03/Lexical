@@ -51,31 +51,23 @@ Engagement navigation:
 
 | Stage | User activity | Required product outcome |
 | --- | --- | --- |
-| Setup | Confirm entity, period, basis, assignments, presentation, and applicability facts | Preparation basis is unambiguous |
+| Setup | Confirm entity, period, assignments, presentation, and applicability facts | Preparation scope is unambiguous |
 | Sources | Import current data, establish comparative source, inspect lineage, and roll forward | Source data is complete and traceable |
 | Mapping | Review classifications and exceptions | Every ledger is mapped or deliberately escalated |
 | Prepare | Complete statements, notes, schedules, policies, and assumptions | Applicable content has enough information |
 | Validate | Resolve reconciliations, blockers, warnings, and stale decisions | Canonical checks are complete for the named gate |
 | Review | Submit, comment, return, approve notes/sections, and approve the engagement | Reviewer decisions are recorded against a revision |
-| Finalise | Complete sign-off, UDIN, MRL, outputs, and version history | Authorised outputs are released |
+| Finalise | Complete sign-off, UDIN, outputs, and version history | Authorised outputs are released |
 
 All stages remain navigable. A hard blocker prevents only the transition or export named by the
 backend; it never prevents the user reaching the field needed to correct it.
 
-## Statement basis workflows
+## Source finalisation workflow
 
-`ACTUAL`, `PROVISIONAL`, and `PROJECTED` are preparation bases. `DRAFT` and `FINAL` are independent
+Lexical prepares financial statements only from finalised reporting-period balances. The frontend
+collects the source confirmation and optional working-paper reference under canonical
+`source_confirmation`; the backend owns the validation gate. `DRAFT` and `FINAL` remain independent
 review/release modes.
-
-| Basis | Sources | Prepare | Validate and output |
-| --- | --- | --- | --- |
-| Actual | Finalised reporting-period balances | Actual policies and disclosures | Full finalisation checks; actual title |
-| Provisional | Reconciled balances before final year-end closure | Outstanding adjustment register and limitations | Provisional limitation remains in draft and final output |
-| Projected | User-supplied projected balances | Assumptions, horizon, method, and limitations | Actual-versus-projection claims are forbidden; projection limitation remains in output |
-
-The frontend presents basis-specific source guidance and saves the applicable actual close evidence,
-projected assumptions register, or provisional adjustment register under canonical `basis_details`.
-The frontend must not invent those records or store them only in browser state.
 
 ## Working-paper model
 
@@ -144,8 +136,6 @@ review. Internal codes are available only under technical details.
 | Section-level note review | Backend-supported, hidden UI | Prepare and Review / Section controls |
 | Lifecycle event history and reopen | Backend-supported, hidden UI | Review and Finalise / History |
 | Output hashes, stale state, and versions | Backend-supported, partial UI | Outputs and Finalise / Versions |
-| Projected assumptions register | Product requirement, schema incomplete | Prepare / Assumptions after backend model exists |
-| Provisional adjustment register | Product requirement, schema incomplete | Prepare / Adjustments after backend model exists |
 | Firm team directory and reusable templates | Backend/ownership changes required | Settings / Team and Template library |
 
 ## Visual tokens

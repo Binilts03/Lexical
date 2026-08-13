@@ -1,6 +1,6 @@
 # End-to-end gate
 
-This running-stack Playwright journey proves signup, authenticated provisional-engagement creation, ephemeral Tally source analysis, normalized confirmation, and strict prior-period Excel import. The comparative fixture contains FY 2024-25 and a unique FY 2023-24 sentinel; the journey proves only FY 2024-25 is rendered and confirmed.
+This running-stack Playwright journey proves account-only signup, a valid zero-client workspace, two distinct client constitutions, multiple annual engagements for one client, engagement switching/session restore, actual-only engagement creation, equal source-system selection, ephemeral Tally source analysis, normalized confirmation, and strict prior-period Excel import. The comparative fixture contains FY 2024-25 and a unique FY 2023-24 sentinel; the journey proves only FY 2024-25 is rendered and confirmed.
 
 ```bash
 scripts/dev-local.sh migrate

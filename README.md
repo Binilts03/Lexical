@@ -1,17 +1,17 @@
 # Lexical
 
-Lexical is a multi-tenant financial-statement preparation platform for chartered accountants managing non-corporate entity engagements. It accepts finalized accounting data, supports **actual**, **provisional**, and **projected** statement bases, and produces validation-gated Excel and PDF financial statements aligned with the ICAI Guidance Note workflow.
+Lexical is a multi-tenant financial-statement preparation platform for chartered accountants managing non-corporate entity engagements. It accepts finalized accounting data and produces validation-gated Excel and PDF financial statements aligned with the ICAI Guidance Note workflow.
 
 The backend is authoritative for firms, users, clients, engagements, imports, classifications, note readiness, reviewer actions, approvals, billing entitlements, and exports. The frontend is a workbench over that state; tenant and engagement identifiers are never accountant-entered workflow fields.
 
 ## What is implemented
 
 - Firm signup, bearer-token login, refresh, logout, and tenant-scoped users.
-- Client entities and annual engagements with separate statement basis and workflow status.
+- Client entities and annual engagements with backend-owned workflow status.
 - Trial-balance ingestion from Tally XML, Tally NCE XML, Excel, CSV, and Zoho Books packages.
 - Durable raw-ingestion records, a PostgreSQL-backed processing queue, and a polling worker.
 - Ledger classification, manual overrides, compliance profiles, note schedules, validation blockers, reviewer comments, approval, return, and roll-forward flows.
-- Draft/final XLSX and PDF generation with statement-basis labels and output-readiness gates.
+- Draft/final XLSX and PDF generation with output-readiness gates.
 - Razorpay checkout orders, signature verification, webhook verification, and tenant entitlement activation.
 - Docker Compose development and production topology, migrations, CI, and a real browser E2E gate.
 
@@ -156,7 +156,7 @@ docker compose -f docker-compose.prod.yml --env-file .env.production.example con
 .\.venv\Scripts\python e2e/run.py
 ```
 
-The E2E gate expects the frontend on port `5173` and API on port `8000`. It creates a real provisional engagement, verifies persisted backend state, and saves trace/video evidence under the ignored `e2e/artifacts/` directory.
+The E2E gate expects the frontend on port `5173` and API on port `8000`. It creates actual-only engagements for distinct clients, verifies persisted backend state, and saves trace/video evidence under the ignored `e2e/artifacts/` directory.
 
 Provision Chromium once before the first local E2E run:
 
@@ -166,17 +166,11 @@ Provision Chromium once before the first local E2E run:
 
 A healthy stack returns JSON with `"status":"ok"` from `/health`, loads the web app on port `5173`, and shows all five service ports as up in `scripts/dev-local.sh status`. Use `scripts/dev-local.sh logs api|worker|web` for harness-managed processes; use `docker compose logs postgres minio` for infrastructure. Stop manual processes with `Ctrl+C`, then run `docker compose stop postgres minio` to preserve local volumes.
 
-## Statement bases and exports
+## Financial statements and exports
 
-`ACTUAL`, `PROVISIONAL`, and `PROJECTED` are engagement-level values independent of draft/final workflow status:
+Lexical prepares financial statements only from finalized, verified, and reconciled reporting-period balances. Engagements no longer carry a statement-basis selector or produce provisional or projected financial statements.
 
-- **Actual** uses finalized balances for the completed reporting period.
-- **Provisional** uses balances still subject to finalization or year-end adjustment.
-- **Projected** uses forecast balances and preparer-supplied assumptions; it is not a statement of achieved results.
-
-Draft output is a reviewable work product and may still change. Final output is released only after the required validation and approval state is complete. A final provisional or projected statement remains provisional or projected; final does not convert its basis to actual.
-
-The selected basis is persisted in PostgreSQL, returned by the API, shown in the workbench, included in filenames and face-statement headings, and accompanied by the appropriate cautionary notice.
+Draft output is a reviewable work product and may still change. Final output is released only after the required validation and approval state is complete.
 
 Exports remain blocked until required workflow validations pass. Do not weaken these gates or generate a final output from browser-only state.
 

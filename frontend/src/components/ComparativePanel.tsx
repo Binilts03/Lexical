@@ -12,7 +12,7 @@ import type {
 } from "../api/types";
 import { Alert, FileField } from "./Primitives";
 import { money } from "../workflow/format";
-import { displayDate, statementBasisLabel } from "../workflow/model";
+import { displayDate } from "../workflow/model";
 import { SourceAnalysisReview } from "./SourceAnalysisReview";
 
 type Entry = { credit: string; debit: string };
@@ -200,7 +200,7 @@ export function ComparativePanel({
             <select disabled={busy || !canEditComparatives} onChange={(event: InputValueEvent) => setSelectedPriorId(event.target.value)} value={selectedPriorId}>
               {candidates.map((candidate) => (
                 <option key={candidate.engagement_id} value={candidate.engagement_id}>
-                  {displayDate(candidate.period_start)} to {displayDate(candidate.period_end)} - {statementBasisLabel(candidate.statement_basis)}{candidate.is_recommended ? " (recommended)" : ""}
+                  {displayDate(candidate.period_start)} to {displayDate(candidate.period_end)}{candidate.is_recommended ? " (recommended)" : ""}
                 </option>
               ))}
             </select>

@@ -1,5 +1,4 @@
 export type UserRole = "firm_admin" | "processor" | "reviewer" | string;
-export type StatementBasis = "ACTUAL" | "PROVISIONAL" | "PROJECTED";
 export type SourceAnalysisPurpose = "CURRENT_TRIAL_BALANCE" | "PRIOR_FINANCIAL_STATEMENTS";
 export type SourceAnalysisFormat = "TALLY_XML" | "TALLY_NCE_XML" | "XLSX" | "PDF";
 export type SourceAnalysisSeverity = "HARD_BLOCK" | "REVIEW_REQUIRED" | "INFORMATION";
@@ -155,7 +154,8 @@ export interface EngagementCreatePayload {
   entity_id: string;
   period_start: string;
   period_end: string;
-  statement_basis: StatementBasis;
+  processor_id?: string;
+  reviewer_id?: string;
 }
 
 export interface ComparativeBalancesPayload {
@@ -168,8 +168,13 @@ export interface EngagementStateUpdatePayload {
   comparative_balances?: ComparativeBalancesPayload;
   rounding_basis?: string;
   is_first_year?: boolean;
-  is_msme?: boolean;
-  as18_as28_exempt?: boolean;
+  msme_criteria?: {
+    securities_not_listed: boolean;
+    not_bank_fi_insurance: boolean;
+    turnover_crore: number;
+    borrowings_crore: number;
+    not_holding_subsidiary_of_non_msme: boolean;
+  };
   as22_deferred_tax_exemption_availed?: boolean;
   cash_flow_included?: boolean;
   cash_flow_decline_reason?: string | null;
@@ -189,7 +194,10 @@ export interface EngagementStateUpdatePayload {
     };
   };
   firm_templates?: Record<string, string>;
-  basis_details?: Record<string, Record<string, unknown>>;
+  source_confirmation?: {
+    balances_finalised?: boolean;
+    reconciliation_reference?: string;
+  };
   note_1?: Record<string, unknown>;
   note_2?: Record<string, unknown>;
   schedules?: Record<string, unknown>;
@@ -207,7 +215,6 @@ export interface PriorEngagementCandidate {
   engagement_id: string;
   period_start: string;
   period_end: string;
-  statement_basis: StatementBasis;
   status: string;
   is_recommended: boolean;
 }
@@ -389,7 +396,6 @@ export interface EngagementState {
     entity_id: string;
     tenant_id: string;
     status: string;
-    statement_basis: StatementBasis;
     prior_engagement_id?: string | null;
     assigned_processor_id?: string | null;
     assigned_reviewer_id?: string | null;
@@ -483,7 +489,10 @@ export interface EngagementState {
   statements: Record<string, unknown>;
   export: ExportState;
   firm_templates?: Record<string, string>;
-  basis_details?: Record<string, Record<string, unknown>>;
+  source_confirmation?: {
+    balances_finalised?: boolean;
+    reconciliation_reference?: string;
+  };
 }
 
 export interface ZohoAuthorizeUrlResponse {
@@ -553,7 +562,6 @@ export interface EngagementResponse {
   entity_id: string;
   period_start: string;
   period_end: string;
-  statement_basis: StatementBasis;
   status: string;
   created_by: string;
   assigned_processor_id?: string | null;

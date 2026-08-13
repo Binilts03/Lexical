@@ -173,8 +173,7 @@ def generate_engagement_export(
     export_source_sha256 = source_package_sha256(canonical_state)
     file_name = (
         f"{_safe_filename(entity.name)}_{engagement.period_end.isoformat()}_"
-        f"{engagement.statement_basis.value}_{mode.value}."
-        f"{extension}"
+        f"{mode.value}.{extension}"
     )
     object_key = f"tenants/{tenant_id}/engagements/{engagement_id}/exports/{export_id}/{file_name}"
     storage.put_bytes(object_key, content)
@@ -701,12 +700,7 @@ def _write_note_landing_sheet(
     mode: ExportMode,
     generated_by: UUID,
 ) -> None:
-    basis_label = _statement_basis_label(engagement)
-    title = (
-        "Illustrative Financial Statements for Non-Corporate Entity"
-        if _statement_basis_value(engagement) == "ACTUAL"
-        else f"{basis_label} Financial Statements for Non-Corporate Entity"
-    )
+    title = "Illustrative Financial Statements for Non-Corporate Entity"
     sheet.merge_cells("A1:H2")
     sheet["A1"] = title
     sheet["A1"].font = Font(size=18, bold=True, color="FFFFFF")
@@ -719,7 +713,6 @@ def _write_note_landing_sheet(
             "Period",
             f"{_display_date(engagement.period_start)} to {_display_date(engagement.period_end)}",
         ),
-        ("Statement basis", basis_label),
         ("Export mode", mode.value),
         ("Generated on", _display_date(datetime.now(UTC).date())),
         (
@@ -745,9 +738,7 @@ def _write_note_landing_sheet(
         if mode == ExportMode.DRAFT
         else "Final export generated after preparer submission and reviewer approval."
     )
-    sheet["A12"] = "Basis notice"
-    sheet["B12"] = _statement_basis_notice(engagement)
-    for row_number in (10, 11, 12):
+    for row_number in (10, 11):
         sheet.merge_cells(
             start_row=row_number,
             start_column=2,
@@ -757,10 +748,8 @@ def _write_note_landing_sheet(
         sheet.cell(row=row_number, column=1).font = Font(bold=True, color="35524E")
     sheet["B10"].alignment = Alignment(wrap_text=True, vertical="top")
     sheet["B11"].alignment = Alignment(wrap_text=True, vertical="top")
-    sheet["B12"].alignment = Alignment(wrap_text=True, vertical="top")
     sheet.row_dimensions[10].height = 48
     sheet.row_dimensions[11].height = 72
-    sheet.row_dimensions[12].height = 48
     signoff_rows = _signoff_rows(compliance_profile)
     start_row = 14
     sheet.cell(row=start_row, column=1, value="Sign-off details")
@@ -888,36 +877,6 @@ def _write_canonical_note_bucket_sheet(
 
 def _display_date(value: date) -> str:
     return value.strftime("%d/%m/%Y")
-
-
-def _statement_basis_label(engagement: Engagement) -> str:
-    return _statement_basis_value(engagement).title()
-
-
-def _statement_basis_value(engagement: Engagement) -> str:
-    basis = getattr(engagement, "statement_basis", "ACTUAL")
-    return getattr(basis, "value", basis)
-
-
-def _statement_basis_prefix(engagement: Engagement) -> str:
-    if _statement_basis_value(engagement) == "ACTUAL":
-        return ""
-    return f"{_statement_basis_label(engagement)} "
-
-
-def _statement_basis_notice(engagement: Engagement) -> str:
-    notices = {
-        "ACTUAL": "Prepared from actual balances supplied for the reporting period.",
-        "PROVISIONAL": (
-            "Provisional financial statements are based on balances supplied before finalisation "
-            "and remain subject to year-end adjustments and review."
-        ),
-        "PROJECTED": (
-            "Projected financial statements are based on user-supplied assumptions and projected "
-            "balances; actual results may differ materially."
-        ),
-    }
-    return notices[_statement_basis_value(engagement)]
 
 
 def _merge_row_for_note_text(sheet: Worksheet, row_number: int) -> None:
@@ -1459,7 +1418,7 @@ def _write_balance_sheet_face(
     current_date = _display_date(engagement.period_end)
     previous_date = _display_date(_previous_period_end(engagement))
     sheet["A1"] = f"Name of the Non-Corporate Entity {entity.name}"
-    sheet["A2"] = f"{_statement_basis_prefix(engagement)}Balance Sheet as at {current_date}"
+    sheet["A2"] = f"Balance Sheet as at {current_date}"
     sheet["D3"] = _amount_heading(rounding_label)
     sheet["B4"] = "Particulars"
     sheet["C4"] = "Note"
@@ -1621,8 +1580,7 @@ def _write_cash_flow_sheet(
     sheet = _fresh_internal_sheet(workbook, "Cash Flow Statement")
     sheet["A1"] = _entity_caption(entity)
     sheet["A2"] = (
-        f"{_statement_basis_prefix(engagement)}Cash Flow Statement for the year ended "
-        f"{engagement.period_end.strftime('%d %B %Y')}"
+        f"Cash Flow Statement for the year ended {engagement.period_end.strftime('%d %B %Y')}"
     )
     sheet["D3"] = _amount_heading(rounding_label)
     rows = [
@@ -1702,7 +1660,7 @@ def _write_llp_balance_sheet_face(
     )
     current_date = _display_date(engagement.period_end)
     sheet["A1"] = f"Name of the Limited Liability Partnership {entity.name}"
-    sheet["A2"] = f"{_statement_basis_prefix(engagement)}Balance Sheet as at {current_date}"
+    sheet["A2"] = f"Balance Sheet as at {current_date}"
     sheet["B6"] = "Partners' Funds"
 
 
@@ -1720,10 +1678,7 @@ def _write_llp_profit_loss_face(
     current_date = _display_date(engagement.period_end)
     previous_date = _display_date(_previous_period_end(engagement))
     sheet["A1"] = f"Name of the Limited Liability Partnership {entity.name}"
-    sheet["A2"] = (
-        f"{_statement_basis_prefix(engagement)}Statement of Profit and Loss for the year ended "
-        f"{current_date}"
-    )
+    sheet["A2"] = f"Statement of Profit and Loss for the year ended {current_date}"
     sheet["D4"] = _amount_heading(rounding_label)
     sheet["D5"] = current_date
     sheet["F5"] = previous_date
@@ -1792,10 +1747,7 @@ def _write_profit_loss_face(
     current_date = _display_date(engagement.period_end)
     previous_date = _display_date(_previous_period_end(engagement))
     sheet["A1"] = f"Name of the Non-Corporate Entity {entity.name}"
-    sheet["A2"] = (
-        f"{_statement_basis_prefix(engagement)}Statement of Profit and Loss for the year ended "
-        f"{current_date}"
-    )
+    sheet["A2"] = f"Statement of Profit and Loss for the year ended {current_date}"
     sheet["D4"] = _amount_heading(rounding_label)
     sheet["B5"] = "Particulars"
     sheet["C5"] = "Note"

@@ -3,7 +3,7 @@ import type { Dispatch, SetStateAction } from "react";
 import type { EngagementState, ExportResponse, RemediationTarget, WorkflowEventResponse } from "../api/types";
 import { Alert, Field, Page, RemediationList } from "../components/Primitives";
 import { humanize } from "../workflow/format";
-import { displayDate, isPdfSupported, normaliseIndianDateInput, reportingFrameworkLabel, statementBasisLabel, type ComplianceFields } from "../workflow/model";
+import { displayDate, isPdfSupported, normaliseIndianDateInput, reportingFrameworkLabel, type ComplianceFields } from "../workflow/model";
 
 export function ApprovalFinalPage({
   busy,
@@ -17,7 +17,6 @@ export function ApprovalFinalPage({
   onApprove,
   onCreateExport,
   onDownload,
-  onGenerateMrl,
   onOpenRemediation,
   onReopen,
   onReturn,
@@ -39,7 +38,6 @@ export function ApprovalFinalPage({
   onApprove: () => void;
   onCreateExport: (format: "XLSX" | "PDF", mode: "DRAFT" | "FINAL") => void;
   onDownload: () => void;
-  onGenerateMrl: () => void;
   onOpenRemediation: (target?: RemediationTarget) => void;
   onReopen: () => void;
   onReturn: () => void;
@@ -55,7 +53,6 @@ export function ApprovalFinalPage({
   const engagementStatus = state?.meta.status ? humanize(state.meta.status) : null;
   const workflowStatus = state?.workflow?.status ?? state?.meta.status;
   const reviewActionAvailable = workflowStatus === "IN_REVIEW" && canReview;
-  const basis = statementBasisLabel(state?.meta.statement_basis);
   const finalBlockers = state?.export.final_blockers ?? [];
 
   // Determine reviewer action status for the banner
@@ -146,7 +143,7 @@ export function ApprovalFinalPage({
 
       {/* Final output with readiness gate */}
       <section className="panel">
-        <h3>Final {basis.toLowerCase()} output</h3>
+        <h3>Final output</h3>
         {finalBlockers.length > 0 ? (
           <>
             <p className="af-gate-hint">Complete the following to unlock final output generation:</p>
@@ -162,7 +159,7 @@ export function ApprovalFinalPage({
         <div className="action-row">
           <button disabled={busy || !canUseBackend || !canGenerateFinal || !readyForFinal} onClick={() => onCreateExport("XLSX", "FINAL")} type="button">
             <FileSpreadsheet aria-hidden="true" size={16} />
-            Generate final {basis.toLowerCase()} Excel
+            Generate final Excel
           </button>
           <button
             disabled={busy || !canUseBackend || !canGenerateFinal || !readyForFinal || !pdfSupported}
@@ -171,11 +168,7 @@ export function ApprovalFinalPage({
             title={!pdfSupported ? `${reportingFrameworkLabel(state)} supports Excel export only.` : undefined}
           >
             <FileText aria-hidden="true" size={16} />
-            Generate final {basis.toLowerCase()} PDF
-          </button>
-          <button disabled={busy || !canUseBackend} onClick={onGenerateMrl} type="button">
-            <FileText aria-hidden="true" size={16} />
-            Generate MRL
+            Generate final PDF
           </button>
           <button disabled={busy || !lastExport} onClick={onDownload} type="button">
             <Download aria-hidden="true" size={16} />

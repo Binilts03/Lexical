@@ -59,9 +59,10 @@ commits ahead of `main` and is not yet merged into `main`.
 
 ### Frontend workflow
 
-- Sign-up is a three-step flow: firm administrator, first client engagement,
-  then optional reviewer.
-- Data Ingestion uses an XML/Zoho method switcher, preprocessing notice,
+- Sign-up creates only the firm administrator account. Client entities,
+  reporting-period engagements, and reviewer assignments are created later in
+  their own authenticated workspace flows.
+- Data Ingestion presents Tally, Zoho Books, and Excel as equal source-system choices, with provider-specific inputs revealed after selection, plus a preprocessing notice,
   status/error/warning summary, and an imported trial-balance table.
 - Review Points exposes classification approvals and overrides.
 - User Data presents missing-information, prior-year, and capital-movement
@@ -69,7 +70,7 @@ commits ahead of `main` and is not yet merged into `main`.
 - Draft Preview provides a required-statement readiness checklist and enables
   draft generation/submission only when the backend reports the draft ready.
 - Approval & Final separates reviewer action, signing details, blockers, final
-  generation, MRL generation, and download.
+  generation and download.
 
 ### Database and verification
 
@@ -89,16 +90,17 @@ engagement, a reviewer.
 
 ```mermaid
 flowchart TD
-    A["Login or create workspace"] --> B["Create or load client engagement"]
-    B --> C["Step 1: Data Ingestion"]
-    C --> D{"Import method"}
+    A["Login or create workspace"] --> B["Add or select client entity"]
+    B --> C["Create or load annual engagement"]
+    C --> D0["Step 1: Data Ingestion"]
+    D0 --> D{"Import method"}
     D -->|"XML"| E["Choose file and Process XML"]
     D -->|"Zoho"| F["Authorize, enter organization/code, and Import"]
     E --> G["Backend validates, normalizes, classifies, and rebuilds engagement state"]
     F --> G
     G --> H{"Blocking import or classification issues?"}
     H -->|"Yes"| I["Review Points: approve or override classifications; correct source if needed"]
-    I --> C
+    I --> D0
     H -->|"No"| J["Step 2: User Data"]
     J --> K["Select each applicable note, complete missing fields, save, and review note status"]
     K --> L["Step 3: Draft Preview"]
@@ -115,18 +117,19 @@ flowchart TD
     T -->|"No"| S
     T -->|"Yes"| U["Generate final Excel or supported PDF"]
     U --> V["Engagement becomes EXPORTED"]
-    V --> W["Download output; optionally generate/download MRL"]
+    V --> W["Download output"]
 ```
 
 ## Interaction-by-interaction result
 
 | Step | User and frontend location | User interaction | Result visible to the user | Authoritative system result |
 | --- | --- | --- | --- | --- |
-| 1 | New firm admin, `/signup` | Enter firm/admin details, client constitution/basis/year, and optional reviewer; select **Complete Setup** | User enters the workbench on **Data Ingestion** with the new client selected | Tenant, users, entity, engagement, and processor/reviewer assignment are created; engagement starts in `DRAFT` |
+| 1 | New firm admin, `/signup` | Enter firm/admin identity and credentials; select **Create account** | User enters the authenticated **Clients** workspace with a focused add-client action | Tenant and firm-admin user are created atomically; there are zero clients and zero engagements |
 | 2 | Returning user, `/login` | Enter email/password and select **Sign in** | Workbench opens on **Data Ingestion** and accessible engagements load | Short-lived access session is restored in memory; refresh/CSRF cookies maintain the session |
-| 3 | Processor, **Engagement Setup** drawer | Select an existing engagement and **Load selected engagement**, or enter a new client and **Save engagement** | Context strip shows firm, client, period, basis, processor, and reviewer | Backend returns the tenant-scoped engagement state; changing clients clears stale local files and export selection |
-| 4A | Processor, **Engagements -> Data Ingestion** (`/upload`) | Select **Upload XML File**, choose the Tally XML, and select **Process XML** | Import status, error/warning counts, source filename/date, and the trial-balance rows/totals appear | Source is uploaded, validated, normalized, classified, persisted, and used to rebuild notes/statements |
-| 4B | Processor, **Engagements -> Data Ingestion** (`/upload`) | Select **Import from Zoho Books**, authorize Zoho, enter organization/code, and import | Same source status and trial-balance result as XML | Connected import is persisted and classified for the selected period |
+| 3 | Firm admin/reviewer, **Clients** then **Create engagement** | Add a distinct legal client using name and constitution, then create a reporting-period engagement for that client | The Clients register keeps legal entities separate from their annual engagements; opening an engagement shows its real context | Backend creates a tenant-scoped entity first, then an engagement keyed to that exact entity; switching clears stale local files and export selection |
+| 4A | Processor, **Engagements -> Data Ingestion** (`/upload`) | Select **Tally**, choose the ordinary or NCE XML format, upload the export, and analyse it | Import status, error/warning counts, source filename/date, and the trial-balance rows/totals appear | Source is analysed, normalized, confirmed, classified, and persisted without retaining the original file |
+| 4B | Processor, **Engagements -> Data Ingestion** (`/upload`) | Select **Zoho Books**, authorize Zoho, enter organization/code, and import | The same source status and trial-balance result appear | Connected import is persisted and classified for the selected period |
+| 4C | Processor, **Engagements -> Data Ingestion** (`/upload`) | Select **Excel**, upload a structured trial-balance workbook, and analyse it | The same review and confirmation flow appears | Workbook values are normalized and confirmed without executing formulas, macros, or external links |
 | 5 | Processor/reviewer, **Review Points** | For each flagged ledger, document a reason and **Approve**, or choose a note/subclassification and **Override** | Review-point count falls and validation messages update | Classification confirmation/override is persisted against the backend ledger ID |
 | 6 | Processor, **Engagements -> User Data** (`/workflow/user-data`) | Review status cards; select a note; complete manual disclosure fields; **Save user data**; optionally submit a note for review | Missing-information and note status update; autofilled and manual data remain visibly separated | Manual note payload and note lifecycle are saved in engagement state |
 | 7 | Reviewer, **User Data** or **Draft Preview** note editor | **Approve note** or enter a comment and **Return note** | Note status/comment changes | Note moves to `APPROVED` or `CHANGES_REQUESTED`; returned work loops to the processor |
@@ -136,7 +139,7 @@ flowchart TD
 | 10B | Reviewer, **Approval & Final** (`/output`) | Select **Approve draft** | Reviewer banner shows approved status or a validation error | Backend re-evaluates blockers, then moves `IN_REVIEW -> APPROVED` only when valid |
 | 11 | Processor/reviewer, **Approval & Final** | Enter entity signatory and CA/auditor details; select **Save signing details** | Final blockers update | Compliance/signing profile is persisted and included in final-readiness validation |
 | 12 | Authorized user, **Approval & Final** | Select **Generate final Excel** or supported **Generate final PDF** | Last generated filename appears; **Download output** becomes available | Final artifact is generated and hashed; engagement moves `APPROVED -> EXPORTED` |
-| 13 | Authorized user, **Approval & Final** | Select **Download output** and optionally **Generate MRL** | Browser downloads the selected artifact and/or management representation letter | Export remains immutable; any later correction requires the backend reopen transition before edits |
+| 13 | Authorized user, **Approval & Final** | Select **Download output** | Browser downloads the selected financial-statement artifact | Export remains immutable; any later correction requires the backend reopen transition before edits |
 
 ## Gates and alternate paths
 

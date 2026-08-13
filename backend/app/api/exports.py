@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.auth import get_current_user, require_role, resolve_tenant_id
+from app.api.auth import get_current_user, resolve_tenant_id
 from app.api.errors import http_error_for
 from app.api.ingestions import get_object_storage
 from app.api.workflow_auth import (
@@ -15,13 +15,11 @@ from app.api.workflow_auth import (
     require_reviewer_action,
 )
 from app.application.billing import effective_subscription_status
-from app.application.engagement_state import build_engagement_state
 from app.application.export_generation import (
     CanonicalStateValidationError,
     generate_engagement_export,
 )
 from app.application.ingestion import ObjectStorage
-from app.application.management_representation import build_management_representation_letter
 from app.application.storage import ObjectNotFoundError, ObjectStorageError
 from app.domain.exceptions import DomainError
 from app.persistence.models import (
@@ -52,37 +50,6 @@ class ExportResponse(BaseModel):
     source_package_sha256: str
     byte_size: int
     validation_summary: str
-
-
-@router.get("/engagements/{engagement_id}/management-representation-letter")
-def management_representation_letter(
-    engagement_id: UUID,
-    session: Annotated[Session, Depends(get_session)],
-    current_user: Annotated[User, Depends(get_current_user)],
-) -> Response:
-    tenant_id = resolve_tenant_id(current_user)
-    require_role(current_user, {UserRole.FIRM_ADMIN, UserRole.PROCESSOR, UserRole.REVIEWER})
-    require_engagement_participant(
-        session,
-        tenant_id=tenant_id,
-        engagement_id=engagement_id,
-        current_user=current_user,
-    )
-    try:
-        canonical_state = build_engagement_state(
-            session,
-            tenant_id=tenant_id,
-            engagement_id=engagement_id,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    return Response(
-        content=build_management_representation_letter(canonical_state),
-        media_type="text/plain; charset=utf-8",
-        headers={
-            "Content-Disposition": 'attachment; filename="management-representation-letter.txt"'
-        },
-    )
 
 
 @router.post(

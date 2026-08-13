@@ -4,7 +4,7 @@ import type { BillingPlanCode, BillingStatusResponse, ClassificationOverridePayl
 import { ClientRail } from "../ClientRail";
 import { SectionPage, type BackendStatus } from "../../pages/SectionPage";
 import type { AppSection } from "../../routes";
-import { financialYearLabel, periodLabel, statementBasisLabel, type ClientEngagement, type Stage } from "../../workflow/model";
+import { defaultClientForm, financialYearLabel, periodLabel, type ClientEngagement, type Stage } from "../../workflow/model";
 import type { manualFieldIssues } from "../../workflow/notes";
 
 interface WorkbenchShellProps {
@@ -16,6 +16,7 @@ interface WorkbenchShellProps {
   billing: BillingStatusResponse | null;
   busy: boolean;
   canPrepare: boolean;
+  canManageClients: boolean;
   canReview: boolean;
   classificationReviewCount: number;
   clientForm: Parameters<typeof ClientRail>[0]["clientForm"];
@@ -27,7 +28,8 @@ interface WorkbenchShellProps {
   onArchiveEngagement: Parameters<typeof SectionPage>[0]["onArchiveEngagement"];
   onRestoreEngagement: Parameters<typeof SectionPage>[0]["onRestoreEngagement"];
   onApproveClassification: (ledgerId: string, reason: string) => Promise<void>;
-  onCreateClient: () => void;
+  onCreateClient: () => Promise<boolean>;
+  onCreateEntity: Parameters<typeof SectionPage>[0]["onCreateEntity"];
   onCreateTeamUser: Parameters<typeof SectionPage>[0]["onCreateTeamUser"];
   onOpenManualIssue: (noteKey?: string, field?: string, focus?: string) => void;
   onNavigateSection: (section: AppSection) => void;
@@ -45,7 +47,6 @@ interface WorkbenchShellProps {
   validationIssueCount: number;
   runStatus: string;
   setClientForm: Parameters<typeof ClientRail>[0]["setClientForm"];
-  setFirm: Parameters<typeof ClientRail>[0]["setFirm"];
   setTeamForm: Parameters<typeof ClientRail>[0]["setTeamForm"];
   showRunError: boolean;
   stageContent: ReactNode;
@@ -63,6 +64,7 @@ export function WorkbenchShell({
   billing,
   busy,
   canPrepare,
+  canManageClients,
   canReview,
   classificationReviewCount,
   clientForm,
@@ -75,6 +77,7 @@ export function WorkbenchShell({
   onRestoreEngagement,
   onApproveClassification,
   onCreateClient,
+  onCreateEntity,
   onCreateTeamUser,
   onOpenManualIssue,
   onNavigateSection,
@@ -92,7 +95,6 @@ export function WorkbenchShell({
   validationIssueCount,
   runStatus,
   setClientForm,
-  setFirm,
   setTeamForm,
   showRunError,
   stageContent,
@@ -100,7 +102,7 @@ export function WorkbenchShell({
   teamForm,
   users,
 }: WorkbenchShellProps) {
-  const [setupOpen, setSetupOpen] = useState(() => clients.length === 0 && !(globalThis.matchMedia?.("(max-width: 780px)").matches ?? false));
+  const [setupOpen, setSetupOpen] = useState(false);
   const [previousClientCount, setPreviousClientCount] = useState(clients.length);
   const [navCollapsed, setNavCollapsed] = useState(false);
   const [showMobileNav, setShowMobileNav] = useState(() => globalThis.matchMedia?.("(max-width: 780px)").matches ?? false);
@@ -111,7 +113,7 @@ export function WorkbenchShell({
   const avatarLabel = initials(userName);
   const menuItems: Array<{ badge?: number; icon: ReactNode; section: AppSection; label: string }> = [
     { icon: <LayoutDashboard size={17} />, label: "Dashboard", section: "dashboard" },
-    { badge: clients.length, icon: <Users size={17} />, label: "Clients", section: "clients" },
+    { badge: entities.filter((entity) => entity.is_active !== false).length, icon: <Users size={17} />, label: "Clients", section: "clients" },
     { icon: <FolderOpen size={17} />, label: "Engagements", section: "engagements" },
     { icon: <Settings size={17} />, label: "Settings", section: "settings" },
   ];
@@ -119,6 +121,18 @@ export function WorkbenchShell({
   const openSetup = () => {
     setSetupReturnTarget(document.activeElement instanceof HTMLElement ? document.activeElement : null);
     setSetupOpen(true);
+  };
+  const openEntityEngagement = (entity: Parameters<typeof SectionPage>[0]["entities"][number]) => {
+    setClientForm({
+      ...defaultClientForm,
+      address: entity.address ?? "",
+      clientName: entity.name,
+      constitution: entity.constitution,
+      entityId: entity.entity_id,
+      natureOfBusiness: entity.nature_of_business ?? "",
+      pan: entity.pan ?? "",
+    });
+    openSetup();
   };
   const engagementSteps = [
     { active: false, badge: 0, description: "Entity and team", label: "Setup", onClick: openSetup },
@@ -198,7 +212,7 @@ export function WorkbenchShell({
               </span>
             </span>
             <button aria-label="Sign out" className="icon-button" disabled={busy} onClick={onSignOut} type="button"><LogOut size={16} /></button>
-            <button className="setup-menu" onClick={openSetup} type="button"><Settings aria-hidden="true" size={16} />Engagement Setup</button>
+            {canManageClients ? <button className="setup-menu" onClick={() => entities.some((entity) => entity.is_active !== false) ? openSetup() : onNavigateSection("clients")} type="button"><Settings aria-hidden="true" size={16} />{entities.some((entity) => entity.is_active !== false) ? "New engagement" : "Add client"}</button> : null}
           </div>
           <dl className="context-facts">
             <div>
@@ -207,18 +221,14 @@ export function WorkbenchShell({
             </div>
             <div>
               <dt>Client</dt>
-              <dd>{activeClient?.clientName || "Select or create client"}</dd>
+              <dd>{activeClient?.clientName || "No engagement selected"}</dd>
             </div>
-            <div>
+            {activeClient ? <><div>
               <dt>Period</dt>
               <dd>
-                {activeClient ? periodLabel(activeClient) : "01 Apr 2025 - 31 Mar 2026"}{" "}
-                <span>{activeClient ? financialYearLabel(activeClient.periodStart, activeClient.periodEnd) : "FY 2025-26"}</span>
+                {periodLabel(activeClient)}{" "}
+                <span>{financialYearLabel(activeClient.periodStart, activeClient.periodEnd)}</span>
               </dd>
-            </div>
-            <div>
-              <dt>Basis</dt>
-              <dd>{statementBasisLabel(activeClient?.statementBasis)}</dd>
             </div>
             <div>
               <dt>Processor</dt>
@@ -227,7 +237,7 @@ export function WorkbenchShell({
             <div>
               <dt>Reviewer</dt>
               <dd>{activeClient?.reviewerName || "Not required"}</dd>
-            </div>
+            </div></> : null}
           </dl>
           <p aria-live="polite" className={showRunError ? "run-status error" : "run-status"}>
             {backendStatus === "offline" ? "The service is temporarily unavailable. Refresh the page or try again shortly." : runStatus}
@@ -252,7 +262,15 @@ export function WorkbenchShell({
 
         <div className="workbench-layout">
           <main className="main-pane" id="main-content" tabIndex={-1}>
-            {inEngagementWorkspace ? (
+            {inEngagementWorkspace && !activeClient ? (
+              <section className="section-page empty-workspace" aria-label="No engagement selected">
+                <div className="panel">
+                  <h2>No engagement selected</h2>
+                  <p className="muted">Add a client first, then create a reporting-period engagement when you are ready to begin preparation.</p>
+                  <button className="primary" onClick={() => onNavigateSection("clients")} type="button">{entities.length ? "Choose a client" : "Add first client"}</button>
+                </div>
+              </section>
+            ) : inEngagementWorkspace ? (
               <>
                 <nav aria-label="Engagement workflow" className="stage-tabs engagement-spine">
                   {engagementSteps.map((step, index) => (
@@ -278,10 +296,10 @@ export function WorkbenchShell({
                       activeClient={activeClient}
                       activeSection={activeSection}
                       archivedClients={archivedClients}
-                      backendStatus={backendStatus}
                       billing={billing}
                       busy={busy}
                       canPrepare={canPrepare}
+                      canManageClients={canManageClients}
                       canReview={canReview}
                       clients={clients}
                       entities={entities}
@@ -290,9 +308,10 @@ export function WorkbenchShell({
                       onArchiveEngagement={onArchiveEngagement}
                       onRestoreEngagement={onRestoreEngagement}
                       onCreateTeamUser={onCreateTeamUser}
+                      onCreateEntity={onCreateEntity}
+                      onOpenEntityEngagement={openEntityEngagement}
                       onOpenManualIssue={onOpenManualIssue}
                       onOpenSection={onNavigateSection}
-                      onOpenSetup={openSetup}
                       onOpenWorkflow={onNavigateStage}
                       onOverrideClassification={onOverrideClassification}
                       onOverrideValidation={onOverrideValidation}
@@ -314,10 +333,10 @@ export function WorkbenchShell({
                 activeClient={activeClient}
                 activeSection={activeSection}
                 archivedClients={archivedClients}
-                backendStatus={backendStatus}
                 billing={billing}
                 busy={busy}
                 canPrepare={canPrepare}
+                canManageClients={canManageClients}
                 canReview={canReview}
                 clients={clients}
                 entities={entities}
@@ -326,9 +345,10 @@ export function WorkbenchShell({
                 onArchiveEngagement={onArchiveEngagement}
                 onRestoreEngagement={onRestoreEngagement}
                 onCreateTeamUser={onCreateTeamUser}
+                onCreateEntity={onCreateEntity}
+                onOpenEntityEngagement={openEntityEngagement}
                 onOpenManualIssue={onOpenManualIssue}
                 onOpenSection={onNavigateSection}
-                onOpenSetup={openSetup}
                 onOpenWorkflow={onNavigateStage}
                 onOverrideClassification={onOverrideClassification}
                 onOverrideValidation={onOverrideValidation}
@@ -345,19 +365,15 @@ export function WorkbenchShell({
             )}
           </main>
 
-          {setupOpen ? <ClientRail
-            activeClient={activeClient}
+          {setupOpen && canManageClients ? <ClientRail
             busy={busy}
             clientForm={clientForm}
-            clients={clients}
             entities={entities}
             error={error}
             firm={firm}
             onClose={() => setSetupOpen(false)}
             onCreateClient={onCreateClient}
-            onSelectClient={onSelectClient}
             setClientForm={setClientForm}
-            setFirm={setFirm}
             setTeamForm={setTeamForm}
             teamForm={teamForm}
             users={users}

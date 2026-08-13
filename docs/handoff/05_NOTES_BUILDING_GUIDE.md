@@ -38,7 +38,7 @@ This is the central accuracy rule:
 The product cannot build a compliant output without user participation. The required user activities are:
 
 1. Create or open an engagement and confirm the entity profile.
-2. Choose the entity constitution, reporting period, rounding basis, and statement basis.
+2. Choose the entity constitution, reporting period, and rounding basis.
 3. Answer the MSME applicability questions.
 4. Import source accounting data.
 5. Review ledger classification suggestions and resolve anything uncertain.
@@ -182,7 +182,7 @@ This means the absence of data for a note is not automatically a hard block. The
 
 ### 1. Import and normalize source data
 
-The product accepts ordinary Tally XML as the primary format, with Excel and CSV trial balances as secondary formats. The source data must be parsed without changing its accounting meaning.
+The product presents Tally, Zoho Books, and Excel as equal source-system entry points where their proven capabilities overlap. The source data must be parsed without changing its accounting meaning.
 
 Required import behavior:
 
@@ -822,7 +822,7 @@ The frontend must expose the accounting workflow rather than mirror backend modu
 | Page | Need | Use | Relevance |
 | --- | --- | --- | --- |
 | Login | Authenticate a firm user | Enter credentials and restore the last authorised engagement with canonical backend state | Returning users must resume real work rather than an empty shell |
-| Signup | Create the first firm, client, users, and engagement | Capture firm details, statement basis, period, and reviewer requirement | Establishes the tenant and first accountable workflow |
+| Signup | Create the practitioner firm account | Capture only firm and administrator identity and credentials | Establishes the tenant and administrator without creating a client or engagement |
 
 ### Firm-level pages
 
@@ -830,7 +830,7 @@ The frontend must expose the accounting workflow rather than mirror backend modu
 | --- | --- | --- | --- |
 | Dashboard | Identify portfolio attention | Show engagements needing mapping, information, review, or finalisation | Useful only when it drives work; decorative metrics are not relevant |
 | Clients | Manage permanent entity context | Open entity records and their financial-year engagements | Separates permanent client facts from annual preparation work |
-| Engagements | Enter or resume a preparation file | Select the client, period, basis, processor, reviewer, status, and next action | Primary operational register for a multi-client firm |
+| Engagements | Enter or resume a preparation file | Select the client, period, processor, reviewer, status, and next action | Primary operational register for a multi-client firm |
 | My Tasks | Find assigned work | Deep-link to missing note fields, mapping reviews, validations, and comments | Reduces searching through every note |
 | Outputs | Find generated deliverables | Inspect version, mode, basis, source revision, integrity state, and download | Replaces duplicated Documents and Reports pages |
 | Settings | Administer the firm | Manage team, roles, templates, integrations, terminology, and subscription | Firm controls must not be mixed into an engagement note form |
@@ -839,45 +839,31 @@ The frontend must expose the accounting workflow rather than mirror backend modu
 
 | Stage | Need | User activity | Product responsibility |
 | --- | --- | --- | --- |
-| Setup | Define what is being prepared | Confirm entity, period, Actual/Provisional/Projected basis, framework, rounding, assignments, first-year status, MSME facts, operations, and cash-flow choice | Persist authoritative preparation and applicability facts and explain downstream impact |
+| Setup | Define what is being prepared | Confirm entity, period, framework, rounding, assignments, first-year status, MSME facts, operations, and cash-flow choice | Persist authoritative preparation and applicability facts and explain downstream impact |
 | Sources | Establish trustworthy current and comparative data | Analyse Tally, Zoho, or `.xlsx` current books; analyse `.xlsx`/born-digital PDF previous statements; link a prior engagement; or enter manual comparatives | Discard original source bytes, persist only confirmed normalized versions and audit metadata, and never alter accounting meaning |
 | Mapping | Decide where every ledger belongs | Review unmapped or low-confidence ledgers, rationale, balances, comparative mapping, and overrides | Ensure no ledger disappears and every classification is confirmed or escalated |
-| Prepare | Build the statements and notes | Complete policies, note schedules, cash flow, manual disclosures, projected assumptions, and provisional adjustments | Derive what can be derived; ask only for facts the source cannot provide |
+| Prepare | Build the statements and notes | Complete policies, note schedules, cash flow, and manual disclosures | Derive what can be derived; ask only for facts the source cannot provide |
 | Validate | Test the current revision | Resolve reconciliations, hard blockers, warnings, stale decisions, and permitted overrides | Name the exact gate effect and link each issue to its corrective field |
 | Review | Record independent review | Submit a revision, discuss findings, return or approve notes/sections, and approve the engagement | Enforce role and lifecycle rules and retain a complete event history |
-| Finalise | Authorise and release outputs | Complete signatories and UDIN, review final blockers, prepare MRL, generate outputs, and inspect versions | Generate final output only from approved canonical state and retain integrity metadata |
+| Finalise | Authorise and release outputs | Complete signatories and UDIN, review final blockers, generate outputs, and inspect versions | Generate final output only from approved canonical state and retain integrity metadata |
 
 ### Persistent workbench surfaces
 
 | Surface | Need | Use | Relevance |
 | --- | --- | --- | --- |
-| Engagement context bar | Prevent cross-client mistakes | Keep client, period, basis, status, processor, and reviewer visible | The user must always know which financial statements are being changed |
+| Engagement context bar | Prevent cross-client mistakes | Keep client, period, status, processor, and reviewer visible | The user must always know which financial statements are being changed |
 | Seven-stage navigation | Move without losing context | Open Setup through Finalise directly and show open-item counts | A blocker must not trap the user away from the field needed to fix it |
 | Working-paper index | Replace giant note lists | Group notes and statements by needs input, review, ready, and not applicable | One authoritative index prevents duplicate editing surfaces |
 | Evidence inspector | Prove every material amount | Show source, ledger, mapping, calculation, validation, comment, and history | Accuracy and review depend on traceability, not visual confidence |
 | Lifecycle action bar | Prevent invalid transitions | Present the one valid save, submit, return, approve, reopen, or export action with prerequisites | The frontend must not send actions known to violate backend state or role |
 
-### Basis-specific workflow
+### Source-finalisation contract
 
-| Basis | User must provide | Product must do |
-| --- | --- | --- |
-| Actual | Finalised and reconciled reporting-period balances | Apply the normal finalisation gate and actual statement titles |
-| Provisional | Reconciled provisional balances and known outstanding year-end adjustments | Retain the provisional limitation in draft and final output; never label it actual |
-| Projected | Projected balances, assumptions, horizon, and preparation method | Retain the projection limitation, distinguish assumptions from achieved results, and never invent assumptions |
-
-Draft/final is separate from the basis. A final provisional statement is still provisional, and a final projected statement is still projected.
-
-#### Implemented basis-evidence contract
-
-The frontend saves basis evidence through `PUT /engine/engagements/{engagement_id}/state` under `basis_details`. The backend normalises it into the authoritative engagement state; it must never remain only in React state.
-
-| Basis | Canonical object | Fields collected from the user |
-| --- | --- | --- |
-| Actual | `basis_details.actual` | `balances_finalised`, `reconciliation_reference` |
-| Provisional | `basis_details.provisional` | `adjustment_status` (`NONE` or `OUTSTANDING`), `outstanding_adjustments`, `limitation_statement` |
-| Projected | `basis_details.projected` | `projection_horizon`, `methodology`, `assumptions`, `limitation_statement` |
-
-These fields document management inputs; they do not authorise the product to invent adjustments, assumptions, or reconciliations. If the basis changes before source import, the frontend must show and save the corresponding evidence object. After source import, period and basis changes are blocked to protect lineage.
+Lexical prepares financial statements only from finalised and reconciled reporting-period balances.
+The frontend saves `balances_finalised` and the optional `reconciliation_reference` through
+`PUT /engine/engagements/{engagement_id}/state` under `source_confirmation`. The backend normalises
+this into authoritative engagement state and blocks output until finalisation is confirmed. After
+source import, reporting-period changes remain blocked to protect lineage.
 
 ### Product workflow decision matrix
 

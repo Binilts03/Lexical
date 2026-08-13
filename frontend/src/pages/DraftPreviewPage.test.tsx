@@ -57,7 +57,7 @@ function state(): EngagementState {
   return {
     entity: { constitution: "PARTNERSHIP", name: "Demo Entity" },
     export: { final_blockers: [], ready_for_draft: false, ready_for_final: false },
-    meta: { engagement_id: "engagement", entity_id: "entity", statement_basis: "ACTUAL", status: "DRAFT", tenant_id: "tenant" },
+    meta: { engagement_id: "engagement", entity_id: "entity", status: "DRAFT", tenant_id: "tenant" },
     source_data: { trial_balance_summary: { ledger_count: 0 } },
     statements: {},
     validations: { hard_blockers: [] },

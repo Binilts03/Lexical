@@ -27,6 +27,7 @@ from app.domain.engagement_setup import (
     validate_rounding_basis,
 )
 from app.domain.exceptions import EntityNotFoundError
+from app.domain.msme import MsmeCriteria, determine_msme_status
 from app.domain.note_applicability import (
     DisclosureTrigger,
     NoteApplicabilityContext,
@@ -412,6 +413,7 @@ def upsert_engagement_state(
     is_first_year: bool | None = None,
     is_msme: bool | None = None,
     as18_as28_exempt: bool | None = None,
+    msme_criteria: dict | None = None,
     as22_deferred_tax_exemption_availed: bool | None = None,
     cash_flow_included: bool | None = None,
     cash_flow_decline_reason: str | None = None,
@@ -420,7 +422,7 @@ def upsert_engagement_state(
     msme_exemptions_availed: list[str] | None = None,
     preparation_profile: dict | None = None,
     firm_templates: dict | None = None,
-    basis_details: dict | None = None,
+    source_confirmation: dict | None = None,
     note_1: dict | None = None,
     note_2: dict | None = None,
     schedules: dict | None = None,
@@ -450,6 +452,14 @@ def upsert_engagement_state(
         state.cash_flow_included = cash_flow_included
 
     notes_json = dict(state.notes_json or {})
+    if msme_criteria is not None:
+        normalised_criteria = _normalised_msme_criteria(msme_criteria)
+        determination = determine_msme_status(MsmeCriteria(**normalised_criteria))
+        state.is_msme = determination.is_msme
+        state.as18_as28_exempt = determination.as18_as28_exempt
+        if not determination.is_msme:
+            state.as22_deferred_tax_exemption_availed = False
+        notes_json["msme_criteria"] = normalised_criteria
     invalidated_notes: set[int] = set()
     clears_imported_comparatives = is_first_year is True or comparative_source in {
         "MANUAL_ENTRY",
@@ -502,8 +512,8 @@ def upsert_engagement_state(
         notes_json["preparation_profile"] = updated_profile
     if firm_templates is not None:
         notes_json["firm_templates"] = _normalised_firm_templates(firm_templates)
-    if basis_details is not None:
-        notes_json["basis_details"] = _normalised_basis_details(basis_details)
+    if source_confirmation is not None:
+        notes_json["source_confirmation"] = _normalised_source_confirmation(source_confirmation)
     if note_1 is not None:
         existing_note_1 = dict(notes_json.get("note_1", {}))
         updated_note_1 = {**existing_note_1, **note_1}
@@ -722,7 +732,6 @@ def build_engagement_state(
         statements,
         compliance,
         state,
-        statement_basis=engagement.statement_basis.value,
     )
     raw_hard_blockers.extend(_comparative_period_blockers(engagement, state))
     raw_hard_blockers = [_with_validation_remediation(blocker) for blocker in raw_hard_blockers]
@@ -750,7 +759,6 @@ def build_engagement_state(
             "entity_id": str(engagement.entity_id),
             "tenant_id": str(engagement.tenant_id),
             "status": engagement.status.value,
-            "statement_basis": engagement.statement_basis.value,
             "prior_engagement_id": (
                 str(engagement.prior_engagement_id) if engagement.prior_engagement_id else None
             ),
@@ -832,8 +840,8 @@ def build_engagement_state(
             "version_summary": _version_summary(exports),
         },
         "firm_templates": _firm_templates_payload(state.notes_json or {}),
-        "basis_details": _normalised_basis_details(
-            (state.notes_json or {}).get("basis_details", {})
+        "source_confirmation": _normalised_source_confirmation(
+            (state.notes_json or {}).get("source_confirmation", {})
         ),
     }
     # Staleness flags hash the canonical state; the "export" section is
@@ -1199,6 +1207,16 @@ def _normalised_preparation_profile(profile: dict) -> dict:
     }
 
 
+def _normalised_msme_criteria(criteria: dict) -> dict:
+    return {
+        "securities_not_listed": bool(criteria["securities_not_listed"]),
+        "not_bank_fi_insurance": bool(criteria["not_bank_fi_insurance"]),
+        "turnover_crore": float(criteria["turnover_crore"]),
+        "borrowings_crore": float(criteria["borrowings_crore"]),
+        "not_holding_subsidiary_of_non_msme": bool(criteria["not_holding_subsidiary_of_non_msme"]),
+    }
+
+
 def _normalised_firm_templates(raw_templates: object) -> dict:
     if not isinstance(raw_templates, dict):
         return {}
@@ -1222,37 +1240,15 @@ def _firm_templates_payload(notes_json: dict) -> dict:
     return _normalised_firm_templates(notes_json.get("firm_templates", {}))
 
 
-def _normalised_basis_details(raw_details: object) -> dict:
-    if not isinstance(raw_details, dict):
+def _normalised_source_confirmation(raw_confirmation: object) -> dict:
+    if not isinstance(raw_confirmation, dict):
         return {}
-    result: dict[str, dict] = {}
-    actual = raw_details.get("actual")
-    if isinstance(actual, dict):
-        result["actual"] = {
-            "balances_finalised": bool(actual.get("balances_finalised", False)),
-            "reconciliation_reference": str(
-                actual.get("reconciliation_reference", "") or ""
-            ).strip(),
-        }
-    provisional = raw_details.get("provisional")
-    if isinstance(provisional, dict):
-        status = str(provisional.get("adjustment_status", "NONE") or "NONE").upper()
-        result["provisional"] = {
-            "adjustment_status": status if status in {"NONE", "OUTSTANDING"} else "NONE",
-            "outstanding_adjustments": _normalised_evidence_items(
-                provisional.get("outstanding_adjustments")
-            ),
-            "limitation_statement": str(provisional.get("limitation_statement", "") or "").strip(),
-        }
-    projected = raw_details.get("projected")
-    if isinstance(projected, dict):
-        result["projected"] = {
-            "projection_horizon": str(projected.get("projection_horizon", "") or "").strip(),
-            "methodology": str(projected.get("methodology", "") or "").strip(),
-            "assumptions": _normalised_evidence_items(projected.get("assumptions")),
-            "limitation_statement": str(projected.get("limitation_statement", "") or "").strip(),
-        }
-    return result
+    return {
+        "balances_finalised": bool(raw_confirmation.get("balances_finalised", False)),
+        "reconciliation_reference": str(
+            raw_confirmation.get("reconciliation_reference", "") or ""
+        ).strip(),
+    }
 
 
 def _normalised_evidence_items(raw_items: object) -> list[str]:
@@ -1267,8 +1263,6 @@ def _preparation_profile_payload(entity: ClientEntity, notes_json: dict) -> dict
     operations = dict(stored.get("operations", {}))
     if "model" not in ownership:
         ownership["model"] = _default_ownership_model(entity.constitution)
-    if "has_current_accounts" not in ownership:
-        ownership["has_current_accounts"] = entity.constitution in PARTNERSHIP_CONSTITUTIONS
     required_questions = _preparation_profile_required_questions(notes_json)
     return {
         "ownership": ownership,
@@ -1421,7 +1415,8 @@ def _entity_payload(
         "rounding_display_label": _rounding_label(state.rounding_basis),
         "msme_determination": {
             "is_msme": state.is_msme,
-            "criteria_answers": {},
+            "determined": isinstance((state.notes_json or {}).get("msme_criteria"), dict),
+            "criteria_answers": dict((state.notes_json or {}).get("msme_criteria", {})),
             "as18_as28_exempt": state.as18_as28_exempt,
             "as22_deferred_tax_availed": state.as22_deferred_tax_exemption_availed,
             "exemptions_availed": _msme_exemptions_payload(state, state.notes_json or {}),
@@ -1476,12 +1471,10 @@ def _hard_blockers(
     statements: dict,
     compliance: EngagementComplianceProfile | None,
     state: EngagementStateRecord,
-    *,
-    statement_basis: str,
 ) -> list[dict]:
     blockers: list[dict] = []
     blockers.extend(_setup_state_blockers(state, statements))
-    blockers.extend(_basis_details_blockers(statement_basis, state.notes_json or {}))
+    blockers.extend(_source_confirmation_blockers(state.notes_json or {}))
     blockers.extend(_comparative_source_blockers(state, classifications))
     blockers.extend(_rounding_basis_blockers(state, notes))
     if not classifications:
@@ -1568,61 +1561,19 @@ def _hard_blockers(
     return blockers
 
 
-def _basis_details_blockers(statement_basis: str, notes_json: dict) -> list[dict]:
-    details = _normalised_basis_details(notes_json.get("basis_details", {}))
-    basis = statement_basis.upper()
-    if basis == "ACTUAL":
-        if details.get("actual", {}).get("balances_finalised") is True:
-            return []
-        return [
-            {
-                "code": "ACTUAL_BALANCES_FINALISATION_REQUIRED",
-                "severity": "ERROR",
-                "message": (
-                    "Confirm that all year-end entries are posted and the reporting-period "
-                    "trial balance is final."
-                ),
-            }
-        ]
-    if basis == "PROVISIONAL":
-        provisional = details.get("provisional", {})
-        blockers: list[dict] = []
-        if not provisional.get("limitation_statement"):
-            blockers.append(
-                {
-                    "code": "PROVISIONAL_LIMITATION_REQUIRED",
-                    "severity": "ERROR",
-                    "message": "Provisional statements require the limitation shown to readers.",
-                }
-            )
-        if provisional.get("adjustment_status") == "OUTSTANDING" and not provisional.get(
-            "outstanding_adjustments"
-        ):
-            blockers.append(
-                {
-                    "code": "PROVISIONAL_ADJUSTMENTS_REQUIRED",
-                    "severity": "ERROR",
-                    "message": (
-                        "List each outstanding year-end adjustment for provisional statements."
-                    ),
-                }
-            )
-        return blockers
-    projected = details.get("projected", {})
-    requirements = {
-        "projection_horizon": "Projection period is required.",
-        "methodology": "Projection methodology is required.",
-        "assumptions": "At least one projection assumption is required.",
-        "limitation_statement": "Projected statements require the limitation shown to readers.",
-    }
+def _source_confirmation_blockers(notes_json: dict) -> list[dict]:
+    confirmation = _normalised_source_confirmation(notes_json.get("source_confirmation", {}))
+    if confirmation.get("balances_finalised") is True:
+        return []
     return [
         {
-            "code": f"PROJECTED_{field.upper()}_REQUIRED",
+            "code": "ACTUAL_BALANCES_FINALISATION_REQUIRED",
             "severity": "ERROR",
-            "message": message,
+            "message": (
+                "Confirm that all year-end entries are posted and the reporting-period "
+                "trial balance is final."
+            ),
         }
-        for field, message in requirements.items()
-        if not projected.get(field)
     ]
 
 
@@ -2035,6 +1986,14 @@ def _msme_exemptions_payload(state: EngagementStateRecord, notes_json: dict) -> 
 
 def _setup_state_blockers(state: EngagementStateRecord, statements: dict) -> list[dict]:
     blockers: list[dict] = []
+    if not isinstance((state.notes_json or {}).get("msme_criteria"), dict):
+        blockers.append(
+            {
+                "code": "MSME_CRITERIA_REQUIRED",
+                "severity": "ERROR",
+                "message": "Complete the five ICAI MSME criteria before release.",
+            }
+        )
     if not state.is_msme and state.as18_as28_exempt:
         blockers.append(
             {

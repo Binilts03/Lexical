@@ -293,7 +293,7 @@ Opening accumulated DTA/DTL must be adjusted against opening Revenue Reserves/Ow
 - Total outstanding dues of MSME suppliers
 - Total outstanding dues of creditors other than MSME
 
-**MSME Disclosure table** (see Data Import Spec Section 7 for data collection):
+**MSME Disclosure table** (see Data Import Spec Section 8 for data collection):
 All five MSMED Act disclosure items as per ICAI format.
 
 **Columns:** Current year | Prior year
@@ -500,7 +500,7 @@ Goodwill | Brands/Trademarks | Computer Software | Mining Rights | Masthead & Pu
 **Unbilled receivables** (shown separately)
 
 **Data source for ageing:**
-- If Tally bill-wise export is available: auto-classify based on due dates
+- If Tally or Zoho Books bill-wise data is available: auto-classify based on due dates
 - If not available: user enters amounts in < 6 months and > 6 months buckets
 
 **Columns:** Current year | Prior year

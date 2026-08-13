@@ -11,8 +11,97 @@ from app.api.auth import CSRF_COOKIE_NAME, REFRESH_COOKIE_NAME, hash_password
 from app.application.bootstrap import bootstrap_configured_admin
 from app.core.config import get_settings
 from app.main import app
-from app.persistence.models import Base, RefreshTokenSession, Tenant, User
+from app.persistence.models import Base, ClientEntity, Engagement, RefreshTokenSession, Tenant, User
 from app.persistence.session import get_session
+
+
+def test_signup_creates_only_a_firm_account_and_authenticates_it() -> None:
+    session = _session()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        client = TestClient(app)
+        response = client.post(
+            "/auth/signup",
+            json={
+                "admin_name": "CA Admin",
+                "email": "admin@example.test",
+                "firm_name": "Example CA Firm",
+                "password": "correct-password",
+            },
+        )
+        tokens = response.json()
+        me = client.get(
+            "/auth/me",
+            headers={"Authorization": f"Bearer {tokens['access_token']}"},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 201
+    assert me.status_code == 200
+    assert me.json()["firm_name"] == "Example CA Firm"
+    assert session.query(Tenant).count() == 1
+    assert session.query(User).count() == 1
+    assert session.query(ClientEntity).count() == 0
+    assert session.query(Engagement).count() == 0
+
+
+def test_signup_rejects_removed_client_and_engagement_fields() -> None:
+    response = TestClient(app).post(
+        "/auth/signup",
+        json={
+            "admin_name": "CA Admin",
+            "client_name": "Legacy Client",
+            "email": "admin@example.test",
+            "firm_name": "Example CA Firm",
+            "password": "correct-password",
+            "statement_basis": "PROJECTED",
+        },
+    )
+
+    assert response.status_code == 422
+
+
+def test_signup_rejects_an_existing_email_without_creating_an_orphan_tenant() -> None:
+    session = _session()
+    tenant = Tenant(firm_name="Existing Firm")
+    session.add(tenant)
+    session.flush()
+    session.add(
+        User(
+            tenant_id=tenant.tenant_id,
+            email="admin@example.test",
+            name="Existing Admin",
+            role="firm_admin",
+            password_hash=hash_password("correct-password"),
+        )
+    )
+    session.commit()
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        response = TestClient(app).post(
+            "/auth/signup",
+            json={
+                "admin_name": "Second Admin",
+                "email": "ADMIN@example.test",
+                "firm_name": "Second Firm",
+                "password": "correct-password",
+            },
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 409
+    assert session.query(Tenant).count() == 1
+    assert session.query(User).count() == 1
 
 
 def test_login_issues_bearer_tokens_and_bearer_token_authorizes_tenant_request() -> None:

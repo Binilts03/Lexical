@@ -13,9 +13,9 @@ import { ComparativePanel } from "../components/ComparativePanel";
 import { Alert, Field, FileField, IssueList, Page } from "../components/Primitives";
 import { SourceAnalysisReview } from "../components/SourceAnalysisReview";
 import { money } from "../workflow/format";
-import { sourceProcessed, statementBasisImportNotice } from "../workflow/model";
+import { sourceProcessed } from "../workflow/model";
 
-type CurrentSourceChoice = SourceAnalysisFormat | "ZOHO";
+type CurrentSourceChoice = "" | "TALLY" | "ZOHO" | "XLSX";
 
 export function DataIngestionPage({
   busy,
@@ -61,7 +61,8 @@ export function DataIngestionPage({
   zohoForm: { authorizationCode: string; authorizationState: string; authorizationUrl: string; organizationId: string };
 }) {
   const sourcePurpose: SourceAnalysisPurpose = "CURRENT_TRIAL_BALANCE";
-  const [sourceChoice, setSourceChoice] = useState<CurrentSourceChoice>("TALLY_XML");
+  const [sourceChoice, setSourceChoice] = useState<CurrentSourceChoice>("");
+  const [tallyFormat, setTallyFormat] = useState<"TALLY_XML" | "TALLY_NCE_XML">("TALLY_XML");
   const [sourceFile, setSourceFile] = useState<File | null>(null);
   const [sourceFileInputKey, setSourceFileInputKey] = useState(0);
   const [sourceAnalysis, setSourceAnalysis] = useState<SourceAnalysisResponse | null>(null);
@@ -72,7 +73,7 @@ export function DataIngestionPage({
   const latestImport = importLog[importLog.length - 1];
   const latestImportAt = typeof latestImport?.imported_at === "string" ? latestImport.imported_at : null;
   const hasSourceData = sourceProcessed(state);
-  const noticeText = statementBasisImportNotice(state?.meta.statement_basis);
+  const noticeText = "Import only finalised, verified, and reconciled balances with all year-end adjustments posted.";
   const supportingNeeds = supportingFileNeeds(state);
   const engagementLoaded = state !== null;
 
@@ -82,15 +83,16 @@ export function DataIngestionPage({
     setSourceAnalysis(null);
     setLimitationsAcknowledged(false);
     setSourceFileInputKey((current) => current + 1);
-  }, [state?.meta.engagement_id, sourceChoice]);
+  }, [state?.meta.engagement_id, sourceChoice, tallyFormat]);
 
   async function analyzeCurrentSource() {
     if (!sourceFile || sourceChoice === "ZOHO") return;
     const file = sourceFile;
+    const sourceFormat: SourceAnalysisFormat = sourceChoice === "TALLY" ? tallyFormat : "XLSX";
     const requestId = ++analysisRequestId.current;
     setSourceAnalysis(null);
     try {
-      const response = await onAnalyzeSource(file, sourcePurpose, sourceChoice, positiveValuesRepresent || undefined, limitationsAcknowledged);
+      const response = await onAnalyzeSource(file, sourcePurpose, sourceFormat, positiveValuesRepresent || undefined, limitationsAcknowledged);
       if (requestId === analysisRequestId.current) {
         setSourceFile(null);
         setSourceFileInputKey((current) => current + 1);
@@ -116,7 +118,7 @@ export function DataIngestionPage({
       {!engagementLoaded ? <Alert>Loading the selected engagement before source inputs become available.</Alert> : null}
       {!canPrepare && canUseBackend ? <Alert>This engagement is read-only for your account. Only its assigned processor can import or change source data.</Alert> : null}
 
-      <BasisWorkflow busy={busy} canPrepare={canPrepare && engagementLoaded} onUpdateState={onUpdateState} state={state} />
+      <SourceFinalisation busy={busy} canPrepare={canPrepare && engagementLoaded} onUpdateState={onUpdateState} state={state} />
       {/* Collapsible notice — compact by default */}
       <ImportNotice text={noticeText} />
 
@@ -126,24 +128,28 @@ export function DataIngestionPage({
           <div><h3>Current-year trial balance</h3><p>Choose the source format exported by your accounting system.</p></div>
           <span className="period-context">Current period: {periodRange(state?.period?.start, state?.period?.end)}</span>
         </div>
-        <div className="source-selector-grid source-selector-grid-single">
-          <label className="field"><span>Format or source</span><select disabled={busy || !canPrepare} onChange={(event: { target: { value: string } }) => setSourceChoice(event.target.value as CurrentSourceChoice)} value={sourceChoice}><option value="TALLY_XML">Ordinary Tally XML</option><option value="TALLY_NCE_XML">Tally NCE XML</option><option value="XLSX">Excel workbook (.xlsx)</option><option value="ZOHO">Connected Zoho Books</option></select><small>Choose the format actually exported by the accounting system.</small></label>
-        </div>
-        {sourceChoice !== "ZOHO" ? (
+        <fieldset className="choice-grid source-system-choices" disabled={busy || !canPrepare}>
+          <legend>Accounting source</legend>
+          <label className={sourceChoice === "TALLY" ? "choice-card selected" : "choice-card"}><input checked={sourceChoice === "TALLY"} name="current-source" onChange={() => setSourceChoice("TALLY")} type="radio" /><span><strong>Tally</strong><small>Analyse an ordinary or NCE XML export.</small></span></label>
+          <label className={sourceChoice === "ZOHO" ? "choice-card selected" : "choice-card"}><input checked={sourceChoice === "ZOHO"} name="current-source" onChange={() => setSourceChoice("ZOHO")} type="radio" /><span><strong>Zoho Books</strong><small>Authorize and import directly from your organisation.</small></span></label>
+          <label className={sourceChoice === "XLSX" ? "choice-card selected" : "choice-card"}><input checked={sourceChoice === "XLSX"} name="current-source" onChange={() => setSourceChoice("XLSX")} type="radio" /><span><strong>Excel</strong><small>Analyse a structured trial-balance workbook.</small></span></label>
+        </fieldset>
+        {sourceChoice === "TALLY" ? <label className="field"><span>Tally export format</span><select disabled={busy || !canPrepare} onChange={(event: { target: { value: string } }) => setTallyFormat(event.target.value as typeof tallyFormat)} value={tallyFormat}><option value="TALLY_XML">Ordinary Tally XML</option><option value="TALLY_NCE_XML">Tally NCE XML</option></select></label> : null}
+        {sourceChoice && sourceChoice !== "ZOHO" ? (
           <div className="import-form-area">
             <div className="primary-file-step">
               <span>1</span>
               <div>
                 <h3>Select a file for one-time analysis</h3>
-                <FileField accept={acceptForFormat(sourceChoice)} disabled={busy || !canPrepare} fileName={sourceFile?.name} help="The original file is discarded after analysis and must be uploaded again if this page is refreshed." key={sourceFileInputKey} label={fileLabel(sourceChoice, sourcePurpose)} onChange={(fileList) => setSourceFile(Array.from(fileList ?? [])[0] ?? null)} />
+                <FileField accept={acceptForFormat(sourceChoice === "TALLY" ? tallyFormat : "XLSX")} disabled={busy || !canPrepare} fileName={sourceFile?.name} help="The original file is discarded after analysis and must be uploaded again if this page is refreshed." key={sourceFileInputKey} label={fileLabel(sourceChoice === "TALLY" ? tallyFormat : "XLSX", sourcePurpose)} onChange={(fileList) => setSourceFile(Array.from(fileList ?? [])[0] ?? null)} />
               </div>
             </div>
             {sourceChoice === "XLSX" ? <label className="field sign-convention-field"><span>Positive signed balances represent</span><select onChange={(event: { target: { value: string } }) => setPositiveValuesRepresent(event.target.value as "" | "DEBIT" | "CREDIT")} value={positiveValuesRepresent}><option value="">Auto-detect from debit/credit columns</option><option value="DEBIT">Debit balances</option><option value="CREDIT">Credit balances</option></select><small>Use this only for a single signed-balance column.</small></label> : null}
-            <label className="check-row"><input checked={limitationsAcknowledged} onChange={(event: { target: { checked: boolean } }) => setLimitationsAcknowledged(event.target.checked)} type="checkbox" /><span>{sourceAcknowledgement(sourceChoice)}</span></label>
+            <label className="check-row"><input checked={limitationsAcknowledged} onChange={(event: { target: { checked: boolean } }) => setLimitationsAcknowledged(event.target.checked)} type="checkbox" /><span>{sourceAcknowledgement(sourceChoice === "TALLY" ? tallyFormat : "XLSX")}</span></label>
             <button className="primary" disabled={busy || !canUseBackend || !canPrepare || !engagementLoaded || !sourceFile || !limitationsAcknowledged} onClick={() => void analyzeCurrentSource()} type="button"><UploadCloud aria-hidden="true" size={16} />{busy ? "Analysing…" : "Analyse without retaining file"}</button>
             <SourceCardStatus available={hasSourceData} importedAt={latestImportAt} title="Confirmed normalized source" />
           </div>
-        ) : (
+        ) : sourceChoice === "ZOHO" ? (
           <div className="import-form-area">
             <div className="zoho-step">
               <div className="zoho-step-num">1</div>
@@ -184,7 +190,7 @@ export function DataIngestionPage({
               title="Zoho Books Import"
             />
           </div>
-        )}
+        ) : <p className="muted">Select Tally, Zoho Books, or Excel to continue.</p>}
         {sourceAnalysis ? <SourceAnalysisReview analysisResponse={sourceAnalysis} busy={busy} onCommit={commitCurrentSource} onDiscard={() => setSourceAnalysis(null)} /> : null}
       </section>
 
@@ -220,90 +226,49 @@ export function DataIngestionPage({
   );
 }
 
-function BasisWorkflow({ busy, canPrepare, onUpdateState, state }: { busy: boolean; canPrepare: boolean; onUpdateState: (payload: EngagementStateUpdatePayload) => Promise<boolean | void>; state: EngagementState | null }) {
-  const basis = state?.meta.statement_basis ?? "ACTUAL";
-  const stored = state?.basis_details?.[basis.toLowerCase()] ?? {};
+function SourceFinalisation({ busy, canPrepare, onUpdateState, state }: { busy: boolean; canPrepare: boolean; onUpdateState: (payload: EngagementStateUpdatePayload) => Promise<boolean | void>; state: EngagementState | null }) {
+  const stored = state?.source_confirmation ?? {};
   const [saveMessage, setSaveMessage] = useState("");
   const [details, setDetails] = useState({
-    adjustmentStatus: String(stored.adjustment_status ?? "NONE"),
-    assumptions: Array.isArray(stored.assumptions) ? stored.assumptions.join("\n") : "",
     balancesFinalised: Boolean(stored.balances_finalised),
-    limitation: String(stored.limitation_statement ?? ""),
-    methodology: String(stored.methodology ?? ""),
-    outstandingAdjustments: Array.isArray(stored.outstanding_adjustments) ? stored.outstanding_adjustments.join("\n") : "",
-    projectionHorizon: String(stored.projection_horizon ?? ""),
     reconciliationReference: String(stored.reconciliation_reference ?? ""),
   });
   useEffect(() => {
-    const next = state?.basis_details?.[basis.toLowerCase()] ?? {};
+    const next = state?.source_confirmation ?? {};
     setDetails({
-      adjustmentStatus: String(next.adjustment_status ?? "NONE"),
-      assumptions: Array.isArray(next.assumptions) ? next.assumptions.join("\n") : "",
       balancesFinalised: Boolean(next.balances_finalised),
-      limitation: String(next.limitation_statement ?? ""),
-      methodology: String(next.methodology ?? ""),
-      outstandingAdjustments: Array.isArray(next.outstanding_adjustments) ? next.outstanding_adjustments.join("\n") : "",
-      projectionHorizon: String(next.projection_horizon ?? ""),
       reconciliationReference: String(next.reconciliation_reference ?? ""),
     });
     setSaveMessage("");
-  }, [basis, state?.basis_details]);
+  }, [state?.source_confirmation]);
   const changeDetails = (change: Partial<typeof details>) => {
     setDetails((current) => ({ ...current, ...change }));
     setSaveMessage("");
   };
   const saveDetails = async () => {
     setSaveMessage("");
-    const saved = await onUpdateState({ basis_details: basisPayload(basis, details) });
+    const saved = await onUpdateState({ source_confirmation: { balances_finalised: details.balancesFinalised, reconciliation_reference: details.reconciliationReference } });
     if (saved === false) return;
-    setSaveMessage(basis === "ACTUAL" ? "Source status saved." : basis === "PROVISIONAL" ? "Provisional details saved." : "Projection details saved.");
+    setSaveMessage("Source status saved.");
   };
-  const content = basis === "PROJECTED"
-    ? {
-        label: "Projected statements",
-        title: "Describe how the projected figures were prepared",
-        description: "Enter the forecast period, method, and assumptions used. Lexical uses your projected balances and does not invent assumptions.",
-      }
-    : basis === "PROVISIONAL"
-      ? {
-          label: "Provisional statements",
-          title: "Record what is still provisional",
-          description: "Identify any year-end adjustments that are still pending and state the limitation that must appear with the statements.",
-        }
-      : {
-          label: "Actual statements",
-          title: "Confirm that the imported balances are final",
-          description: "This confirmation tells Lexical that all year-end entries are posted and the reporting-period trial balance is ready for statement preparation. It does not alter any amount.",
-        };
 
   return (
-    <section className={`basis-workflow basis-${basis.toLowerCase()}`} aria-label={content.label}>
-      <div className="basis-copy">
-        <span className="basis-label">Statement basis: {content.label}</span>
-        <h3>{content.title}</h3>
-        <p>{content.description}</p>
+    <section className="source-finalisation" aria-label="Source finalisation">
+      <div className="source-finalisation-copy">
+        <span className="source-finalisation-label">Source confirmation</span>
+        <h3>Confirm that the imported balances are final</h3>
+        <p>This confirmation tells Lexical that all year-end entries are posted and the reporting-period trial balance is ready for statement preparation. It does not alter any amount.</p>
       </div>
-      <div className="basis-inputs">
-        {basis === "ACTUAL" ? <><label className="check-row"><input checked={details.balancesFinalised} onChange={(event: { target: { checked: boolean } }) => changeDetails({ balancesFinalised: event.target.checked })} type="checkbox" />Yes, all year-end entries are posted and the trial balance is final</label><Field help="Optional. Enter your firm's working-paper number, file name, or review reference so another accountant can trace this confirmation." label="Where was this checked?" value={details.reconciliationReference} onChange={(value) => changeDetails({ reconciliationReference: value })} /></> : null}
-        {basis === "PROVISIONAL" ? <><label className="field"><span>Are year-end adjustments still pending?</span><select value={details.adjustmentStatus} onChange={(event: { target: { value: string } }) => changeDetails({ adjustmentStatus: event.target.value })}><option value="NONE">No pending adjustments identified</option><option value="OUTSTANDING">Yes, adjustments remain outstanding</option></select></label>{details.adjustmentStatus === "OUTSTANDING" ? <label className="field"><span>List each pending adjustment</span><textarea value={details.outstandingAdjustments} onChange={(event: { target: { value: string } }) => changeDetails({ outstandingAdjustments: event.target.value })} /></label> : null}<label className="field"><span>Statement limitation shown to readers</span><textarea value={details.limitation} onChange={(event: { target: { value: string } }) => changeDetails({ limitation: event.target.value })} /></label></> : null}
-        {basis === "PROJECTED" ? <><Field label="Projection period" value={details.projectionHorizon} onChange={(value) => changeDetails({ projectionHorizon: value })} /><label className="field"><span>How were the figures projected?</span><textarea value={details.methodology} onChange={(event: { target: { value: string } }) => changeDetails({ methodology: event.target.value })} /></label><label className="field"><span>Key assumptions, one per line</span><textarea value={details.assumptions} onChange={(event: { target: { value: string } }) => changeDetails({ assumptions: event.target.value })} /></label><label className="field"><span>Statement limitation shown to readers</span><textarea value={details.limitation} onChange={(event: { target: { value: string } }) => changeDetails({ limitation: event.target.value })} /></label></> : null}
+      <div className="source-finalisation-inputs">
+        <label className="check-row"><input checked={details.balancesFinalised} onChange={(event: { target: { checked: boolean } }) => changeDetails({ balancesFinalised: event.target.checked })} type="checkbox" />Yes, all year-end entries are posted and the trial balance is final</label>
+        <Field help="Optional. Enter your firm's working-paper number, file name, or review reference so another accountant can trace this confirmation." label="Where was this checked?" value={details.reconciliationReference} onChange={(value) => changeDetails({ reconciliationReference: value })} />
         <div className="save-row">
-          <button className="primary" disabled={busy || !canPrepare || (basis === "ACTUAL" && !details.balancesFinalised)} onClick={() => void saveDetails()} type="button">{basis === "ACTUAL" ? "Save source confirmation" : basis === "PROVISIONAL" ? "Save provisional details" : "Save projection details"}</button>
+          <button className="primary" disabled={busy || !canPrepare || !details.balancesFinalised} onClick={() => void saveDetails()} type="button">Save source confirmation</button>
           {saveMessage ? <span className="inline-save-confirmation"><CheckCircle2 aria-hidden="true" size={15} />{saveMessage}</span> : null}
         </div>
       </div>
     </section>
   );
-}
-
-function basisPayload(basis: string, details: { adjustmentStatus: string; assumptions: string; balancesFinalised: boolean; limitation: string; methodology: string; outstandingAdjustments: string; projectionHorizon: string; reconciliationReference: string }): Record<string, Record<string, unknown>> {
-  if (basis === "PROJECTED") return { projected: { assumptions: evidenceLines(details.assumptions), limitation_statement: details.limitation, methodology: details.methodology, projection_horizon: details.projectionHorizon } };
-  if (basis === "PROVISIONAL") return { provisional: { adjustment_status: details.adjustmentStatus, limitation_statement: details.limitation, outstanding_adjustments: evidenceLines(details.outstandingAdjustments) } };
-  return { actual: { balances_finalised: details.balancesFinalised, reconciliation_reference: details.reconciliationReference } };
-}
-
-function evidenceLines(value: string) {
-  return value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
 }
 
 function ImportNotice({ text }: { text: string }) {
@@ -492,7 +457,7 @@ function fileLabel(format: SourceAnalysisFormat, purpose: SourceAnalysisPurpose)
   return `Select ${subject} XML`;
 }
 
-function sourceAcknowledgement(format: CurrentSourceChoice) {
+function sourceAcknowledgement(format: SourceAnalysisFormat) {
   if (format === "XLSX") return "I understand that Lexical reads values and clearly identified ledger columns only; it does not run formulas, macros, or external links.";
   return "I confirm this is the intended accounting export. Lexical will analyse it once and will not retain the original file.";
 }

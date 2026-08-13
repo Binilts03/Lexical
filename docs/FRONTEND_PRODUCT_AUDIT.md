@@ -38,7 +38,7 @@ refactor gives the best cost, correctness, and delivery profile.
 | Financial statements | Canonical state assembled from classifications and note schedules | Backend remains authoritative |
 | Notes | Fixed Notes 1-30 with applicability and structured schedules | Retain data model; replace giant-list interaction |
 | Review | Engagement, note, and section lifecycle plus workflow events | Retain; expose context and permissions correctly |
-| Output | Backend-generated XLSX/PDF and MRL support | Retain |
+| Output | Backend-generated XLSX/PDF support | Retain |
 | Tests | Pytest API/domain tests, Vitest component tests, Playwright running-stack journey | Extend around contracts and reload behavior |
 
 ### Request lifecycle
@@ -163,7 +163,7 @@ and render them at the action or field that caused them.
 - Source evidence drill-down inside each note and working.
 - Complete Zoho callback experience.
 - Portfolio attention dashboard across clients and years.
-- Calculation models that consume the implemented projected-assumption and provisional-adjustment evidence without inventing accounting inputs.
+- Calculation models must consume only confirmed reporting-period accounting inputs without inventing adjustments.
 - Full Tally source packages, Excel/CSV intake, source versions, hashes, and figure lineage.
 - Cash-flow statement preparation and reconciliation when cash flow is included.
 - Section-level note review and reviewer-permitted validation overrides.
@@ -209,13 +209,13 @@ Global navigation:
 
 Engagement workspace:
 
-1. Setup - entity, period, actual/provisional/projected basis, assignment, presentation, and applicability profile.
+1. Setup - entity, period, assignment, presentation, and applicability profile.
 2. Sources - Tally/Zoho/Excel/CSV import, comparative basis, roll-forward, diagnostics, lineage, and version changes.
 3. Mapping - ledger classification and unresolved mappings.
-4. Prepare - outstanding information, accounting-area workings/notes, cash flow, projected assumptions, and provisional adjustments.
+4. Prepare - outstanding information, accounting-area workings/notes, and cash flow.
 5. Validate - statements, reconciliations, gate-specific blockers, warnings, and allowed overrides.
 6. Review - submitted revision, contextual comments, findings, and note/section approvals.
-7. Finalise - compliance, signatures, UDIN, MRL, version history, and integrity-checked exports.
+7. Finalise - compliance, signatures, UDIN, version history, and integrity-checked exports.
 
 The default engagement page should be a concise readiness overview that answers what changed,
 what is blocked, who owns the next action, and where to continue.

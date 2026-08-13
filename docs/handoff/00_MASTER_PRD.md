@@ -6,7 +6,7 @@
 
 ## 1. Product Summary
 
-**What this product is:** A cloud-based SaaS application for Chartered Accountants and tax practitioners to prepare ICAI Guidance Note–compliant financial statements for non-corporate entities (NCEs). The product starts from accounting data exported from Tally or other ERPs and ends at a print-ready, ICAI-compliant Excel workbook and PDF.
+**What this product is:** A cloud-based SaaS application for Chartered Accountants and tax practitioners to prepare ICAI Guidance Note–compliant financial statements for non-corporate entities (NCEs). The product starts from accounting data imported from supported systems such as Tally and Zoho Books, or from structured Excel, and ends at a print-ready, ICAI-compliant Excel workbook and PDF.
 
 **What this product is NOT:** An ERP, a bookkeeping system, a GST filing tool, a payroll tool, an inventory management system, or a tax computation tool.
 
@@ -25,6 +25,7 @@ All of the following are in scope as defined by the ICAI FAQ:
 | H | Hindu Undivided Family (HUF) | Karta + coparceners structure |
 | PR | Registered Partnership Firm | Partnership deed registered |
 | PU | Unregistered Partnership Firm | Partnership deed not registered |
+| LLP | Limited Liability Partnership | Use the LLP reporting framework and LLP-specific terminology |
 | AP | Association of Persons (AOP) | Includes Body of Individuals |
 | RW | Resident Welfare Association | AOP sub-type |
 | SR | Registered Society | Registered under any law |
@@ -34,7 +35,6 @@ All of the following are in scope as defined by the ICAI FAQ:
 | OT | Other Business/Professional Entity | Any entity engaged in commercial/professional activities |
 
 ### 2.2 Out-of-Scope (Do NOT accept these)
-- LLPs (Limited Liability Partnerships) — separate Guidance Note exists
 - Companies (Schedule III of Companies Act applies)
 - Entities where a statute or regulator prescribes a specific format (e.g., Maharashtra Public Trust Rules format, Government of India Ministry of Finance uniform accounts)
 - Entities where ICAI has issued specific guidance: Educational Institutions, Political Parties, Not-for-Profit Organisations (NPOs use ICAI Technical Guide for NPOs)
@@ -74,7 +74,7 @@ An entity is an MSME if ALL of the following conditions are met for the immediat
 
 An entity that does not meet all five conditions is a **Large Entity**.
 
-**First-year rule:** If the entity is in its first year of existence, use current year figures (or projected figures if the year is not yet complete) to determine classification.
+**First-year rule:** If the entity is in its first year of existence, use finalized current-period figures to determine classification. Lexical does not prepare statements for an incomplete period from projected figures.
 
 **Transition rules:**
 - MSME → Large: Apply full AS from current period. Prior year figures need not be restated merely for this reason.
@@ -189,8 +189,8 @@ SaaS Platform (Anthropic/Developer)
 
 | Action | Firm Admin | Reviewer | Processor |
 |--------|-----------|----------|-----------|
-| Create client entity | ✅ | ✅ | ❌ |
-| Create engagement | ✅ | ✅ | ❌ |
+| Create client entity | ✅ | ❌ | ❌ |
+| Create engagement | ✅ | ❌ | ❌ |
 | Import trial balance | ✅ | ✅ | ✅ |
 | Fill note data | ✅ | ✅ | ✅ |
 | Submit for review | ✅ | ✅ | ✅ |
@@ -222,9 +222,7 @@ The following notice MUST appear prominently in the UI during the import step, a
 
 ## 8. Financial Year and Period Rules
 
-Each engagement must select one financial statement basis: `ACTUAL`, `PROVISIONAL`, or `PROJECTED`. This basis is independent of the `DRAFT`/`FINAL` review and export mode. Provisional outputs must state that balances remain subject to finalisation and year-end adjustments. Projected outputs must state that they use user-supplied assumptions and projected balances and that actual results may differ. Lexical must not invent assumptions or silently convert actual balances into projections.
-
-For `ACTUAL` engagements, the preprocessing finalisation requirement applies in full. For `PROVISIONAL` and `PROJECTED` engagements, source balances must still be complete, verified, and reconciled for their selected basis, while the output must retain the applicable limitation notice.
+Each engagement prepares financial statements from finalized reporting-period balances only. The preprocessing finalisation requirement applies in full: all applicable year-end entries must be posted and the trial balance must be verified and reconciled before import. Lexical does not prepare provisional or projected financial statements.
 
 ### 8.1 Standard Periods
 - **Default financial year:** 1 April to 31 March (Indian standard)
@@ -368,6 +366,6 @@ The system must NEVER:
 - Handle payroll computations
 - Maintain an inventory system
 - Create or modify vouchers
-- Access Tally or any ERP directly (all data is imported by file upload)
+- Read from or write to an accounting system without the user's explicit authorization; supported connected imports are read-only
 - Compute partner remuneration or interest on capital (these must be pre-computed in the ERP or entered by the user)
-- Access any external API except its own backend
+- Call unsupported external APIs or send source data to third parties outside the configured accounting-system connector

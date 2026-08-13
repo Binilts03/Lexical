@@ -1,6 +1,6 @@
 # Lexical Operating Context
 
-Lexical is a multi-tenant SaaS application for chartered accountants preparing ICAI Guidance Note-compliant actual, provisional, and projected financial statements for non-corporate entities.
+Lexical is a multi-tenant SaaS application for chartered accountants preparing ICAI Guidance Note-compliant financial statements for non-corporate entities from finalized reporting-period balances.
 
 ## Stack and commands
 

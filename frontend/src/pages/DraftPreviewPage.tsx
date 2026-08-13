@@ -2,7 +2,7 @@ import { CheckCircle2, Circle, FileSpreadsheet, FileText, Send } from "lucide-re
 import type { EngagementState, RemediationTarget } from "../api/types";
 import { Alert, Page, RemediationList } from "../components/Primitives";
 import { money } from "../workflow/format";
-import { isPdfSupported, ownersFundsLabel, reportingFrameworkLabel, statementBasisLabel } from "../workflow/model";
+import { isPdfSupported, ownersFundsLabel, reportingFrameworkLabel } from "../workflow/model";
 import { hasAutofillData, type VisibleNote } from "../workflow/notes";
 
 export function DraftPreviewPage({
@@ -34,7 +34,6 @@ export function DraftPreviewPage({
 }) {
   const needsNceConfirmation = Boolean(state?.entity.special_format_required && !state.entity.nce_format_confirmed);
   const pdfSupported = isPdfSupported(state);
-  const basis = statementBasisLabel(state?.meta.statement_basis);
   const readyForDraft = Boolean(state?.export.ready_for_draft);
   const draftBlockers = state?.validations.hard_blockers ?? [];
 
@@ -45,9 +44,9 @@ export function DraftPreviewPage({
   const cfRows = statementRows(state?.statements.cash_flow, cashFlowLabels);
 
   const statements = [
-    { title: `${basis} Balance Sheet`, rows: bsRows },
-    { title: `${basis} Profit & Loss`, rows: plRows },
-    ...(state?.entity.cash_flow_included ? [{ title: `${basis} Cash Flow`, rows: cfRows }] : []),
+    { title: "Balance Sheet", rows: bsRows },
+    { title: "Profit & Loss", rows: plRows },
+    ...(state?.entity.cash_flow_included ? [{ title: "Cash Flow", rows: cfRows }] : []),
   ];
   const readyCount = statements.filter((statement) => dataIngested && statement.rows.length > 0).length;
   const allStatementsReady = readyCount === statements.length;

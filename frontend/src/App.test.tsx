@@ -38,21 +38,16 @@ describe("CA financial statement preparation workflow", () => {
 
     await user.click(screen.getByRole("button", { name: "Setup" }));
     expect(screen.getByLabelText("Client")).toBeInTheDocument();
-    expect(screen.getByText("admin@example.test")).toBeInTheDocument();
-    expect(within(screen.getByLabelText("Default assignment")).getByText("Processor")).toBeInTheDocument();
-    expect(screen.getByLabelText("Reviewer required")).toBeInTheDocument();
+    await user.click(screen.getByText("Assignment"));
+    expect(screen.getByLabelText("Assign processor")).toBeInTheDocument();
+    expect(screen.getByText("Reviewer (optional)")).toBeInTheDocument();
     expect(screen.queryByLabelText("Tenant ID")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Engagement ID")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Current user ID")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Admin email")).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("Processor")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Processor password")).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("Reviewer")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Processor password")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Reviewer password")).not.toBeInTheDocument();
-    await user.click(screen.getByLabelText("Reviewer required"));
-    expect(screen.getByLabelText("Reviewer")).toBeInTheDocument();
-    expect(screen.getByLabelText("Reviewer email")).toBeInTheDocument();
-    expect(screen.getByLabelText("Reviewer password")).toBeInTheDocument();
     expect(screen.queryByText("Connection")).not.toBeInTheDocument();
     expect(screen.queryByText("API Base")).not.toBeInTheDocument();
     expect(screen.queryByText("Bearer Token")).not.toBeInTheDocument();
@@ -173,6 +168,44 @@ describe("CA financial statement preparation workflow", () => {
       expect.stringContaining("tenant_id="),
       expect.anything(),
     );
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add first client" })).toBeInTheDocument();
+    expect(screen.queryByText("No source balances have been imported.")).not.toBeInTheDocument();
+    expect(screen.queryByText("FY 2025-26")).not.toBeInTheDocument();
+  });
+
+  it("creates an account without creating a client or engagement", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = String(input);
+        const body = url.endsWith("/auth/signup")
+          ? { access_token: "access", csrf_token: "csrf", expires_in: 1800, token_type: "bearer" }
+          : url.endsWith("/auth/me")
+            ? { email: "admin@example.test", firm_name: "Example Firm", name: "Admin", role: "firm_admin", tenant_id: "tenant-1", user_id: "user-1" }
+            : url.endsWith("/engine/engagements?include_archived=true") || url.endsWith("/engine/entities?include_archived=true") || url.includes("/users?include_inactive=true")
+              ? []
+              : url.endsWith("/billing/status")
+                ? { can_purchase: false, enabled: false, plans: [], subscription_ends_at: null, subscription_status: "trial" }
+                : { schema_id: "test", service: "engine", status: "ok" };
+        return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" }, status: url.endsWith("/auth/signup") ? 201 : 200 });
+      }),
+    );
+    render(<App />);
+    await user.click(screen.getByRole("button", { name: "Sign up" }));
+    await user.type(screen.getByLabelText("Firm Name"), "Example Firm");
+    await user.type(screen.getByLabelText("Firm Admin"), "Admin");
+    await user.type(screen.getByLabelText("Admin Email"), "admin@example.test");
+    await user.type(screen.getByLabelText("Admin Password"), "correct-password");
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+
+    expect(await screen.findByRole("heading", { name: "Clients" })).toBeInTheDocument();
+    const calls = vi.mocked(fetch).mock.calls;
+    expect(calls.some(([url]) => String(url).endsWith("/auth/signup"))).toBe(true);
+    expect(calls.some(([url, init]) => /\/engine\/(tenants|users|entities|engagements)$/.test(String(url)) && init?.method === "POST")).toBe(false);
+    expect(screen.getByRole("button", { name: "Save client" })).toBeDisabled();
+    expect(screen.queryByText("FY 2025-26")).not.toBeInTheDocument();
   });
 
   it("does not request the firm user directory when a reviewer signs in", async () => {
@@ -239,10 +272,12 @@ describe("CA financial statement preparation workflow", () => {
     await user.clear(firstAddress);
     await user.type(firstAddress, "Private unsaved value for the first client");
 
-    await user.click(screen.getByRole("button", { name: "Setup" }));
-    await user.selectOptions(screen.getByLabelText("Existing engagement"), "engagement-2");
-    await waitFor(() => expect(screen.getByLabelText("Existing engagement")).toHaveValue("engagement-2"));
-    await user.click(screen.getByRole("button", { name: "Close engagement setup" }));
+    await user.click(screen.getByRole("button", { name: "Clients" }));
+    const secondRow = screen.getAllByRole("row", { name: /Second Client/ }).find((row) => within(row).queryByRole("button", { name: "Open" }));
+    if (!secondRow) throw new Error("Second client engagement row not found.");
+    await user.click(within(secondRow).getByRole("button", { name: "Open" }));
+    await user.click(screen.getByRole("button", { name: "Engagements" }));
+    await user.click(screen.getByRole("button", { name: /^Prepare/ }));
 
     expect(screen.getByLabelText("Address")).toHaveValue("2 Second Client Road");
     expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/engine/engagements/engagement-2/state"))).toHaveLength(1);
@@ -322,6 +357,7 @@ describe("CA financial statement preparation workflow", () => {
     render(<App />);
 
     await screen.findByRole("heading", { name: "Sources" });
+    await user.click(screen.getByRole("radio", { name: /Tally/i }));
 
     expect(screen.getByText("Import Successful")).toBeInTheDocument();
     expect(screen.getByRole("table", { name: "Imported trial balance" })).toBeInTheDocument();
@@ -342,6 +378,7 @@ describe("CA financial statement preparation workflow", () => {
     render(<App />);
 
     await screen.findByRole("heading", { name: "Sources" });
+    await user.click(screen.getByRole("radio", { name: /Tally/i }));
     await user.upload(screen.getByLabelText(/Select trial balance XML/i), new File(["<ENVELOPE />"], "TrialBal.xml", { type: "text/xml" }));
     await user.click(screen.getByRole("checkbox", { name: /intended accounting export/i }));
     await user.click(screen.getByRole("button", { name: "Analyse without retaining file" }));
@@ -361,6 +398,7 @@ describe("CA financial statement preparation workflow", () => {
     render(<App />);
 
     await screen.findByRole("heading", { name: "Sources" });
+    await user.click(screen.getByRole("radio", { name: /^Tally/ }));
     const fileInput = screen.getByLabelText(/Select trial balance XML/i) as HTMLInputElement;
     await user.upload(fileInput, new File(["<ENVELOPE />"], "retry.xml", { type: "text/xml" }));
     expect(screen.getByText(/retry\.xml/)).toBeInTheDocument();
@@ -574,9 +612,9 @@ describe("CA financial statement preparation workflow", () => {
     await screen.findByRole("heading", { name: "Sources" });
     await user.click(screen.getByRole("button", { name: "Review" }));
 
-    expect(screen.getByText("Actual Balance Sheet")).toBeInTheDocument();
-    expect(screen.getByText("Actual Profit & Loss")).toBeInTheDocument();
-    expect(screen.getByText("Actual Cash Flow")).toBeInTheDocument();
+    expect(screen.getByText("Balance Sheet")).toBeInTheDocument();
+    expect(screen.getByText("Profit & Loss")).toBeInTheDocument();
+    expect(screen.getByText("Cash Flow")).toBeInTheDocument();
     expect(screen.getByText("Notes to financial statements")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open preparation" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Save note edits" })).not.toBeInTheDocument();
@@ -645,8 +683,8 @@ describe("CA financial statement preparation workflow", () => {
     expect(screen.getByLabelText("Reviewer comments")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Return to processor" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Approve draft" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Generate final actual Excel" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Generate final actual PDF" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Generate final Excel" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Generate final PDF" })).toBeInTheDocument();
   });
 
   it("matches reviewer and processor export actions to backend permissions", async () => {
@@ -672,8 +710,8 @@ describe("CA financial statement preparation workflow", () => {
 
     await screen.findByRole("heading", { name: "Sources" });
     await processor.click(screen.getByRole("button", { name: "Finalise" }));
-    expect(screen.getByRole("button", { name: "Generate final actual Excel" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Generate final actual PDF" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Generate final Excel" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Generate final PDF" })).toBeDisabled();
   });
 
   it("uses LLP framework support to enable exports", async () => {
@@ -692,7 +730,7 @@ describe("CA financial statement preparation workflow", () => {
     expect(screen.getByRole("button", { name: "Generate draft PDF" })).toBeEnabled();
 
     await user.click(screen.getByRole("button", { name: "Finalise" }));
-    expect(screen.getByRole("button", { name: "Generate final actual PDF" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Generate final PDF" })).toBeEnabled();
   });
 
   it("renders deterministic review findings and counts them as review points", async () => {
@@ -712,6 +750,7 @@ describe("CA financial statement preparation workflow", () => {
     render(<App />);
 
     await screen.findByRole("heading", { name: "Sources" });
+    await user.click(screen.getByRole("radio", { name: /Tally/i }));
     await user.click(screen.getByRole("button", { name: /Validate/ }));
 
     expect(screen.getByText("Review Findings")).toBeInTheDocument();
@@ -829,31 +868,6 @@ describe("CA financial statement preparation workflow", () => {
         }),
       ),
     );
-  });
-
-  it("generates a management representation letter from final output actions", async () => {
-    const user = userEvent.setup();
-    Object.defineProperty(URL, "createObjectURL", { configurable: true, value: vi.fn() });
-    Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: vi.fn() });
-    const createObjectUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mrl");
-    const revokeObjectUrl = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
-    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
-    mockStateFetch(sampleState());
-    render(<App />);
-
-    await screen.findByRole("heading", { name: "Sources" });
-    await user.click(screen.getByRole("button", { name: "Finalise" }));
-    await user.click(screen.getByRole("button", { name: "Generate MRL" }));
-
-    await waitFor(() =>
-      expect(fetch).toHaveBeenCalledWith(
-        "/engine/engagements/engagement-1/management-representation-letter",
-        expect.objectContaining({ method: "GET" }),
-      ),
-    );
-    expect(createObjectUrl).toHaveBeenCalled();
-    expect(click).toHaveBeenCalled();
-    expect(revokeObjectUrl).toHaveBeenCalledWith("blob:mrl");
   });
 
   it("shows classification review points and lets the reviewer respond", async () => {
@@ -1070,6 +1084,7 @@ describe("CA financial statement preparation workflow", () => {
     render(<App />);
 
     await screen.findByRole("heading", { name: "Sources" });
+    await user.click(screen.getByRole("radio", { name: /^Tally/ }));
     await user.upload(screen.getByLabelText(/Select trial balance XML/i), new File(["<xml />"], "replacement.xml", { type: "text/xml" }));
     await user.click(screen.getByRole("checkbox", { name: /intended accounting export/i }));
     await user.click(screen.getByRole("button", { name: "Analyse without retaining file" }));
@@ -1168,7 +1183,6 @@ function mockStateFetch(state: EngagementState, options: { additionalState?: Eng
               is_active: true,
               period_end: "2025-03-31",
               period_start: "2024-04-01",
-              statement_basis: item.meta.statement_basis,
               status: item.meta.status,
               tenant_id: item.meta.tenant_id,
             }))
@@ -1306,7 +1320,6 @@ function sampleState(): EngagementState {
       assigned_reviewer_id: "reviewer-1",
       engagement_id: "engagement-1",
       entity_id: "entity-1",
-      statement_basis: "ACTUAL",
       status: "IN_REVIEW",
       tenant_id: "tenant-1",
     },

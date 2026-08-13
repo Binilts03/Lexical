@@ -70,6 +70,15 @@ export class EngineApi {
     });
   }
 
+  async signup(payload: { admin_name: string; email: string; firm_name: string; password: string }): Promise<TokenResponse> {
+    return this.request<TokenResponse>("/auth/signup", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  }
+
   async logout(): Promise<void> {
     await this.request<void>("/auth/logout", {
       method: "POST",
@@ -175,7 +184,7 @@ export class EngineApi {
     return this.request<EngagementListItemResponse[]>(`/engine/engagements${includeArchived ? "?include_archived=true" : ""}`);
   }
 
-  async updateEngagement(engagementId: string, payload: { period_start?: string; period_end?: string; statement_basis?: "ACTUAL" | "PROVISIONAL" | "PROJECTED"; is_active?: boolean }): Promise<EngagementResponse> {
+  async updateEngagement(engagementId: string, payload: { period_start?: string; period_end?: string; is_active?: boolean }): Promise<EngagementResponse> {
     return this.request<EngagementResponse>(`/engine/engagements/${encodeURIComponent(engagementId)}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -296,13 +305,6 @@ export class EngineApi {
       export_format: exportFormat,
       mode,
     });
-  }
-
-  async generateMrl(): Promise<string> {
-    return this.request<string>(
-      `/engine/engagements/${encodeURIComponent(this.config.engagementId)}/management-representation-letter`,
-      { method: "GET" },
-    );
   }
 
   async submitNote(noteNumber: number, comment = ""): Promise<EngagementState> {

@@ -11,7 +11,7 @@
     "meta": {
       "type": "object",
       "description": "Engagement metadata and status",
-      "required": ["engagement_id", "entity_id", "tenant_id", "status", "statement_basis", "created_at", "updated_at"],
+      "required": ["engagement_id", "entity_id", "tenant_id", "status", "created_at", "updated_at"],
       "properties": {
         "engagement_id": { "type": "string", "description": "UUID of this engagement" },
         "entity_id": { "type": "string", "description": "UUID of the client entity" },
@@ -20,11 +20,6 @@
           "type": "string",
           "enum": ["DRAFT", "IN_REVIEW", "APPROVED", "EXPORTED"],
           "description": "Current workflow status"
-        },
-        "statement_basis": {
-          "type": "string",
-          "enum": ["ACTUAL", "PROVISIONAL", "PROJECTED"],
-          "description": "Financial statement basis, independent of draft/final workflow status"
         },
         "prior_engagement_id": { "type": ["string", "null"], "description": "UUID of prior year engagement for roll-forward" },
         "created_at": { "type": "string", "format": "date-time" },
@@ -105,34 +100,12 @@
       }
     },
 
-    "basis_details": {
+    "source_confirmation": {
       "type": "object",
-      "description": "User-supplied evidence supporting the selected actual, provisional, or projected statement basis.",
+      "description": "User confirmation that the reporting-period source balances are final and reconciled.",
       "properties": {
-        "actual": {
-          "type": "object",
-          "properties": {
-            "balances_finalised": { "type": "boolean" },
-            "reconciliation_reference": { "type": "string" }
-          }
-        },
-        "provisional": {
-          "type": "object",
-          "properties": {
-            "adjustment_status": { "type": "string", "enum": ["NONE", "OUTSTANDING"] },
-            "outstanding_adjustments": { "type": "array", "items": { "type": "string" } },
-            "limitation_statement": { "type": "string" }
-          }
-        },
-        "projected": {
-          "type": "object",
-          "properties": {
-            "projection_horizon": { "type": "string" },
-            "methodology": { "type": "string" },
-            "assumptions": { "type": "array", "items": { "type": "string" } },
-            "limitation_statement": { "type": "string" }
-          }
-        }
+        "balances_finalised": { "type": "boolean" },
+        "reconciliation_reference": { "type": "string" }
       }
     },
 
@@ -228,14 +201,17 @@
         "msme_determination": {
           "type": "object",
           "description": "ICAI AS applicability classification",
-          "required": ["is_msme", "criteria_answers"],
+          "required": ["is_msme", "determined", "criteria_answers"],
           "properties": {
             "is_msme": { "type": "boolean" },
+            "determined": { "type": "boolean" },
             "criteria_answers": {
               "type": "object",
               "properties": {
                 "securities_not_listed": { "type": "boolean" },
                 "not_bank_fi_insurance": { "type": "boolean" },
+                "turnover_crore": { "type": "number", "minimum": 0 },
+                "borrowings_crore": { "type": "number", "minimum": 0 },
                 "turnover_within_250cr": { "type": "boolean" },
                 "borrowings_within_50cr": { "type": "boolean" },
                 "not_holding_subsidiary_of_non_msme": { "type": "boolean" }

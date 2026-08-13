@@ -33,7 +33,6 @@ from app.persistence.models import (
     NormalizedLedger,
     RawIngestion,
     SourceChannel,
-    StatementBasis,
     StockSummaryRecord,
     Tenant,
     User,
@@ -41,6 +40,27 @@ from app.persistence.models import (
     ZohoAssetReferenceRecord,
 )
 from app.persistence.session import get_session
+
+
+def test_engagement_state_api_rejects_removed_basis_details_field() -> None:
+    session = _session()
+    tenant_id, user, engagement_id = _seed_engagement(session)
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        response = TestClient(app).put(
+            f"/engine/engagements/{engagement_id}/state",
+            headers={"Authorization": f"Bearer {create_access_token(user)}"},
+            params={"tenant_id": str(tenant_id)},
+            json={"basis_details": {"projected": {"assumptions": "growth"}}},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 422
 
 
 def test_engagement_state_api_persists_setup_controls_and_returns_canonical_sections() -> None:
@@ -62,15 +82,12 @@ def test_engagement_state_api_persists_setup_controls_and_returns_canonical_sect
                 "comparative_source": "ZERO_FIRST_YEAR",
                 "rounding_basis": "THOUSANDS",
                 "is_first_year": True,
-                "is_msme": True,
-                "as18_as28_exempt": True,
+                "msme_criteria": _msme_criteria(True),
                 "as22_deferred_tax_exemption_availed": True,
                 "cash_flow_included": False,
-                "basis_details": {
-                    "actual": {
-                        "balances_finalised": True,
-                        "reconciliation_reference": "TB reconciliation WP-01",
-                    }
+                "source_confirmation": {
+                    "balances_finalised": True,
+                    "reconciliation_reference": "TB reconciliation WP-01",
                 },
                 "preparation_profile": {
                     "ownership": {
@@ -148,11 +165,9 @@ def test_engagement_state_api_persists_setup_controls_and_returns_canonical_sect
         "export",
     }
     assert payload["entity"]["rounding_basis"] == "THOUSANDS"
-    assert payload["basis_details"] == {
-        "actual": {
-            "balances_finalised": True,
-            "reconciliation_reference": "TB reconciliation WP-01",
-        }
+    assert payload["source_confirmation"] == {
+        "balances_finalised": True,
+        "reconciliation_reference": "TB reconciliation WP-01",
     }
     assert payload["entity"]["comparative_period"]["source"] == "ZERO_FIRST_YEAR"
     assert payload["entity"]["msme_determination"]["is_msme"] is True
@@ -237,6 +252,26 @@ def test_engagement_state_api_persists_setup_controls_and_returns_canonical_sect
             },
         }
     ]
+
+
+def test_source_confirmation_rejects_false_strings() -> None:
+    session = _session()
+    _tenant_id, user, engagement_id = _seed_engagement(session)
+
+    def override_session() -> Iterator[Session]:
+        yield session
+
+    app.dependency_overrides[get_session] = override_session
+    try:
+        response = TestClient(app).put(
+            f"/engine/engagements/{engagement_id}/state",
+            headers={"Authorization": f"Bearer {create_access_token(user)}"},
+            json={"source_confirmation": {"balances_finalised": "false"}},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 422
 
 
 def test_partners_remuneration_line_applies_only_to_partnership_constitutions() -> None:
@@ -467,7 +502,7 @@ def test_current_year_profit_is_included_in_owners_funds_for_balance_sheet() -> 
                 "comparative_source": "ZERO_FIRST_YEAR",
                 "rounding_basis": "FULL_RUPEES",
                 "is_first_year": True,
-                "is_msme": True,
+                "msme_criteria": _msme_criteria(True),
                 "cash_flow_included": False,
                 "preparation_profile": {
                     "ownership": {"model": "PROPRIETOR", "has_current_accounts": False},
@@ -722,7 +757,7 @@ def test_engagement_state_api_populates_prior_year_statement_totals() -> None:
     assert statements["cash_flow"] is None
 
 
-def test_non_msme_entity_cannot_avail_msme_accounting_standard_exemptions() -> None:
+def test_msme_status_and_exemption_eligibility_are_derived_from_criteria() -> None:
     session = _session()
     tenant_id, user, engagement_id = _seed_engagement(session)
     access_token = create_access_token(user)
@@ -737,8 +772,7 @@ def test_non_msme_entity_cannot_avail_msme_accounting_standard_exemptions() -> N
             headers={"Authorization": f"Bearer {access_token}"},
             json={
                 "tenant_id": str(tenant_id),
-                "is_msme": False,
-                "as18_as28_exempt": True,
+                "msme_criteria": _msme_criteria(False),
                 "as22_deferred_tax_exemption_availed": True,
             },
         )
@@ -746,10 +780,10 @@ def test_non_msme_entity_cannot_avail_msme_accounting_standard_exemptions() -> N
         app.dependency_overrides.clear()
 
     assert response.status_code == 200
-    blocker_codes = {blocker["code"] for blocker in response.json()["validations"]["hard_blockers"]}
-    assert "AS18_AS28_EXEMPTION_INVALID" in blocker_codes
-    assert "AS22_EXEMPTION_INVALID" in blocker_codes
-    assert response.json()["export"]["ready_for_draft"] is False
+    determination = response.json()["entity"]["msme_determination"]
+    assert determination["is_msme"] is False
+    assert determination["as18_as28_exempt"] is False
+    assert determination["as22_deferred_tax_availed"] is False
 
 
 def test_msme_exemption_elections_are_preserved_in_canonical_state() -> None:
@@ -767,8 +801,7 @@ def test_msme_exemption_elections_are_preserved_in_canonical_state() -> None:
             headers={"Authorization": f"Bearer {access_token}"},
             json={
                 "tenant_id": str(tenant_id),
-                "is_msme": True,
-                "as18_as28_exempt": True,
+                "msme_criteria": _msme_criteria(True),
                 "as22_deferred_tax_exemption_availed": True,
                 "msme_exemptions_availed": ["AS3", "AS17", "AS18", "AS22"],
             },
@@ -860,7 +893,7 @@ def test_non_msme_without_cash_flow_requires_decline_reason() -> None:
             headers={"Authorization": f"Bearer {access_token}"},
             json={
                 "tenant_id": str(tenant_id),
-                "is_msme": False,
+                "msme_criteria": _msme_criteria(False),
                 "cash_flow_included": False,
             },
         )
@@ -869,7 +902,7 @@ def test_non_msme_without_cash_flow_requires_decline_reason() -> None:
             headers={"Authorization": f"Bearer {access_token}"},
             json={
                 "tenant_id": str(tenant_id),
-                "is_msme": False,
+                "msme_criteria": _msme_criteria(False),
                 "cash_flow_included": False,
                 "cash_flow_decline_reason": "Management declined AS 3 cash flow preparation.",
             },
@@ -908,7 +941,7 @@ def test_included_cash_flow_uses_source_derived_draft_when_statement_is_blank() 
             headers={"Authorization": f"Bearer {access_token}"},
             json={
                 "tenant_id": str(tenant_id),
-                "is_msme": True,
+                "msme_criteria": _msme_criteria(True),
                 "cash_flow_included": True,
             },
         )
@@ -917,7 +950,7 @@ def test_included_cash_flow_uses_source_derived_draft_when_statement_is_blank() 
             headers={"Authorization": f"Bearer {access_token}"},
             json={
                 "tenant_id": str(tenant_id),
-                "is_msme": True,
+                "msme_criteria": _msme_criteria(True),
                 "cash_flow_included": True,
                 "cash_flow_statement": {
                     "operating_activities": 5000,
@@ -1166,7 +1199,7 @@ def test_reviewer_validation_override_removes_effective_hard_blocker_with_audit(
                 "tenant_id": str(tenant_id),
                 "comparative_source": "ZERO_FIRST_YEAR",
                 "is_first_year": True,
-                "is_msme": True,
+                "msme_criteria": _msme_criteria(True),
                 "cash_flow_included": False,
             },
         )
@@ -1232,7 +1265,7 @@ def test_validation_override_rejects_missing_required_data_blocker() -> None:
                 "tenant_id": str(tenant_id),
                 "comparative_source": "ZERO_FIRST_YEAR",
                 "is_first_year": True,
-                "is_msme": True,
+                "msme_criteria": _msme_criteria(True),
                 "cash_flow_included": False,
             },
         )
@@ -2100,7 +2133,6 @@ def test_roll_forward_candidates_and_preview_are_read_only() -> None:
             "engagement_id": str(prior_engagement_id),
             "period_start": "2024-04-01",
             "period_end": "2025-03-31",
-            "statement_basis": "ACTUAL",
             "status": "DRAFT",
             "is_recommended": True,
         }
@@ -2166,25 +2198,9 @@ def test_roll_forward_candidates_and_preview_are_read_only() -> None:
     assert current_mapping.classification_source == ClassificationSource.UNCLASSIFIED
 
 
-def test_roll_forward_candidates_recommend_the_matching_statement_basis() -> None:
+def test_roll_forward_candidates_recommend_the_latest_prior_period() -> None:
     session = _session()
     tenant_id, user, actual_prior_id, current_engagement_id = _seed_roll_forward_pair(session)
-    current = session.get(Engagement, current_engagement_id)
-    assert current is not None
-    current.statement_basis = StatementBasis.PROJECTED
-    projected_prior_id = uuid4()
-    session.add(
-        Engagement(
-            engagement_id=projected_prior_id,
-            tenant_id=tenant_id,
-            entity_id=current.entity_id,
-            period_start=date(2024, 4, 1),
-            period_end=date(2025, 3, 31),
-            statement_basis=StatementBasis.PROJECTED,
-            created_by=user.user_id,
-        )
-    )
-    session.commit()
     access_token = create_access_token(user)
 
     def override_session() -> Iterator[Session]:
@@ -2203,20 +2219,11 @@ def test_roll_forward_candidates_recommend_the_matching_statement_basis() -> Non
     assert response.status_code == 200
     assert response.json()["candidates"] == [
         {
-            "engagement_id": str(projected_prior_id),
-            "period_start": "2024-04-01",
-            "period_end": "2025-03-31",
-            "statement_basis": "PROJECTED",
-            "status": "DRAFT",
-            "is_recommended": True,
-        },
-        {
             "engagement_id": str(actual_prior_id),
             "period_start": "2024-04-01",
             "period_end": "2025-03-31",
-            "statement_basis": "ACTUAL",
             "status": "DRAFT",
-            "is_recommended": False,
+            "is_recommended": True,
         },
     ]
 
@@ -2910,6 +2917,16 @@ def test_note_content_edit_invalidates_section_review_approvals() -> None:
     assert reset_section["approved_at"] is None
     assert "invalidated" in reset_section["comment"]
     assert note_review["sections"]["note_2b"]["status"] == "DRAFT"
+
+
+def _msme_criteria(is_msme: bool) -> dict:
+    return {
+        "securities_not_listed": True,
+        "not_bank_fi_insurance": True,
+        "turnover_crore": 40 if is_msme else 300,
+        "borrowings_crore": 8,
+        "not_holding_subsidiary_of_non_msme": True,
+    }
 
 
 def _session() -> Session:
