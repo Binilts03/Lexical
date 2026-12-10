@@ -551,16 +551,16 @@ def test_bootstrap_configured_admin_creates_and_updates_firm_admin() -> None:
         "bootstrap_admin_password": settings.bootstrap_admin_password,
         "bootstrap_firm_name": settings.bootstrap_firm_name,
     }
-    settings.bootstrap_admin_email = "binil@example.test"
-    settings.bootstrap_admin_name = "CA Binil Thomas Scaria"
+    settings.bootstrap_admin_email = "bootstrap-admin@example.test"
+    settings.bootstrap_admin_name = "Example firm administrator"
     settings.bootstrap_admin_password = "permanent-admin-password"
-    settings.bootstrap_firm_name = "CA Binil Thomas Scaria"
+    settings.bootstrap_firm_name = "Example firm administrator"
     try:
         bootstrap_configured_admin(settings, session_factory=session_factory)
         bootstrap_configured_admin(settings, session_factory=session_factory)
         response = TestClient(app).post(
             "/auth/login",
-            json={"email": "binil@example.test", "password": "permanent-admin-password"},
+            json={"email": "bootstrap-admin@example.test", "password": "permanent-admin-password"},
         )
     finally:
         for key, value in previous.items():
@@ -574,7 +574,7 @@ def test_bootstrap_configured_admin_creates_and_updates_firm_admin() -> None:
     assert len(users) == 1
     assert len(tenants) == 1
     assert users[0].role == "firm_admin"
-    assert tenants[0].firm_name == "CA Binil Thomas Scaria"
+    assert tenants[0].firm_name == "Example firm administrator"
 
 
 def test_app_startup_runs_configured_admin_bootstrap(monkeypatch) -> None:

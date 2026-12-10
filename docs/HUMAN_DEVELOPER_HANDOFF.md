@@ -2,7 +2,7 @@
 
 **Prepared:** 13 July 2026
 
-**Code baseline before this handoff refresh:** `main` merge commit `e87b214aab62d0729b66ae2dd5067aa1ac19898b`; identify the exact handoff revision with `git log -1 -- docs/HUMAN_DEVELOPER_HANDOFF.md`
+**Code baseline:** July 2026 engineering handoff.
 
 **Audience:** engineers taking ownership of product development, deployment, and support
 
@@ -10,7 +10,7 @@
 
 Lexical is a working multi-tenant CA workbench for preparing ICAI Guidance Note-aligned financial statements for non-corporate entities. The backend owns workflow state; the React frontend consumes it. The current product supports actual, provisional, and projected engagements, source-data ingestion, classification and note workflows, validation-gated XLSX/PDF exports, and Razorpay order-based subscription activation.
 
-The product was independently exercised through browser signup, provisional-engagement creation, two Razorpay checkout-load retries, payment-verification replay, expired-entitlement reporting, and statement-basis-aware roll-forward selection. GitHub CI passed backend tests, frontend tests/build, production Compose validation, and E2E after the billing and roll-forward corrections in [pull request #6](https://github.com/Binilts03/nce-fs-engine/pull/6) and the resulting [`main` workflow](https://github.com/Binilts03/nce-fs-engine/actions/runs/29249722753).
+The product was independently exercised through browser signup, provisional-engagement creation, two Razorpay checkout-load retries, payment-verification replay, expired-entitlement reporting, and statement-basis-aware roll-forward selection. GitHub CI passed backend tests, frontend tests/build, production Compose validation, and E2E after the billing and roll-forward corrections.
 
 This is a credible engineering baseline, not a declaration that the product is ready for unsupervised public launch. Production secrets, infrastructure operations, live payment certification, financial-output acceptance, and support procedures still require human ownership.
 

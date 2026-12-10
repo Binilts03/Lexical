@@ -7,6 +7,9 @@ on:
       - master
       - main
 
+permissions:
+  contents: read
+
 jobs:
   backend:
     runs-on: ubuntu-latest
@@ -15,6 +18,8 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -36,6 +41,8 @@ jobs:
         working-directory: frontend
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: "22"
@@ -52,16 +59,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - name: Validate production compose config
         run: |
           cp .env.production.example .env.production
-          docker compose -f docker-compose.prod.yml --env-file .env.production.example config
+          docker compose -f docker-compose.prod.yml --env-file .env.production.example config --quiet
 
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -92,14 +103,6 @@ jobs:
           curl --retry 30 --retry-connrefused --retry-delay 1 http://127.0.0.1:5173
       - name: Run browser gate
         run: python e2e/run.py
-      - uses: actions/upload-artifact@v6
-        if: always()
-        with:
-          name: e2e-evidence
-          path: e2e/artifacts/
-      - name: Show logs on failure
-        if: failure()
-        run: cat /tmp/lexical-api.log /tmp/lexical-web.log
       - name: Stop infrastructure
         if: always()
         run: docker compose down -v

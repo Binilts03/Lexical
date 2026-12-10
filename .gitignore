@@ -23,6 +23,25 @@ frontend/vite.config.d.ts
 .env
 .env.local
 
+# Confidential local configuration, source data and credentials
+.env.*
+!.env.example
+!.env.production.example
+.uploads/
+*.pem
+*.key
+*.p12
+*.pfx
+*.sqlite
+*.sqlite3
+*.sql.gz
+*.dump
+*.bak
+*.db-wal
+*.db-shm
+credentials.json
+service-account*.json
+
 .DS_Store
 Thumbs.db
 
