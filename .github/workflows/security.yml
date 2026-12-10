@@ -96,11 +96,33 @@ jobs:
           work="$(mktemp -d)"
           trap 'rm -rf "$work"' EXIT
           cp package.json package-lock.json "$work/"
+          node - "$work/package.json" <<'NODE'
+          const fs = require('node:fs');
+          const file = process.argv[2];
+          const p = JSON.parse(fs.readFileSync(file, 'utf8'));
+          p.devDependencies.vite = "^6.4.4";
+          p.devDependencies.vitest = "^4.1.12";
+          p.overrides = {
+            "baseline-browser-mapping": "^2.11.0",
+            "browserslist": "^4.28.7",
+            "nanoid": "^3.3.18",
+            "postcss": "^8.5.23",
+            "source-map-js": "^1.2.2",
+            "ws": "^8.23.0"
+          };
+          fs.writeFileSync(file, JSON.stringify(p, null, 2) + '\n');
+          NODE
           rc=0
-          (cd "$work" && npm audit fix --package-lock-only --ignore-scripts --no-fund) >"$work/audit.log" 2>&1 || rc=$?
-          echo "npm repair exit: $rc"
-          cmp package.json "$work/package.json"
-          node - "$work/package-lock.json" <<'NODE'
+          (cd "$work" && npm install --package-lock-only --ignore-scripts --no-audit --no-fund) >"$work/resolve.log" 2>&1 || rc=$?
+          echo "npm resolve exit: $rc"
+          if [ "$rc" -ne 0 ]; then
+            grep -E 'npm (error|ERR!) code [A-Z0-9_]+' "$work/resolve.log" || true
+            exit "$rc"
+          fi
+          rc=0
+          (cd "$work" && npm audit --package-lock-only --audit-level=low) >"$work/audit.log" 2>&1 || rc=$?
+          echo "npm candidate audit exit: $rc"
+          node - "$work/package-lock.json" "$work/package.json" <<'NODE'
           const fs = require('node:fs');
           const before = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
           const after = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
@@ -109,6 +131,7 @@ jobs:
               throw new Error('Unexpected non-public package source');
             }
           }
+          console.log('LOCK_MANIFEST ' + JSON.stringify(JSON.parse(fs.readFileSync(process.argv[3], 'utf8'))));
           for (const key of new Set([...Object.keys(before.packages), ...Object.keys(after.packages)])) {
             if (JSON.stringify(before.packages[key]) !== JSON.stringify(after.packages[key])) {
               console.log('LOCK_CHANGE ' + JSON.stringify([key, after.packages[key] ?? null]));
