@@ -33,10 +33,10 @@ Run:
 
 ```powershell
 New-Item -ItemType Directory -Force docs\handoff | Out-Null
-Copy-Item D:\NCE_FS_Engine\00_MASTER_PRD.md docs\handoff\
-Copy-Item D:\NCE_FS_Engine\02_CANONICAL_JSON_SCHEMA.json docs\handoff\
-Copy-Item D:\NCE_FS_Engine\03_DATA_IMPORT_SPECIFICATION.md docs\handoff\
-Copy-Item D:\NCE_FS_Engine\04_NOTE_APPLICABILITY_MATRIX.md docs\handoff\
+Copy-Item .\source-documents\00_MASTER_PRD.md docs\handoff\
+Copy-Item .\source-documents\02_CANONICAL_JSON_SCHEMA.json docs\handoff\
+Copy-Item .\source-documents\03_DATA_IMPORT_SPECIFICATION.md docs\handoff\
+Copy-Item .\source-documents\04_NOTE_APPLICABILITY_MATRIX.md docs\handoff\
 ```
 
 Expected: four handoff documents exist under `docs/handoff/`.

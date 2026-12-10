@@ -1,8 +1,8 @@
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 
+import jwt
 from fastapi.testclient import TestClient
-from jose import jwt
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -530,7 +530,7 @@ def test_local_x_user_id_fallback_works_when_explicitly_enabled() -> None:
     assert response.status_code == 201
 
 
-def test_bootstrap_configured_admin_creates_and_updates_firm_admin() -> None:
+def test_bootstrap_configured_admin_creates_without_overwriting_existing_user() -> None:
     engine = create_engine(
         "sqlite+pysqlite:///:memory:",
         connect_args={"check_same_thread": False},
@@ -551,16 +551,32 @@ def test_bootstrap_configured_admin_creates_and_updates_firm_admin() -> None:
         "bootstrap_admin_password": settings.bootstrap_admin_password,
         "bootstrap_firm_name": settings.bootstrap_firm_name,
     }
-    settings.bootstrap_admin_email = "binil@example.test"
-    settings.bootstrap_admin_name = "CA Binil Thomas Scaria"
+    settings.bootstrap_admin_email = "bootstrap-admin@example.test"
+    settings.bootstrap_admin_name = "Example firm administrator"
     settings.bootstrap_admin_password = "permanent-admin-password"
-    settings.bootstrap_firm_name = "CA Binil Thomas Scaria"
+    settings.bootstrap_firm_name = "Example firm administrator"
     try:
         bootstrap_configured_admin(settings, session_factory=session_factory)
+        with session_factory() as session:
+            user = session.query(User).one()
+            user.name = "Updated user"
+            user.is_active = False
+            tenant = session.query(Tenant).one()
+            tenant.firm_name = "Updated firm"
+            session.commit()
+        settings.bootstrap_admin_password = "changed-configured-password"
         bootstrap_configured_admin(settings, session_factory=session_factory)
+        with session_factory() as session:
+            user = session.query(User).one()
+            tenant = session.query(Tenant).one()
+            assert user.name == "Updated user"
+            assert not user.is_active
+            assert tenant.firm_name == "Updated firm"
+            user.is_active = True
+            session.commit()
         response = TestClient(app).post(
             "/auth/login",
-            json={"email": "binil@example.test", "password": "permanent-admin-password"},
+            json={"email": "bootstrap-admin@example.test", "password": "permanent-admin-password"},
         )
     finally:
         for key, value in previous.items():
@@ -574,7 +590,7 @@ def test_bootstrap_configured_admin_creates_and_updates_firm_admin() -> None:
     assert len(users) == 1
     assert len(tenants) == 1
     assert users[0].role == "firm_admin"
-    assert tenants[0].firm_name == "CA Binil Thomas Scaria"
+    assert tenants[0].firm_name == "Updated firm"
 
 
 def test_app_startup_runs_configured_admin_bootstrap(monkeypatch) -> None:

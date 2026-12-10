@@ -1,4 +1,0 @@
-interface:
-  display_name: "NCE FS Output Generation"
-  short_description: "Generate ICAI NCE financial statement outputs"
-  default_prompt: "Use this skill to prepare or review NCE Excel, PDF, or document outputs from engagement data."

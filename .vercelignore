@@ -16,3 +16,22 @@ frontend/node_modules/
 node_modules/
 storage/
 tmp/
+
+# Never send local secrets or customer data in build/deploy contexts
+**/.env
+**/.env.*
+**/.uploads
+**/.uploads/**
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.db
+**/*.db-wal
+**/*.db-shm
+**/*.sqlite
+**/*.sqlite3
+**/*.dump
+**/*.sql.gz
+**/credentials.json
+**/service-account*.json

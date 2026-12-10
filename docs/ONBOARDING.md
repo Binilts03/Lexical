@@ -43,7 +43,7 @@ Runtime dependency versions are pinned in [`backend/pyproject.toml`](../backend/
 | `e2e/` | Running-stack browser acceptance journey |
 | `scripts/` | Local stack and verification entry points |
 | `docs/handoff/` | Product requirements, canonical schema, source references, and ICAI workbook |
-| `.agents/skills/` | Repository-specific development and output-review procedures |
+| `docs/OUTPUT_CHECKLIST.md` | Financial output-review procedure |
 
 ## Request lifecycle
 

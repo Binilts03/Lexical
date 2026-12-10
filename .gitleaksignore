@@ -1,0 +1,5 @@
+# Exact immutable historical false positives: empty webhook settings and a deliberately invalid production template key.
+# Do not allowlist current files or rules. Any new occurrence must be reviewed independently.
+3028d82002b7652e659e3616392202b22f11b90c:.env.production.example:generic-api-key:40
+3028d82002b7652e659e3616392202b22f11b90c:.env.example:generic-api-key:39
+f9a886482c71e3094b2bfad949f9bbc39c2acf39:.env.production.example:generic-api-key:5
