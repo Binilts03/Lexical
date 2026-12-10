@@ -55,6 +55,9 @@ jobs:
           print(f"{scope}: {len(findings)} candidate findings")
           for rule, count in sorted(counts.items()):
               print(f"  {rule}: {count}")
+          for item in findings:
+              # Print only location metadata, never Match, Secret or source text.
+              print(json.dumps({key: item.get(key) for key in ("RuleID", "File", "StartLine", "Commit")}))
           PY
             if [ "$rc" -eq 3 ]; then status=1; fi
           done
@@ -77,9 +80,38 @@ jobs:
         shell: bash
         run: |
           python -m venv "$RUNNER_TEMP/security-venv"
+          "$RUNNER_TEMP/security-venv/bin/python" -m pip install --upgrade "pip==26.2.0"
           "$RUNNER_TEMP/security-venv/bin/python" -m pip install "./backend[dev]" "pip-audit==2.10.1"
           "$RUNNER_TEMP/security-venv/bin/python" -m pip_audit --local
       - name: Audit JavaScript lockfile
         if: always()
         working-directory: frontend
         run: npm audit --package-lock-only --audit-level=high
+      - name: Generate reviewable npm lockfile repair candidate
+        if: failure()
+        working-directory: frontend
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          cp package.json package-lock.json "$work/"
+          rc=0
+          (cd "$work" && npm audit fix --package-lock-only --ignore-scripts --no-fund) >"$work/audit.log" 2>&1 || rc=$?
+          echo "npm repair exit: $rc"
+          cmp package.json "$work/package.json"
+          node - "$work/package-lock.json" <<'NODE'
+          const fs = require('node:fs');
+          const before = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
+          const after = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+          for (const pkg of Object.values(after.packages)) {
+            if (pkg.resolved && !pkg.resolved.startsWith('https://registry.npmjs.org/')) {
+              throw new Error('Unexpected non-public package source');
+            }
+          }
+          for (const key of new Set([...Object.keys(before.packages), ...Object.keys(after.packages)])) {
+            if (JSON.stringify(before.packages[key]) !== JSON.stringify(after.packages[key])) {
+              console.log('LOCK_CHANGE ' + JSON.stringify([key, after.packages[key] ?? null]));
+            }
+          }
+          NODE

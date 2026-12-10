@@ -4,8 +4,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
+import jwt
 from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Response, status
-from jose import JWTError, jwt
+from jwt import InvalidTokenError
 from passlib.context import CryptContext
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -317,7 +318,7 @@ def _create_token_with_claims(
         "exp": expires_at,
         "iat": issued_at,
     }
-    token = str(jwt.encode(payload, get_settings().secret_key, algorithm=ALGORITHM))
+    token = jwt.encode(payload, get_settings().secret_key, algorithm=ALGORITHM)
     return token, jti, expires_at
 
 
@@ -336,17 +337,17 @@ def _decode_token_payload(token: str, *, expected_token_kind: TokenKind) -> dict
     try:
         payload = jwt.decode(token, get_settings().secret_key, algorithms=[ALGORITHM])
         if payload.get("type") != expected_token_kind:
-            raise JWTError("Unexpected token type.")
+            raise InvalidTokenError("Unexpected token type.")
         subject = payload.get("sub")
         if not isinstance(subject, str):
-            raise JWTError("Missing token subject.")
+            raise InvalidTokenError("Missing token subject.")
         jti = payload.get("jti")
         if not isinstance(jti, str):
-            raise JWTError("Missing token identifier.")
+            raise InvalidTokenError("Missing token identifier.")
         if "exp" not in payload:
-            raise JWTError("Missing token expiration.")
+            raise InvalidTokenError("Missing token expiration.")
         return payload
-    except (JWTError, ValueError) as exc:
+    except (InvalidTokenError, ValueError) as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired token.",
