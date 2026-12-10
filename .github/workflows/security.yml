@@ -23,7 +23,7 @@ jobs:
           go-version: "1.25.x"
           cache: false
       - name: Install pinned secret scanner
-        run: go install github.com/gitleaks/gitleaks/v8@v8.28.0
+        run: go install github.com/zricethezav/gitleaks/v8@v8.28.0
       - name: Scan reachable history and checkout without emitting secrets
         shell: bash
         run: |
@@ -36,7 +36,7 @@ jobs:
             if [ "$scope" = history ]; then
               gitleaks git --log-opts="--all" --redact=100 --no-banner --exit-code 3 --report-format json --report-path "$work/$scope.json" . >"$work/$scope.log" 2>&1 || rc=$?
             else
-              gitleaks dir --redact=100 --no-banner --exit-code 3 --report-format json --report-path "$work/$scope.json" . >"$work/$scope.log" 2>&1 || rc=$?
+              gitleaks dir --max-archive-depth=1 --redact=100 --no-banner --exit-code 3 --report-format json --report-path "$work/$scope.json" . >"$work/$scope.log" 2>&1 || rc=$?
             fi
             if [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then
               echo "$scope: scanner error (exit $rc)"
