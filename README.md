@@ -50,7 +50,6 @@ e2e/                     Playwright browser acceptance gate
 scripts/                 Local stack and verification entry points
 docs/                    Architecture, contracts, handoff, and source references
 docs/handoff/            Canonical PRD, schemas, ICAI references, and templates
-.agents/skills/          Repository-scoped development and output-review skills
 domains/lexical-product/ Ongoing product-stewardship loop
 ```
 
@@ -233,7 +232,7 @@ Before public traffic:
 - [Note applicability matrix](docs/handoff/04_NOTE_APPLICABILITY_MATRIX.md)
 - [Production deployment notes](docs/deployment-vercel-supabase.md)
 
-Source PDFs and the ICAI workbook template are intentionally retained under `docs/handoff/`; generated text dumps, test traces, screenshots, caches, and local secrets are intentionally excluded.
+The workbook templates are required by the export implementation. Reference publications are not bundled; consult the original issuing body. Never commit customer documents, generated exports, logs, or credentials.
 
 ## Contribution rules
 

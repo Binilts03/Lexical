@@ -530,7 +530,7 @@ def test_local_x_user_id_fallback_works_when_explicitly_enabled() -> None:
     assert response.status_code == 201
 
 
-def test_bootstrap_configured_admin_creates_and_updates_firm_admin() -> None:
+def test_bootstrap_configured_admin_creates_without_overwriting_existing_user() -> None:
     engine = create_engine(
         "sqlite+pysqlite:///:memory:",
         connect_args={"check_same_thread": False},
@@ -557,7 +557,23 @@ def test_bootstrap_configured_admin_creates_and_updates_firm_admin() -> None:
     settings.bootstrap_firm_name = "Example firm administrator"
     try:
         bootstrap_configured_admin(settings, session_factory=session_factory)
+        with session_factory() as session:
+            user = session.query(User).one()
+            user.name = "Updated user"
+            user.is_active = False
+            tenant = session.query(Tenant).one()
+            tenant.firm_name = "Updated firm"
+            session.commit()
+        settings.bootstrap_admin_password = "changed-configured-password"
         bootstrap_configured_admin(settings, session_factory=session_factory)
+        with session_factory() as session:
+            user = session.query(User).one()
+            tenant = session.query(Tenant).one()
+            assert user.name == "Updated user"
+            assert not user.is_active
+            assert tenant.firm_name == "Updated firm"
+            user.is_active = True
+            session.commit()
         response = TestClient(app).post(
             "/auth/login",
             json={"email": "bootstrap-admin@example.test", "password": "permanent-admin-password"},
@@ -574,7 +590,7 @@ def test_bootstrap_configured_admin_creates_and_updates_firm_admin() -> None:
     assert len(users) == 1
     assert len(tenants) == 1
     assert users[0].role == "firm_admin"
-    assert tenants[0].firm_name == "Example firm administrator"
+    assert tenants[0].firm_name == "Updated firm"
 
 
 def test_app_startup_runs_configured_admin_bootstrap(monkeypatch) -> None:

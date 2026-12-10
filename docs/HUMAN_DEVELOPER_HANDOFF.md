@@ -128,7 +128,7 @@ docker compose -f docker-compose.prod.yml --env-file .env.production.example con
 
 Provision the browser once with `.venv/bin/python -m playwright install chromium` on Bash or `.\.venv\Scripts\python -m playwright install chromium` on PowerShell. A successful local startup returns `status: ok` from `http://127.0.0.1:8000/health` and loads the workbench at `http://127.0.0.1:5173`. The README contains log and teardown commands.
 
-For generated financial outputs, use [the output checklist](../.agents/skills/nce-fs-output-generation/references/output-checklist.md), inspect the workbook/PDF visually, and validate formulas, references, error cells, page breaks, labels, and statement-basis notices. A chartered-accountant reviewer owns financial-content sign-off; attach the reviewed files and validation evidence to the delivery PR or release record. Use the repository-scoped `nce-fs-output-generation`, `xlsx`, and `pdf` skills for that work.
+For generated financial outputs, use [the output checklist](OUTPUT_CHECKLIST.md), inspect the workbook/PDF visually, and validate formulas, references, error cells, page breaks, labels, and statement-basis notices. A chartered-accountant reviewer owns financial-content sign-off; attach the reviewed files and validation evidence to the delivery PR or release record. Use approved local document tooling for that work.
 
 The E2E journey requires a running app and creates a real provisional engagement. It verifies the authenticated server state rather than relying only on rendered text.
 
@@ -191,7 +191,7 @@ Required production ownership includes:
 - Made Ruff lint and formatting clean across the backend and enforced both checks in CI.
 - Hardened CSV/Excel text import so malformed numeric cells fail explicitly and UTF-16 tabular exports are accepted.
 - Removed obsolete, untracked implementation-plan drafts that described already-delivered work as incomplete.
-- Retained only canonical source PDFs/XLSX under `docs/handoff/`; generated exports, traces, logs, caches, and local secrets remain ignored.
+- Retained required workbook templates; reference publications should be obtained from the original publisher. Generated exports, traces, logs, caches, and local secrets remain ignored.
 - Verified tracked files contain no high-confidence credential patterns; `pip check` passed and `npm audit --audit-level=high` reported zero known vulnerabilities at handoff time.
 
 ## First day checklist

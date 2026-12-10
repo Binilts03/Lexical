@@ -36,7 +36,7 @@ Start the stack and run the browser gate for user-visible, authentication, persi
 .\.venv\Scripts\python e2e/run.py
 ```
 
-For financial-output changes, also follow `.agents/skills/nce-fs-output-generation/references/output-checklist.md` and visually inspect generated XLSX/PDF files. A chartered accountant owns financial-content acceptance.
+For financial-output changes, also follow `docs/OUTPUT_CHECKLIST.md` and visually inspect generated XLSX/PDF files. A chartered accountant owns financial-content acceptance.
 
 ## Pull requests
 
