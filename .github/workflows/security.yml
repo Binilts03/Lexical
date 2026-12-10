@@ -96,27 +96,24 @@ jobs:
           work="$(mktemp -d)"
           trap 'rm -rf "$work"' EXIT
           cp package.json package-lock.json "$work/"
-          node - "$work/package.json" <<'NODE'
-          const fs = require('node:fs');
-          const file = process.argv[2];
-          const p = JSON.parse(fs.readFileSync(file, 'utf8'));
-          p.devDependencies.vite = "^6.4.4";
-          p.devDependencies.vitest = "^4.1.12";
-          p.overrides = {
-            "baseline-browser-mapping": "^2.11.0",
-            "browserslist": "^4.28.7",
-            "nanoid": "^3.3.18",
-            "postcss": "^8.5.23",
-            "source-map-js": "^1.2.2",
-            "ws": "^8.23.0"
-          };
-          fs.writeFileSync(file, JSON.stringify(p, null, 2) + '\n');
-          NODE
+          # Resolve the two direct upgrades first, then refresh compatible transitive dependencies.
           rc=0
-          (cd "$work" && npm install --package-lock-only --ignore-scripts --no-audit --no-fund) >"$work/resolve.log" 2>&1 || rc=$?
-          echo "npm resolve exit: $rc"
+          (cd "$work" && npm install --package-lock-only --ignore-scripts --no-audit --no-fund --save-dev vite@6.4.4 vitest@4.1.12) >"$work/resolve.log" 2>&1 || rc=$?
+          echo "npm direct resolution exit: $rc"
+          if [ "$rc" -eq 0 ]; then
+            (cd "$work" && npm update --package-lock-only --ignore-scripts --no-audit --no-fund baseline-browser-mapping browserslist nanoid postcss source-map-js ws) >>"$work/resolve.log" 2>&1 || rc=$?
+          fi
+          echo "npm transitive resolution exit: $rc"
           if [ "$rc" -ne 0 ]; then
-            grep -E 'npm (error|ERR!) code [A-Z0-9_]+' "$work/resolve.log" || true
+            python - "$work/resolve.log" <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          log = pathlib.Path(sys.argv[1]).read_text(errors="replace")
+          codes = sorted(set(re.findall(r"\b(?:ERESOLVE|ETARGET|EAI_AGAIN|ENOTFOUND|ECONNRESET|ECONNREFUSED|EOVERRIDE|E404|E401|E403|ENOSPC|ETIMEDOUT|EINTEGRITY|EACCES|ENOENT)\b", log)))
+          print("npm resolver error codes:", ", ".join(codes) or "none emitted")
+          PY
             exit "$rc"
           fi
           rc=0
